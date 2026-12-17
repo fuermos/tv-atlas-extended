@@ -34,7 +34,7 @@
 | --- | --- |
 | `TV_ATLAS_DEBUG=1` | 启用调试接口/日志 |
 | `TV_ATLAS_SCREENSHOT=<path>` | 启动后截图 |
-| `TV_ATLAS_EXEC=<js>` | 在渲染进程执行脚本（可用 `TV.subtitleState()` 检查状态/配置） |
+| `TV_ATLAS_EXEC=<js>` | 在渲染进程执行脚本（可用 `window.tvAtlas.subtitleState()` 检查状态/配置） |
 | `TV_ATLAS_EXEC_WAIT=<ms>` | 执行前等待 |
 | `TV_ATLAS_QUIT_AFTER_SHOT=1` | 截图/执行后退出 |
 
@@ -57,21 +57,56 @@ npm run dist
 - 检查 `win-unpacked/resources` 下模型与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）。
 - 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产**不要删除或覆盖**。
 
+### Linux / macOS 交叉构建（2026-12-18 实际流程）
+
+在没有 Node 的 Linux 服务器上使用 Docker `node:20-slim` 挂载工程目录 `/proj` 构建：
+
+```bash
+docker run --rm \
+  -v /tmp/tv120-build/proj:/proj -w /proj \
+  -e ONNXRUNTIME_NODE_INSTALL_CUDA=skip \
+  -e npm_config_onnxruntime_node_install_cuda=skip \
+  -e ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ \
+  -e ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ \
+  -e npm_config_registry=https://registry.npmmirror.com \
+  node:20-slim bash -c 'set -e; npm install --no-audit --no-fund; npx electron-builder --linux AppImage --x64; npx electron-builder --mac zip --x64 --arm64'
+```
+
+关键坑：
+
+- `onnxruntime-node@1.20.1` 的 `postinstall` 在 Linux x64 默认会从 GitHub 下载 CUDA EP（`onnxruntime-linux-x64-gpu-1.20.1.tgz`）；服务器无法访问 GitHub 时 `npm install` 会超时失败。本项目只用 CPU 推理，设置 `ONNXRUNTIME_NODE_INSTALL_CUDA=skip`（或 `npm_config_onnxruntime_node_install_cuda=skip`）跳过下载即可正常安装。
+- 需要在项目内预先准备模型：`whisper/models`（可复用旧构建目录）与 `sensevoice/models/sense-voice/{model.int8.onnx,tokens.txt,LICENSE,MODEL_LICENSE.txt}`；模型不提交 Git，构建时会被 `extraResources` 复制进包。
+- 交叉构建的 macOS 包未签名；Linux/macOS 均不启动字幕引擎，但仍沿用统一 `extraResources` 与 `asarUnpack` 配置（`node_modules/**`、两个 worker、双模型资源）。Linux 构建安装的是 `sherpa-onnx-linux-x64`；macOS 包中 `onnxruntime-node` 的 linux/darwin 二进制被 `package.json` 的 files 排除规则排除，仅含 win32 二进制；由于非 Windows 不加载字幕 worker，不影响启动，后续启用跨平台字幕时需按目标平台调整打包配置。
+- `electron-builder` 的 macOS `zip` + `compression: maximum` 解压/压缩较慢（两个 zip 各约 350 MB），构建时预留时间；`TV-Atlas-1.2.0-linux-x64.AppImage` 约 367 MB，macOS x64 zip 355 MB、arm64 zip 351 MB。
+
+Linux 包可无显示环境验证：
+
+```bash
+# 解包 AppImage
+./TV-Atlas-1.2.0-linux-x64.AppImage --appimage-extract
+# 启动探针（截图 + JS 执行，exit=0 后自动退出）
+TV_ATLAS_SCREENSHOT=/tmp/shot.png TV_ATLAS_EXEC=/tmp/probe.js TV_ATLAS_QUIT_AFTER_SHOT=1 \
+  ./squashfs-root/tv-atlas --no-sandbox --disable-gpu --ozone-platform=headless \
+  --user-data-dir=/tmp/tv-profile
+```
+
+macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBundleShortVersionString/CFBundleVersion`、`file` 检查主程序架构（x86_64 与 arm64）、解出 `app.asar` 后用 `@electron/asar` 检查 `package.json` 版本与文件列表、核对 `Resources/{sensevoice,whisper}` 模型及许可。真实 macOS 运行与签名需在 macOS 设备上完成。
+
 ## 4. 发布流程
 
 1. 更新版本号（`package.json`、`package-lock.json`）与各平台 `artifactName`。
 2. `git status` 确认未暂存 `whisper/models/`、`sensevoice/models/`、`dist/`、`state.json`、token 文件等。
 3. 提交并推送 `origin`（内网 Gitea）与 `github`（公开仓库）。
-4. GitHub 创建 Release（tag `v1.2.0`），上传 Windows 包。大文件直传若不稳：
+4. GitHub 创建 Release（tag `v1.2.0`），上传四个平台包（Windows exe、Linux AppImage、macOS x64 zip、macOS arm64 zip）。大文件直传若不稳：
    ```powershell
-   curl.exe -X POST -H "Authorization: token <TOKEN>" -H "Content-Type: application/exe" `
-     --data-binary "@dist\TV-Atlas-1.2.0-win-x64.exe" --limit-rate 8M -H "Expect:" --http1.1 -4 `
-     "https://uploads.github.com/repos/fuermos/tv-atlas-extended/releases/<ID>/assets?name=TV-Atlas-1.2.0-win-x64.exe"
+   curl.exe -X POST -H "Authorization: token <TOKEN>" -H "Content-Type: application/octet-stream" `
+     --data-binary "@release-1.2.0\TV-Atlas-1.2.0-linux-x64.AppImage" --limit-rate 8M -H "Expect:" --http1.1 -4 `
+     "https://uploads.github.com/repos/fuermos/tv-atlas-extended/releases/<ID>/assets?name=TV-Atlas-1.2.0-linux-x64.AppImage"
    ```
-   token 只从本机仓库外的凭据文件读取，不写进仓库或文档。
-5. 同步内网 Gitea Release（可选）。
-6. 匿名访问验证 Release 页面与附件 HTTP 200。
-7. 更新 `HANDOFF.md` 与 `docs/wiki/releases/v1.2.0.md` 的最终发布记录。
+   token 只从本机仓库外的凭据文件读取，不写进仓库或文档；macOS 两个 zip 同理，逐个上传（本次三个新包分别约 85s / 73s / 78s）。
+5. 同步内网 Gitea Release（本次新增资产 id 85/86/87；四附件与 GitHub 一致，更新 release body）。
+6. 用 GitHub/Gitea API 与匿名页面验证 Release 与附件状态（本次 `state=uploaded`、size 与本地一致；Gitea 附件列表 4 项）。
+7. 更新 `HANDOFF.md`、`README.md` 与 `docs/wiki/releases/v1.2.0.md` 的最终发布记录。
 
 ## 5. 已知限制与回滚
 

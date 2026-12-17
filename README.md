@@ -73,18 +73,20 @@ npm run dist
 ### Linux / macOS 桌面版
 
 ```bash
-npm run dist:linux   # 生成 AppImage
-npm run dist:mac     # 生成 macOS zip（需在 macOS 或带 Docker 的 Linux 环境交叉构建）
+npm run dist:linux   # 生成 Linux x64 AppImage
+npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux 环境交叉构建）
 ```
 
-当前实时字幕仅在 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 桌面端与 Web 版不显示字幕按钮。
+当前实时字幕仅在 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 桌面端与 Web 版不显示字幕按钮。Linux / macOS 包沿用统一 `extraResources` 配置，仍附带 Whisper 与 SenseVoice 模型文件，便于后续跨平台字幕复用，但 1.2.0 不会在非 Windows 平台启动字幕引擎。
 
-1.2.0 发布包（Windows，未签名）：
+1.2.0 发布包（未签名，四平台）：
 
 - `TV-Atlas-1.2.0-win-x64.exe`：Windows 10/11 x64 便携单文件，包含 SenseVoice + Whisper 双引擎与低延迟流式字幕。
-- Linux / macOS 的 1.2.0 包尚未构建（实时字幕目前仍仅 Windows 启用）；1.1.3 多平台包保留在旧 Release：
+- `TV-Atlas-1.2.0-linux-x64.AppImage`：Linux x64 AppImage。
+- `TV-Atlas-1.2.0-mac-x64.zip`、`TV-Atlas-1.2.0-mac-arm64.zip`：macOS Intel / Apple Silicon zip。
+- 历史 1.1.3 四平台包保留在旧 Release：
   - `TV-Atlas-1.1.3-win-x64.exe`、`TV-Atlas-1.1.3-linux-x64.AppImage`、`TV-Atlas-1.1.3-mac-x64.zip`、`TV-Atlas-1.1.3-mac-arm64.zip`。
-- 历史 1.1.3 Linux/macOS 首次打开如被 Gatekeeper 拦截，可执行 `xattr -cr "/Applications/TV Atlas.app"` 或右键选择「打开」。
+- Linux AppImage 首次运行如提示权限，可执行 `chmod +x TV-Atlas-1.2.0-linux-x64.AppImage`；macOS 首次打开如被 Gatekeeper 拦截，可执行 `xattr -cr "/Applications/TV Atlas.app"` 或右键选择「打开」。
 
 ### Web 版（Docker Compose）
 
@@ -139,7 +141,7 @@ THIRD_PARTY_NOTICES.md        第三方组件与数据来源说明
 - 翻译：OpenAI 兼容 `/chat/completions`，`stream:true`、`temperature:0`、`max_tokens:140`；SSE `delta.content` 增量清洗后上屏；稳定前缀增长时新请求优先（完成当前后再发最新前缀，句末取消未完成的部分请求）；保留上一句中英对照作为上下文；超时 15 秒，失败时保留原文并展示错误原因。中文/粤语按字符占比判定为直通，不调用翻译接口。
 - 识别引擎选择：`auto`（默认，中/英/日/韩/粤走 SenseVoice，其余语言回退 Whisper）、`realtime`（强制 SenseVoice）、`accurate`（强制 Whisper）；某个引擎加载失败时启动采集会自动回退到另一个就绪引擎。
 - 1.2.0 验证（本机 Windows 10 x64，开发测试）：真实 `test_wavs_zh.wav`（5.6s）首个部分字幕约 1.25s 出现，稳定前缀与流式译文约 2–3.5s 增量上屏，句末最终结果约 0.6s 内覆盖修正；`test_wavs_en.wav`（7.15s）部分字幕约 1.7s 出现、流式译文逐 token 上屏、最终 Whisper 回退与流式翻译均通过；打包版 `win-unpacked` / 单文件便携 exe 探针验证结果见 [`docs/wiki/releases/v1.2.0.md`](docs/wiki/releases/v1.2.0.md)。
-- 1.1.x 的历史功能与验证结论保留在 [`docs/wiki/releases/v1.1.3.md`](docs/wiki/releases/v1.1.3.md)；1.1.3 已构建 Windows x64、Linux x64 与 macOS x64 / arm64 发布包，实时字幕仅在 Windows 启用。
+- 1.1.x 的历史功能与验证结论保留在 [`docs/wiki/releases/v1.1.3.md`](docs/wiki/releases/v1.1.3.md)；1.2.0 已构建 Windows x64、Linux x64 与 macOS x64 / arm64 发布包，实时字幕仅在 Windows 启用（多平台构建与验证记录见 [`docs/wiki/04-testing-and-release.md`](docs/wiki/04-testing-and-release.md)）。
 
 ## 开源协议与致谢
 

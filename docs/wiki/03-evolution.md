@@ -33,7 +33,7 @@
   5. Whisper 保留为准确/多语言回退；双引擎改为独立子进程，解决 Windows 下两个 `onnxruntime.dll` 冲突。
   6. 设置弹窗新增识别模式选择与粤语语言选项。
   7. 文档体系：README、THIRD_PARTY_NOTICES、`licenses/`、`docs/wiki/`、`HANDOFF.md`。
-- 发布范围：Windows x64 便携单文件；Linux/macOS 沿用 1.1.3 包，实时字幕仍仅 Windows。
+- 发布范围：Windows x64 便携单文件 + Linux x64 AppImage + macOS x64 / arm64 zip（四平台 1.2.0）；实时字幕仍仅 Windows，Linux/macOS 为不启用字幕的完整桌面端，包内仍附带模型资源以便后续复用。
 
 ## 后续路线
 
@@ -44,7 +44,8 @@
 | 中 | 多平台字幕 | Linux（PipeWire/PulseAudio monitor）与 macOS（ScreenCaptureKit/BlackHole）音频采集与模型分发 |
 | 低 | HLS 预播放缓存 | 仅针对自有 HLS 播放器的可选延迟 1–2s 预翻译模式 |
 | 低 | 字幕导出 / 双语切换 | SRT 导出、仅中文/仅原文模式、字号/位置可调 |
-| 低 | Linux/macOS 1.2.0 构建 | 跨平台重新出包时沿用 `artifactName` 1.2.0 与双模型 extraResources |
+
+> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。
 
 ## 版本兼容与数据
 

@@ -11,7 +11,7 @@
 | [03-evolution.md](03-evolution.md) | 从 Web/Docker 到多平台桌面端、1.1.3 Whisper 字幕、1.2.0 低延迟字幕的演进路线 |
 | [04-testing-and-release.md](04-testing-and-release.md) | 音频测试桩、启动探针、打包/发布检查清单、已知限制 |
 | [releases/v1.1.3.md](releases/v1.1.3.md) | 1.1.3：多平台桌面端 + Windows Whisper 实时字幕 |
-| [releases/v1.2.0.md](releases/v1.2.0.md) | 1.2.0：SenseVoice 增量识别 + 流式翻译 + 滚动字幕带（Windows） |
+| [releases/v1.2.0.md](releases/v1.2.0.md) | 1.2.0：SenseVoice 增量识别 + 流式翻译 + 滚动字幕带（Windows），以及 Linux/macOS 多平台桌面包 |
 
 ## 项目定位与许可
 
@@ -22,6 +22,6 @@
 
 ## 当前状态（2026-12）
 
-- 最新版本：**1.2.0**（Windows x64 便携单文件），聚焦实时中文字幕低延迟改造。
-- Linux / macOS：1.1.3 包仍可用；实时字幕目前依赖 Windows 系统回环音频采集，其他平台尚未启用。
+- 最新版本：**1.2.0**（Windows x64 便携单文件 + Linux x64 AppImage + macOS x64 / arm64 zip），聚焦实时中文字幕低延迟改造并补齐多平台桌面包。
+- 实时字幕目前仅 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 1.2.0 包可正常使用地球仪/频道/播放，字幕引擎不启动。
 - 后续路线见 [03-evolution.md](03-evolution.md)。
