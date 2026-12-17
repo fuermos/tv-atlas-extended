@@ -1,0 +1,725 @@
+'use strict'
+
+/*
+ * TV Atlas — shared core (Famelack dataset client, channel actions and HLS relay).
+ *
+ * Used by both the web/Docker server (server/server.js) and the Electron
+ * desktop main process (main.js). All state lives inside one createCore()
+ * instance so the two hosts never share mutable module globals.
+ */
+
+const fs = require('fs')
+const fsp = fs.promises
+const path = require('path')
+const dns = require('dns').promises
+const net = require('net')
+const { Readable } = require('stream')
+
+const VERSION = '1.1.0'
+const USER_AGENT = `TVAtlas/${VERSION} (Omarchy shell plugin web port)`
+const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
+
+const MAX_CATALOG_BYTES = 33554432
+const MAX_FILE_BYTES = 4194304
+const MAX_STREAM_PLAYLIST_BYTES = 8 * 1024 * 1024
+const CATALOG_CACHE_MINUTES = 1440
+const ID_REGEX = /^[A-Za-z0-9_-]{8,64}$/
+const CATEGORIES = new Set([
+  'animation', 'auto', 'business', 'classic', 'comedy', 'cooking', 'culture', 'documentary',
+  'education', 'entertainment', 'family', 'general', 'interactive', 'kids', 'legislative',
+  'lifestyle', 'movies', 'music', 'news', 'outdoor', 'public', 'relax', 'religious', 'science',
+  'series', 'shop', 'show', 'sports', 'top-news', 'travel', 'weather'
+])
+const YOUTUBE_WATCH = 'https://www.youtube.com/watch?v='
+const YOUTUBE_EMBED_PATTERN = /^https:\/\/www\.youtube(-nocookie)?\.com\/(embed\/|watch\?v=)([A-Za-z0-9_-]{11})/
+
+// Mirrors are tried in order; a working mirror is remembered for the process
+// lifetime. In the LAN Docker network data.famelack.com is unreachable (DNS
+// poisoned) and raw.githubusercontent.com / cdn.jsdelivr.net are reset, while
+// jsDelivr's fastly/gcore edges and gh-proxy work. Other networks (desktop)
+// may reach raw.githubusercontent.com directly, so it stays in the list.
+const DEFAULT_SOURCES = [
+  'https://fastly.jsdelivr.net/gh/famelack/famelack-data@main/tv',
+  'https://gcore.jsdelivr.net/gh/famelack/famelack-data@main/tv',
+  'https://raw.githubusercontent.com/famelack/famelack-data/main/tv',
+  'https://gh-proxy.com/https://raw.githubusercontent.com/famelack/famelack-data/main/tv',
+  'https://data.famelack.com/tv'
+]
+
+// ---------------------------------------------------------------------------
+// Small helpers (pure)
+// ---------------------------------------------------------------------------
+function cleanText(value, limit) {
+  if (typeof value !== 'string') return ''
+  return value
+    .replace(/[\r\n\t]/g, ' ')
+    .replace(/ {2,}/g, ' ')
+    .slice(0, limit === undefined ? value.length : limit)
+}
+
+function compactText(value, limit) {
+  if (typeof value !== 'string') return ''
+  return value.replace(/[\r\n\t ]/g, '').slice(0, limit === undefined ? value.length : limit)
+}
+
+function shuffle(rows) {
+  const copy = rows.slice()
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[copy[i], copy[j]] = [copy[j], copy[i]]
+  }
+  return copy
+}
+
+// Case folding matching the upstream jq helper: lower-case and fold the
+// Turkish dotted/dotless i to a plain "i" (İ lower-cases to i + U+0307 in JS).
+function fold(value) {
+  return String(value === undefined || value === null ? '' : value)
+    .toLowerCase()
+    .replace(/\u0307/g, '')
+    .replace(/[\u0130\u0131]/g, 'i')
+}
+
+async function writeFileAtomic(file, text) {
+  const temp = `${file}.${process.pid}.${Date.now()}.tmp`
+  await fsp.writeFile(temp, text)
+  await fsp.rename(temp, file)
+}
+
+function isPublicAddress(address) {
+  const ip = String(address || '').split('%')[0]
+  const version = net.isIP(ip)
+  if (version === 4) {
+    const parts = ip.split('.').map(Number)
+    if (parts.length !== 4 || parts.some(part => !Number.isInteger(part) || part < 0 || part > 255)) return false
+    const [a, b] = parts
+    if (a === 0 || a === 10 || a === 127) return false
+    if (a === 100 && b >= 64 && b <= 127) return false
+    if (a === 169 && b === 254) return false
+    if (a === 172 && b >= 16 && b <= 31) return false
+    if (a === 192 && b === 168) return false
+    if (a === 192 && b === 0 && parts[2] === 0) return false
+    if (a === 192 && b === 0 && parts[2] === 2) return false
+    if (a === 198 && (b === 18 || b === 19)) return false
+    if (a === 198 && b === 51 && parts[2] === 100) return false
+    if (a === 203 && b === 0 && parts[2] === 113) return false
+    if (a >= 224) return false
+    return true
+  }
+  if (version === 6) {
+    const lower = ip.toLowerCase()
+    if (lower === '::' || lower === '::1') return false
+    if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) return false
+    if (lower.startsWith('fc') || lower.startsWith('fd')) return false
+    if (lower.startsWith('ff')) return false
+    if (lower.startsWith('2001:db8')) return false
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower)
+    if (mapped) return isPublicAddress(mapped[1])
+    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower)
+    if (mappedHex) {
+      const high = parseInt(mappedHex[1], 16)
+      const low = parseInt(mappedHex[2], 16)
+      const v4 = `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`
+      return isPublicAddress(v4)
+    }
+    return true
+  }
+  return false
+}
+
+function proxyUrlFor(absoluteUrl) {
+  return `/stream?url=${encodeURIComponent(absoluteUrl)}`
+}
+
+function rewritePlaylist(text, baseUrl) {
+  const lines = text.split(/\r?\n/)
+  const output = []
+  for (const line of lines) {
+    if (line === '') { output.push(line); continue }
+    if (line.startsWith('#')) {
+      output.push(line.replace(/URI="([^"]+)"/g, (match, raw) => {
+        try {
+          const resolved = new URL(raw, baseUrl).href
+          if (resolved.startsWith('http:') || resolved.startsWith('https:')) {
+            return `URI="${proxyUrlFor(resolved)}"`
+          }
+        } catch (error) { /* keep original */ }
+        return match
+      }))
+      continue
+    }
+    try {
+      const resolved = new URL(line.trim(), baseUrl).href
+      if (resolved.startsWith('http:') || resolved.startsWith('https:')) output.push(proxyUrlFor(resolved))
+      else output.push(line)
+    } catch (error) {
+      output.push(line)
+    }
+  }
+  return output.join('\n')
+}
+
+function sendText(res, status, text, contentType) {
+  res.writeHead(status, {
+    'Content-Type': contentType || 'text/plain; charset=utf-8',
+    'Content-Length': Buffer.byteLength(text),
+    'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': '*'
+  })
+  res.end(text)
+}
+
+// ---------------------------------------------------------------------------
+// Core factory
+// ---------------------------------------------------------------------------
+function createCore(options = {}) {
+  const DATA_DIR = options.dataDir || path.join(__dirname, '..', 'data')
+  const CACHE_DIR = path.join(DATA_DIR, 'cache')
+  const COUNTRY_DIR = path.join(CACHE_DIR, 'countries')
+  const CATEGORY_DIR = path.join(CACHE_DIR, 'categories')
+  const RENDERER_DIR = options.rendererDir || path.join(__dirname, '..', 'renderer')
+  const fetchImpl = options.fetchImpl || ((url, init) => fetch(url, init))
+  const writeEnabled = options.cacheWrites !== false
+  // Desktop only: VPN TUN/proxy clients (Clash, Surge, sing-box) answer DNS with
+  // synthetic 198.18.0.0/15 "fake-IP" addresses. Allow those only when they came
+  // from resolving a hostname, never for an IP literal typed into the URL.
+  const allowDnsFakeIp = options.allowDnsFakeIp === true
+
+  const SOURCES = (options.sources && options.sources.length
+    ? options.sources
+    : (process.env.FAMELACK_DATA_ROOT
+      ? String(process.env.FAMELACK_DATA_ROOT).split(',').map(s => s.trim()).filter(Boolean)
+      : DEFAULT_SOURCES)).map(s => s.replace(/\/+$/, ''))
+  let preferredSource = null
+
+  for (const dir of [DATA_DIR, CACHE_DIR, COUNTRY_DIR, CATEGORY_DIR]) {
+    fs.mkdirSync(dir, { recursive: true })
+  }
+
+  function freshSync(mtimeMs) {
+    return Number.isFinite(mtimeMs) && Date.now() - mtimeMs < CATALOG_CACHE_MINUTES * 60 * 1000
+  }
+
+  // -------------------------------------------------------------------------
+  // Famelack download
+  // -------------------------------------------------------------------------
+  function sourceOrder() {
+    const rest = SOURCES.filter(base => base !== preferredSource)
+    return preferredSource ? [preferredSource, ...rest] : rest.slice()
+  }
+
+  async function fetchText(url, fetchOptions = {}) {
+    const timeoutMs = fetchOptions.timeoutMs || 60000
+    const maxBytes = fetchOptions.maxBytes || MAX_FILE_BYTES
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const response = await fetchImpl(url, {
+        method: 'GET',
+        headers: {
+          'User-Agent': USER_AGENT,
+          'Accept': 'application/json, */*'
+        },
+        signal: controller.signal,
+        redirect: 'follow'
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const declared = Number(response.headers.get('content-length') || 0)
+      if (declared > maxBytes) throw new Error('response too large')
+      const buffer = Buffer.from(await response.arrayBuffer())
+      if (buffer.length === 0 || buffer.length > maxBytes) throw new Error('bad size')
+      return buffer.toString('utf8')
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async function downloadJson(relativePath, maxBytes) {
+    let lastError = null
+    for (const base of sourceOrder()) {
+      const url = `${base}/${relativePath}`
+      try {
+        const text = await fetchText(url, { maxBytes, timeoutMs: 60000 })
+        const data = JSON.parse(text)
+        if (data === null || typeof data !== 'object') throw new Error('invalid data')
+        preferredSource = base
+        return data
+      } catch (error) {
+        lastError = error
+      }
+    }
+    throw new Error(`Famelack is unavailable${lastError ? ` (${lastError.message})` : ''}`)
+  }
+
+  // -------------------------------------------------------------------------
+  // Country names and normalization (mirrors tv-fetch's jq filters)
+  // -------------------------------------------------------------------------
+  const namesFile = path.join(CACHE_DIR, 'country-names.json')
+  let countryNamesCache = null
+
+  async function readCountryNames() {
+    if (countryNamesCache) return countryNamesCache
+    try {
+      const stat = await fsp.stat(namesFile)
+      if (stat.size > 0 && stat.size <= MAX_FILE_BYTES) {
+        const parsed = JSON.parse(await fsp.readFile(namesFile, 'utf8'))
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          countryNamesCache = parsed
+          if (freshSync(stat.mtimeMs)) return parsed
+        }
+      }
+    } catch (error) { /* missing or unreadable — refresh below */ }
+
+    try {
+      const raw = await downloadJson('countries_metadata.json', MAX_FILE_BYTES)
+      const names = {}
+      if (raw && typeof raw === 'object') {
+        for (const [key, value] of Object.entries(raw)) {
+          if (!/^[A-Z]{2}$/.test(key)) continue
+          const label = value && typeof value === 'object' && typeof value.country === 'string'
+            ? value.country : String(value && value.country !== undefined ? value.country : '')
+          names[key] = label.slice(0, 100)
+        }
+      }
+      if (writeEnabled) await writeFileAtomic(namesFile, JSON.stringify(names))
+      countryNamesCache = names
+      return names
+    } catch (error) {
+      return countryNamesCache || {}
+    }
+  }
+
+  function normalizeRows(raw, tag, normalizeOptions = {}) {
+    const names = normalizeOptions.names || {}
+    const onlyCountry = normalizeOptions.countryCode || ''
+    const limit = Number(normalizeOptions.limit || 0)
+    if (!Array.isArray(raw)) return []
+    const seen = new Set()
+    const output = []
+    for (const row of raw) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue
+      const code = cleanText(row.country, 2).toUpperCase()
+      const uuid = compactText(row.nanoid, 64)
+      let name = cleanText(row.name === undefined || row.name === null ? 'Unknown channel' : row.name, 160)
+      if (name === '') name = 'Unknown channel'
+
+      let url = ''
+      const sources = row.sources && typeof row.sources === 'object' ? row.sources : {}
+      if (Array.isArray(sources.streams)) {
+        for (const item of sources.streams) {
+          const candidate = compactText(item, 2048)
+          if (/^https?:\/\//i.test(candidate)) { url = candidate; break }
+        }
+      }
+      if (!url && Array.isArray(sources.youtube)) {
+        for (const item of sources.youtube) {
+          const candidate = compactText(item, 2048)
+          const match = YOUTUBE_EMBED_PATTERN.exec(candidate)
+          if (match) { url = YOUTUBE_WATCH + match[3]; break }
+        }
+      }
+
+      const countryName = code && names[code] !== undefined ? cleanText(names[code], 100) : ''
+      let language = ''
+      if (Array.isArray(row.languages)) {
+        language = row.languages.map(item => cleanText(item, 16)).join(', ').slice(0, 120)
+      }
+      const tags = [tag, row.isGeoBlocked === true ? 'geo-blocked' : '']
+        .filter(part => part !== '').join(', ')
+      const codec = url.startsWith(YOUTUBE_WATCH) ? 'YouTube' : 'Live'
+
+      if (!ID_REGEX.test(uuid)) continue
+      if (!/^https?:\/\//i.test(url)) continue
+      if (!/^[A-Z]{2}$/.test(code)) continue
+      if (onlyCountry && code !== onlyCountry) continue
+      if (seen.has(uuid)) continue
+      seen.add(uuid)
+
+      output.push({
+        uuid,
+        name,
+        url,
+        homepage: '',
+        favicon: '',
+        country: countryName,
+        countryCode: code,
+        state: '',
+        language,
+        tags,
+        codec,
+        bitrate: 0,
+        votes: 0,
+        clicks: 0,
+        latitude: null,
+        longitude: null
+      })
+      if (limit > 0 && output.length >= limit) break
+    }
+    return output
+  }
+
+  // -------------------------------------------------------------------------
+  // Catalog cache
+  // -------------------------------------------------------------------------
+  const catalogFile = path.join(CACHE_DIR, 'catalog.json')
+  let catalogMemory = null // { mtimeMs, rows }
+  let catalogRefreshing = null
+
+  function validArrayFile(file, maxBytes) {
+    try {
+      const stat = fs.statSync(file)
+      if (!stat.isFile() || stat.size === 0 || stat.size > maxBytes) return null
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+      if (!Array.isArray(parsed) || parsed.length === 0) return null
+      return { rows: parsed, mtimeMs: stat.mtimeMs }
+    } catch (error) {
+      return null
+    }
+  }
+
+  async function refreshCatalog() {
+    await readCountryNames()
+    const raw = await downloadJson('categories/all.json', MAX_CATALOG_BYTES)
+    const rows = normalizeRows(raw, '', { names: countryNamesCache || {} })
+    if (rows.length === 0) throw new Error('Famelack returned invalid channel data')
+    if (writeEnabled) await writeFileAtomic(catalogFile, JSON.stringify(rows))
+    catalogMemory = { mtimeMs: Date.now(), rows }
+    return rows
+  }
+
+  function refreshCatalogInBackground() {
+    if (catalogRefreshing) return
+    catalogRefreshing = refreshCatalog()
+      .catch(error => { console.warn('[tv-atlas] background catalog refresh failed:', error.message) })
+      .finally(() => { catalogRefreshing = null })
+  }
+
+  async function ensureCatalog() {
+    let stat = null
+    try { stat = await fsp.stat(catalogFile) } catch (error) { stat = null }
+    if (stat && catalogMemory && catalogMemory.mtimeMs === stat.mtimeMs) {
+      if (!freshSync(stat.mtimeMs)) refreshCatalogInBackground()
+      return catalogMemory.rows
+    }
+    if (stat) {
+      const loaded = validArrayFile(catalogFile, MAX_CATALOG_BYTES)
+      if (loaded) {
+        catalogMemory = { mtimeMs: loaded.mtimeMs, rows: loaded.rows }
+        if (!freshSync(loaded.mtimeMs)) refreshCatalogInBackground()
+        return loaded.rows
+      }
+    }
+    if (!catalogRefreshing) {
+      catalogRefreshing = refreshCatalog().finally(() => { catalogRefreshing = null })
+    }
+    return catalogRefreshing
+  }
+
+  // -------------------------------------------------------------------------
+  // Channel actions (same surface as tv-fetch)
+  // -------------------------------------------------------------------------
+  const countrySearchFile = path.join(RENDERER_DIR, 'assets', 'country-search.json')
+  let countrySearchMap = null
+
+  function loadCountrySearchMap() {
+    if (countrySearchMap) return countrySearchMap
+    const map = new Map()
+    try {
+      const parsed = JSON.parse(fs.readFileSync(countrySearchFile, 'utf8'))
+      if (parsed && typeof parsed === 'object') {
+        for (const [key, value] of Object.entries(parsed)) {
+          if (typeof value === 'string' && /^[A-Z]{2}$/.test(value)) {
+            const folded = fold(key.trim())
+            if (folded && !map.has(folded)) map.set(folded, value)
+          }
+        }
+      }
+    } catch (error) { /* empty map */ }
+    countrySearchMap = map
+    return map
+  }
+
+  function resolveCountryCode(query) {
+    const folded = fold(String(query || '').trim())
+    if (!folded) return ''
+    return loadCountrySearchMap().get(folded) || ''
+  }
+
+  function categoryFor(query) {
+    let slug = String(query || '').toLowerCase().replace(/\s/g, '-')
+    if (slug === 'topnews') slug = 'top-news'
+    return CATEGORIES.has(slug) ? slug : ''
+  }
+
+  async function categoryChannels(category) {
+    if (!CATEGORIES.has(category)) return []
+    const target = path.join(CATEGORY_DIR, `${category}.json`)
+    const cached = validArrayFile(target, MAX_CATALOG_BYTES)
+    if (cached && freshSync(cached.mtimeMs)) return cached.rows
+    try {
+      const raw = await downloadJson(`categories/${category}.json`, MAX_CATALOG_BYTES)
+      const rows = normalizeRows(raw, category, { names: countryNamesCache || {} })
+      if (rows.length > 0) {
+        if (writeEnabled) await writeFileAtomic(target, JSON.stringify(rows))
+        return rows
+      }
+    } catch (error) { /* fall through to cache */ }
+    return cached ? cached.rows : []
+  }
+
+  async function worldChannels() {
+    const rows = await ensureCatalog()
+    const groups = new Map()
+    for (const row of rows) {
+      if (!groups.has(row.countryCode)) groups.set(row.countryCode, [])
+      groups.get(row.countryCode).push(row)
+    }
+    const keys = Array.from(groups.keys()).sort()
+    const output = []
+    const longest = Math.max(0, ...Array.from(groups.values()).map(list => list.length))
+    for (let index = 0; index < longest && output.length < 500; index++) {
+      for (const key of keys) {
+        const list = groups.get(key)
+        if (index < list.length) {
+          output.push(list[index])
+          if (output.length >= 500) break
+        }
+      }
+    }
+    return output
+  }
+
+  async function countryChannels(code) {
+    const upper = code.toUpperCase()
+    const target = path.join(COUNTRY_DIR, `${upper}.json`)
+    const cached = validArrayFile(target, MAX_FILE_BYTES)
+    if (cached && freshSync(cached.mtimeMs)) return cached.rows
+    try {
+      const raw = await downloadJson(`countries/${upper.toLowerCase()}.json`, MAX_FILE_BYTES)
+      const rows = normalizeRows(raw, '', {
+        names: countryNamesCache || await readCountryNames(),
+        countryCode: upper,
+        limit: 500
+      })
+      if (rows.length > 0) {
+        if (writeEnabled) await writeFileAtomic(target, JSON.stringify(rows))
+        return rows
+      }
+    } catch (error) { /* fall back to the cached catalog */ }
+    const catalog = await ensureCatalog()
+    return catalog.filter(row => row.countryCode === upper).slice(0, 500)
+  }
+
+  async function searchChannels(query) {
+    const trimmed = String(query || '').trim()
+    if (trimmed === '') throw new Error('Search text is empty')
+    if (trimmed.length > 128) throw new Error('Search text is too long')
+
+    const countryCode = resolveCountryCode(trimmed)
+    const category = categoryFor(trimmed)
+    const genre = category ? await categoryChannels(category) : []
+    const catalog = await ensureCatalog()
+    const needle = fold(trimmed)
+
+    const byName = catalog.filter(row => fold(row.name).includes(needle)).slice(0, 120)
+    const byCountry = countryCode
+      ? catalog.filter(row => row.countryCode === countryCode).slice(0, 120)
+      : []
+    const byLanguage = catalog.filter(row => String(row.language || '').split(', ')
+      .some(token => token && fold(token) === needle)).slice(0, 60)
+
+    const combined = [...byName, ...byCountry, ...genre.slice(0, 120), ...byLanguage]
+    const seen = new Set()
+    const output = []
+    for (const row of combined) {
+      if (!row || seen.has(row.uuid)) continue
+      seen.add(row.uuid)
+      output.push(row)
+      if (output.length >= 240) break
+    }
+    return output
+  }
+
+  function parseIdList(value, label) {
+    const text = String(value || '')
+    if (text === '') return []
+    if (!/^[A-Za-z0-9_-]{8,64}(,[A-Za-z0-9_-]{8,64})*$/.test(text)) throw new Error(`Invalid ${label}`)
+    if (text.length > 4096) throw new Error(`Too many ${label}`)
+    return text.split(',')
+  }
+
+  async function apiAction(action, payload) {
+    const input = payload && typeof payload === 'object' ? payload : {}
+    switch (action) {
+      case 'world': {
+        const stations = await worldChannels()
+        if (stations.length === 0) throw new Error('Famelack returned no channels')
+        return { stations }
+      }
+      case 'world-more': {
+        const catalog = await ensureCatalog()
+        return { stations: shuffle(catalog).slice(0, 500) }
+      }
+      case 'country': {
+        const code = String(input.code || '')
+        if (!/^[A-Za-z]{2}$/.test(code)) throw new Error('Country code must contain two letters')
+        const upper = code.toUpperCase()
+        return { code: upper, stations: await countryChannels(upper) }
+      }
+      case 'search':
+        return { stations: await searchChannels(input.query) }
+      case 'random': {
+        const excluded = new Set(parseIdList(input.exclusions, 'excluded channel ids'))
+        const catalog = await ensureCatalog()
+        const available = catalog.filter(row => !excluded.has(row.uuid))
+        return { stations: shuffle(available.length > 0 ? available : catalog).slice(0, 60) }
+      }
+      case 'resolve': {
+        const ids = parseIdList(input.uuids, 'channel ids')
+        const wanted = new Set(ids)
+        const catalog = await ensureCatalog()
+        return { stations: catalog.filter(row => wanted.has(row.uuid)) }
+      }
+      case 'favicon':
+        return { dataUrl: '' }
+      default:
+        throw new Error(`Unknown action: ${action}`)
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // HLS relay (/stream?url=...) — public destinations only
+  // -------------------------------------------------------------------------
+  function isFakeIpAddress(address) {
+    const ip = String(address || '').split('%')[0]
+    if (net.isIP(ip) !== 4) return false
+    const [a, b] = ip.split('.').map(Number)
+    return a === 198 && (b === 18 || b === 19)
+  }
+
+  async function resolvePublicHost(hostname) {
+    if (!hostname) throw new Error('Missing host')
+    const isLiteral = net.isIP(hostname) !== 0
+    let rows
+    try {
+      rows = await dns.lookup(hostname, { all: true, verbatim: true })
+    } catch (error) {
+      throw new Error('Host could not be resolved')
+    }
+    if (!Array.isArray(rows) || rows.length === 0) throw new Error('Host could not be resolved')
+    for (const row of rows) {
+      if (isPublicAddress(row.address)) continue
+      if (!isLiteral && allowDnsFakeIp && isFakeIpAddress(row.address)) continue
+      throw new Error('Destination is not public')
+    }
+    return rows
+  }
+
+  async function parseStreamTarget(rawUrl) {
+    if (typeof rawUrl !== 'string' || rawUrl.length === 0 || rawUrl.length > 2048) {
+      throw new Error('Invalid stream url')
+    }
+    let parsed
+    try { parsed = new URL(rawUrl) } catch (error) { throw new Error('Invalid stream url') }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('Invalid stream protocol')
+    if (parsed.username || parsed.password) throw new Error('Invalid stream url')
+    await resolvePublicHost(parsed.hostname)
+    return parsed
+  }
+
+  async function fetchPublic(urlString, headers, redirectsLeft) {
+    const target = await parseStreamTarget(urlString)
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 20000)
+    let response
+    try {
+      response = await fetchImpl(target.href, {
+        method: 'GET',
+        headers,
+        redirect: 'manual',
+        signal: controller.signal
+      })
+    } finally {
+      clearTimeout(timer)
+    }
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers.get('location')
+      if (!location || redirectsLeft <= 0) throw new Error('Too many redirects')
+      const nextUrl = new URL(location, target).href
+      try { await response.body?.cancel() } catch (error) { /* ignore */ }
+      return fetchPublic(nextUrl, headers, redirectsLeft - 1)
+    }
+    response.finalUrl = target.href
+    return response
+  }
+
+  async function handleStream(req, res, url) {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      sendText(res, 405, 'Method not allowed')
+      return
+    }
+    const raw = url.searchParams.get('url') || ''
+    let upstream
+    try {
+      const headers = {
+        'User-Agent': BROWSER_UA,
+        'Accept': '*/*'
+      }
+      if (req.headers.range) headers['Range'] = req.headers.range
+      upstream = await fetchPublic(raw, headers, 5)
+    } catch (error) {
+      const message = error && error.message === 'Destination is not public'
+        ? 'Forbidden' : 'Bad gateway'
+      sendText(res, message === 'Forbidden' ? 403 : 502, message)
+      return
+    }
+
+    const contentType = String(upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
+    const looksPlaylist = /mpegurl|m3u8/.test(contentType) || /\.m3u8(\?|$)/i.test(raw)
+    try {
+      if (looksPlaylist) {
+        const buffer = Buffer.from(await upstream.arrayBuffer())
+        if (buffer.length > MAX_STREAM_PLAYLIST_BYTES) throw new Error('playlist too large')
+        const text = buffer.toString('utf8')
+        if (text.includes('#EXTM3U')) {
+          const rewritten = rewritePlaylist(text, upstream.finalUrl)
+          sendText(res, 200, rewritten, 'application/vnd.apple.mpegurl; charset=utf-8')
+        } else {
+          sendText(res, 502, 'Invalid playlist')
+        }
+        return
+      }
+
+      const outHeaders = {
+        'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
+        'Cache-Control': 'no-store',
+        'Access-Control-Allow-Origin': '*'
+      }
+      for (const name of ['content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) {
+        const value = upstream.headers.get(name)
+        if (value) outHeaders[name] = value
+      }
+      res.writeHead(upstream.status, outHeaders)
+      if (req.method === 'HEAD' || !upstream.body) { res.end(); return }
+      const nodeStream = Readable.fromWeb(upstream.body)
+      const abort = () => { try { nodeStream.destroy() } catch (error) { /* ignore */ } }
+      res.on('close', abort)
+      nodeStream.on('error', () => { try { res.destroy() } catch (error) { /* ignore */ } })
+      nodeStream.pipe(res)
+    } catch (error) {
+      if (!res.headersSent) sendText(res, 502, 'Bad gateway')
+      else try { res.destroy() } catch (e) { /* ignore */ }
+    }
+  }
+
+  return {
+    VERSION,
+    SOURCES,
+    apiAction,
+    handleStream,
+    ensureCatalog,
+    getPreferredSource: () => preferredSource
+  }
+}
+
+module.exports = { createCore, VERSION, DEFAULT_SOURCES }

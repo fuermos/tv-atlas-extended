@@ -1,0 +1,10 @@
+node_modules
+data
+dist
+test-shots
+whisper
+build
+tools
+*.log
+*.tmp
+.git

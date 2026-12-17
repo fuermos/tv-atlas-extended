@@ -1,0 +1,826 @@
+// TV Atlas — Windows / Linux / macOS desktop port (Electron main process)
+// Upstream plugin: https://github.com/dincercelik/omarchy-tv-atlas (MIT)
+'use strict'
+
+const {
+  app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, nativeTheme,
+  clipboard, globalShortcut, screen, session, shell, desktopCapturer
+} = require('electron')
+const path = require('path')
+const fs = require('fs')
+const fsp = fs.promises
+const http = require('http')
+
+app.setName('TV Atlas')
+if (process.platform === 'win32') app.setAppUserModelId('org.tvatlas.win')
+
+const { createCore, VERSION } = require(path.join(__dirname, 'server', 'core.js'))
+const {
+  createSubtitleEngine,
+  sanitizeSubtitleConfig,
+  DEFAULT_SUBTITLE_CONFIG
+} = require(path.join(__dirname, 'subtitle.js'))
+
+const MAX_RESPONSE_BYTES = 4194304
+const CACHE_MINUTES = 1440
+
+const DATA_DIR = app.getPath('userData')
+const CACHE_DIR = path.join(DATA_DIR, 'cache')
+const STATE_PATH = path.join(DATA_DIR, 'state.json')
+for (const dir of [DATA_DIR, CACHE_DIR]) fs.mkdirSync(dir, { recursive: true })
+
+// Shared core: Famelack catalog, channel actions, HLS relay (same as web server).
+const core = createCore({
+  dataDir: DATA_DIR,
+  rendererDir: path.join(__dirname, 'renderer'),
+  allowDnsFakeIp: true
+})
+
+// ---------------------------------------------------------------------------
+// Local HLS relay: http://127.0.0.1:<random>/stream?url=...
+// The renderer is loaded from file://, so hls.js cannot use relative /stream;
+// this loopback-only server forwards to the same public-only core relay.
+// ---------------------------------------------------------------------------
+let relayServer = null
+let streamBase = ''
+
+function startStreamRelay() {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      let url
+      try { url = new URL(req.url, 'http://127.0.0.1') } catch (error) {
+        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' })
+        res.end('Bad request')
+        return
+      }
+      if (url.pathname === '/stream') {
+        core.handleStream(req, res, url).catch(() => {
+          if (!res.headersSent) res.writeHead(502)
+          try { res.end() } catch (error) { /* ignore */ }
+        })
+        return
+      }
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
+      res.end('Not found')
+    })
+    server.on('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const port = server.address().port
+      streamBase = `http://127.0.0.1:${port}/stream?url=`
+      relayServer = server
+      resolve()
+    })
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Saved state: favorites, recent, volume, last channel, window bounds
+// ---------------------------------------------------------------------------
+function defaultState() {
+  return {
+    favorites: [],
+    recent: [],
+    volume: 70,
+    muted: false,
+    lastStation: null,
+    settings: {
+      windowBounds: null,
+      maximized: false,
+      theme: 'dark',
+      subtitles: { ...DEFAULT_SUBTITLE_CONFIG }
+    }
+  }
+}
+
+function isStation(value) {
+  return value && typeof value === 'object' && typeof value.uuid === 'string' &&
+    /^[A-Za-z0-9_-]{8,64}$/.test(value.uuid) && typeof value.name === 'string'
+}
+
+function sanitizeStation(value) {
+  if (!isStation(value)) return null
+  return {
+    uuid: value.uuid.slice(0, 64),
+    name: String(value.name).slice(0, 200),
+    url: String(value.url || '').slice(0, 2048),
+    homepage: String(value.homepage || '').slice(0, 2048),
+    favicon: String(value.favicon || '').slice(0, 2048),
+    country: String(value.country || '').slice(0, 100),
+    countryCode: String(value.countryCode || '').slice(0, 2).toUpperCase(),
+    state: String(value.state || '').slice(0, 100),
+    language: String(value.language || '').slice(0, 120),
+    tags: String(value.tags || '').slice(0, 500),
+    codec: String(value.codec || '').slice(0, 32),
+    bitrate: Number.isFinite(Number(value.bitrate)) ? Number(value.bitrate) : 0,
+    votes: Number.isFinite(Number(value.votes)) ? Number(value.votes) : 0,
+    clicks: Number.isFinite(Number(value.clicks)) ? Number(value.clicks) : 0,
+    latitude: value.latitude === null || value.latitude === undefined || !Number.isFinite(Number(value.latitude))
+      ? null : Number(value.latitude),
+    longitude: value.longitude === null || value.longitude === undefined || !Number.isFinite(Number(value.longitude))
+      ? null : Number(value.longitude)
+  }
+}
+
+function loadState() {
+  const base = defaultState()
+  try {
+    const raw = fs.readFileSync(STATE_PATH, 'utf8')
+    if (raw.length > MAX_RESPONSE_BYTES) throw new Error('state too large')
+    const parsed = JSON.parse(raw)
+    if (Array.isArray(parsed.favorites)) {
+      base.favorites = parsed.favorites.slice(0, 500).map(sanitizeStation).filter(Boolean)
+    }
+    if (Array.isArray(parsed.recent)) {
+      base.recent = parsed.recent.slice(0, 30).map(sanitizeStation).filter(Boolean)
+    }
+    if (Number.isFinite(Number(parsed.volume))) {
+      base.volume = Math.max(0, Math.min(100, Math.round(Number(parsed.volume))))
+    }
+    base.muted = parsed.muted === true
+    base.lastStation = sanitizeStation(parsed.lastStation)
+    if (parsed.settings && typeof parsed.settings === 'object') {
+      const bounds = parsed.settings.windowBounds
+      if (bounds && ['x', 'y', 'width', 'height'].every(k => Number.isFinite(bounds[k]))) {
+        base.settings.windowBounds = {
+          x: Math.round(bounds.x), y: Math.round(bounds.y),
+          width: Math.max(900, Math.round(bounds.width)),
+          height: Math.max(600, Math.round(bounds.height))
+        }
+      }
+      base.settings.maximized = parsed.settings.maximized === true
+      if (['system', 'dark', 'light'].includes(parsed.settings.theme)) {
+        base.settings.theme = parsed.settings.theme
+      }
+      base.settings.subtitles = sanitizeSubtitleConfig(parsed.settings.subtitles, base.settings.subtitles)
+    }
+  } catch (error) {
+    if (error && error.code !== 'ENOENT') console.warn('Saved state could not be loaded:', error.message)
+  }
+  return base
+}
+
+let state = loadState()
+let saveTimer = null
+
+// Live Chinese subtitles: bundled Whisper worker starts with the app and is
+// terminated on quit; translation uses an OpenAI-compatible API endpoint.
+const subtitleEngine = createSubtitleEngine({
+  appDir: __dirname,
+  resourcesPath: process.resourcesPath,
+  isPackaged: app.isPackaged,
+  dataDir: DATA_DIR,
+  getConfig: () => state.settings.subtitles,
+  sendToRenderer: (channel, payload) => sendToRenderer(channel, payload)
+})
+
+function saveStateNow() {
+  try {
+    const temp = STATE_PATH + '.tmp'
+    fs.writeFileSync(temp, JSON.stringify(state))
+    fs.renameSync(temp, STATE_PATH)
+  } catch (error) {
+    console.warn('State could not be saved:', error.message)
+  }
+}
+
+function saveStateSoon() {
+  if (saveTimer) return
+  saveTimer = setTimeout(() => { saveTimer = null; saveStateNow() }, 120)
+}
+
+// ---------------------------------------------------------------------------
+// Renderer disk cache helpers (world + country lists)
+// ---------------------------------------------------------------------------
+function cachePath(name) {
+  if (name === 'world') return path.join(CACHE_DIR, 'world.json')
+  const match = /^country-([A-Z]{2})$/.exec(String(name || ''))
+  if (match) return path.join(CACHE_DIR, `country-${match[1]}.json`)
+  return null
+}
+
+async function readCache(name) {
+  const file = cachePath(name)
+  if (!file) return null
+  try {
+    const stat = await fsp.stat(file)
+    if (stat.size > MAX_RESPONSE_BYTES || stat.size === 0) return null
+    const parsed = JSON.parse(await fsp.readFile(file, 'utf8'))
+    if (!Array.isArray(parsed)) return null
+    return { data: parsed, mtimeMs: stat.mtimeMs }
+  } catch (error) {
+    return null
+  }
+}
+
+async function writeCache(name, data) {
+  const file = cachePath(name)
+  if (!file || !Array.isArray(data)) return false
+  try {
+    const temp = file + '.tmp'
+    await fsp.writeFile(temp, JSON.stringify(data))
+    await fsp.rename(temp, file)
+    return true
+  } catch (error) {
+    return false
+  }
+}
+
+async function isCacheStale(entry) {
+  if (!entry) return true
+  return Date.now() - entry.mtimeMs > CACHE_MINUTES * 60 * 1000
+}
+
+// ---------------------------------------------------------------------------
+// Window
+// ---------------------------------------------------------------------------
+let win = null
+let tray = null
+let quitting = false
+let latestStatus = null
+
+const ICON_DIR = path.join(__dirname, 'build')
+
+function windowBounds() {
+  const saved = state.settings && state.settings.windowBounds
+  if (saved) {
+    const visible = screen.getAllDisplays().some(display => {
+      const area = display.workArea
+      return saved.x + saved.width > area.x + 40 && saved.x < area.x + area.width - 40 &&
+        saved.y >= area.y - 10 && saved.y < area.y + area.height - 40
+    })
+    if (visible) return saved
+  }
+  const area = screen.getPrimaryDisplay().workArea
+  const width = Math.min(1320, Math.max(900, area.width - 80))
+  const height = Math.min(860, Math.max(600, area.height - 80))
+  return {
+    x: Math.round(area.x + (area.width - width) / 2),
+    y: Math.round(area.y + (area.height - height) / 2),
+    width, height
+  }
+}
+
+function rememberBounds() {
+  if (!win || !win.isVisible() || win.isMinimized()) return
+  if (win.isMaximized()) {
+    state.settings.maximized = true
+    return
+  }
+  state.settings.maximized = false
+  state.settings.windowBounds = win.getBounds()
+  saveStateSoon()
+}
+
+// YouTube embeds reject requests from opaque origins (file://) with
+// "Error 153: Video player configuration error" because Chromium sends no
+// Referer header for the iframe navigation. Give YouTube requests a normal
+// https Referer whenever one is missing or is still a local file:// URL.
+// example.com is the IANA reserved documentation domain — a stable, neutral
+// origin that YouTube accepts without pointing at the user's machine.
+//
+// The same handler also presents Chromium as stock desktop Chrome to Google /
+// YouTube (UA override plus Sec-CH-UA client hints) so the in-app sign-in
+// window and embed use a regular browser identity rather than Electron's.
+function chromeMajor() {
+  return String(process.versions.chrome || '').split('.')[0] || '140'
+}
+
+function chromeUserAgent() {
+  const version = process.versions.chrome || '140.0.0.0'
+  if (process.platform === 'win32') {
+    return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`
+  }
+  if (process.platform === 'darwin') {
+    return `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`
+  }
+  return `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`
+}
+
+function chromeClientHints() {
+  const major = chromeMajor()
+  const platform = process.platform === 'win32' ? '"Windows"' : (process.platform === 'darwin' ? '"macOS"' : '"Linux"')
+  return {
+    'sec-ch-ua': `"Not:A-Brand";v="24", "Google Chrome";v="${major}", "Chromium";v="${major}"`,
+    'sec-ch-ua-mobile': '?0',
+    'sec-ch-ua-platform': platform
+  }
+}
+
+function isGoogleRequestHost(hostname) {
+  const host = String(hostname || '').toLowerCase()
+  return /(^|\.)(google\.com|googleusercontent\.com|gstatic\.com|youtube\.com|youtube-nocookie\.com)$/.test(host)
+}
+
+function configureYouTubeReferrer() {
+  const ua = chromeUserAgent()
+  try { session.defaultSession.setUserAgent(ua) } catch (error) { /* ignore */ }
+  const filter = {
+    urls: [
+      '*://*.youtube.com/*',
+      '*://*.youtube-nocookie.com/*',
+      '*://*.google.com/*',
+      '*://*.googleusercontent.com/*',
+      '*://*.gstatic.com/*'
+    ]
+  }
+  const clientHints = chromeClientHints()
+  session.defaultSession.webRequest.onBeforeSendHeaders(filter, (details, callback) => {
+    const headers = details.requestHeaders || {}
+    let hostname = ''
+    try { hostname = new URL(details.url).hostname } catch (error) { hostname = '' }
+    const lowerHost = hostname.toLowerCase()
+    if (/youtube(?:-nocookie)?\.com$/.test(lowerHost)) {
+      const refererKey = Object.keys(headers).find(key => key.toLowerCase() === 'referer')
+      const current = refererKey ? String(headers[refererKey] || '') : ''
+      if (!/^https?:\/\//i.test(current)) {
+        if (refererKey && refererKey !== 'Referer') delete headers[refererKey]
+        headers.Referer = 'https://example.com/'
+      }
+    }
+    if (isGoogleRequestHost(lowerHost)) {
+      const uaKey = Object.keys(headers).find(key => key.toLowerCase() === 'user-agent')
+      if (uaKey && uaKey !== 'User-Agent') delete headers[uaKey]
+      headers['User-Agent'] = ua
+      for (const [name, value] of Object.entries(clientHints)) {
+        const existing = Object.keys(headers).find(key => key.toLowerCase() === name)
+        if (existing && existing !== name) delete headers[existing]
+        headers[name] = value
+      }
+    }
+    callback({ requestHeaders: headers })
+  })
+}
+
+// Let the renderer capture Windows system-output audio (loopback) without
+// showing the screen picker or requiring a virtual audio cable.
+function configureDisplayMedia() {
+  try {
+    session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+      try {
+        if (process.platform !== 'win32') {
+          callback({})
+          return
+        }
+        const sources = await desktopCapturer.getSources({
+          types: ['screen'],
+          thumbnailSize: { width: 1, height: 1 }
+        })
+        if (!sources || !sources.length) {
+          callback({})
+          return
+        }
+        callback({ video: sources[0], audio: 'loopback' })
+      } catch (error) {
+        callback({})
+      }
+    }, { useSystemPicker: false })
+  } catch (error) {
+    console.warn('Display media handler could not be registered:', error.message)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// YouTube sign-in (Electron has its own cookie jar; Edge/Chrome cookies are
+// not shared). The login window uses the default session so YouTube embeds
+// can read the resulting cookies afterwards.
+// ---------------------------------------------------------------------------
+let loginWin = null
+let loginPollTimer = null
+
+function youtubeAuthCookieNames() {
+  return ['SAPISID', '__Secure-3PSID', '__Secure-1PSID', 'LOGIN_INFO']
+}
+
+async function youtubeAuthStatus() {
+  try {
+    const cookies = await session.defaultSession.cookies.get({ url: 'https://www.youtube.com' })
+    const names = new Set((cookies || []).map(cookie => cookie.name))
+    const wanted = youtubeAuthCookieNames()
+    const signedIn = wanted.some(name => names.has(name))
+    return { signedIn }
+  } catch (error) {
+    return { signedIn: false }
+  }
+}
+
+function notifyYouTubeAuth() {
+  youtubeAuthStatus().then(status => sendToRenderer('youtube-auth-changed', status)).catch(() => {})
+}
+
+function openYouTubeLogin() {
+  if (loginWin && !loginWin.isDestroyed()) {
+    loginWin.show()
+    loginWin.focus()
+    return true
+  }
+  if (!win) return false
+  const preloadPath = path.join(__dirname, 'login-preload.js')
+  loginWin = new BrowserWindow({
+    width: 1024,
+    height: 780,
+    minWidth: 760,
+    minHeight: 540,
+    parent: win,
+    show: true,
+    backgroundColor: '#ffffff',
+    title: 'Sign in to YouTube',
+    autoHideMenuBar: true,
+    icon: path.join(ICON_DIR, process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    webPreferences: {
+      preload: preloadPath,
+      contextIsolation: false,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false
+    }
+  })
+  const contents = loginWin.webContents
+  contents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\/([a-z0-9-]+\.)?(google\.com|youtube\.com)\//i.test(url)) {
+      contents.loadURL(url).catch(() => {})
+    }
+    return { action: 'deny' }
+  })
+  loginWin.on('closed', () => {
+    if (loginPollTimer) { clearInterval(loginPollTimer); loginPollTimer = null }
+    loginWin = null
+    notifyYouTubeAuth()
+  })
+  loginWin.loadURL('https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F').catch(() => {})
+  loginPollTimer = setInterval(async () => {
+    if (!loginWin || loginWin.isDestroyed()) return
+    let currentUrl = ''
+    try { currentUrl = contents.getURL() } catch (error) { currentUrl = '' }
+    if (!/^https:\/\/(www\.)?youtube\.com\//i.test(currentUrl)) return
+    const status = await youtubeAuthStatus()
+    if (!status.signedIn) return
+    if (loginPollTimer) { clearInterval(loginPollTimer); loginPollTimer = null }
+    sendToRenderer('youtube-auth-changed', status)
+    setTimeout(() => {
+      if (loginWin && !loginWin.isDestroyed()) loginWin.close()
+    }, 900)
+  }, 1000)
+  return true
+}
+
+function createWindow() {
+  const bounds = windowBounds()
+  const isMac = process.platform === 'darwin'
+  win = new BrowserWindow({
+    ...bounds,
+    minWidth: 900,
+    minHeight: 600,
+    show: false,
+    ...(isMac
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 17 } }
+      : { frame: false }),
+    backgroundColor: '#0b0b10',
+    title: 'TV Atlas',
+    icon: path.join(ICON_DIR, process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+      additionalArguments: [`--tv-stream-base=${streamBase}`]
+    }
+  })
+
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'), process.env.TV_ATLAS_DEBUG === '1' ? { query: { debug: '1' } } : undefined)
+  win.once('ready-to-show', () => {
+    if (state.settings.maximized) win.maximize()
+    win.show()
+  })
+  win.on('show', () => { rememberBounds(); refreshTray() })
+  win.on('resize', rememberBounds)
+  win.on('move', rememberBounds)
+  win.on('maximize', rememberBounds)
+  win.on('unmaximize', rememberBounds)
+  win.on('close', event => {
+    rememberBounds()
+    saveStateNow()
+    if (!quitting) {
+      event.preventDefault()
+      win.hide()
+    }
+  })
+  win.on('closed', () => { win = null })
+  win.webContents.on('will-navigate', event => event.preventDefault())
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // The iframe's own `load` event does not fire in Electron for the
+  // cross-origin YouTube player, so tell the renderer when the embed frame
+  // has actually committed; this clears the "Could not load" timeout.
+  win.webContents.on('did-frame-navigate', (event, url, httpResponseCode, httpStatusText, isMainFrame) => {
+    if (isMainFrame) return
+    if (!/^https:\/\/(www\.)?youtube(?:-nocookie)?\.com\/embed\//i.test(url)) return
+    sendToRenderer('youtube-frame-ready', { url })
+  })
+
+  if (process.env.TV_ATLAS_SCREENSHOT) {
+    const log = message => fs.appendFileSync(process.env.TV_ATLAS_SCREENSHOT + '.log', message + '\n')
+    win.webContents.on('console-message', (event, level, message, line, sourceId) => {
+      const text = message !== undefined ? message : (event && event.message) || ''
+      const source = sourceId !== undefined ? sourceId : (event && event.sourceId) || ''
+      log(`[console] ${text} (${source}:${line !== undefined ? line : (event && event.lineNumber) || 0})`)
+    })
+    win.webContents.on('did-fail-load', (_event, code, description) => log(`[load-failed] ${code} ${description}`))
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(async () => {
+        const execPath = process.env.TV_ATLAS_EXEC
+        if (execPath) {
+          try {
+            const source = fs.readFileSync(execPath, 'utf8')
+            const result = await win.webContents.executeJavaScript(source, true)
+            log('[exec] ' + JSON.stringify(result))
+          } catch (error) {
+            log('[exec] failed ' + error.message)
+          }
+          await new Promise(resolve => setTimeout(resolve, Number(process.env.TV_ATLAS_EXEC_WAIT || 2500)))
+        }
+        try {
+          const image = await win.webContents.capturePage()
+          fs.writeFileSync(process.env.TV_ATLAS_SCREENSHOT, image.toPNG())
+          log('[screenshot] saved ' + process.env.TV_ATLAS_SCREENSHOT)
+        } catch (error) {
+          log('[screenshot] failed ' + error.message)
+        }
+        if (process.env.TV_ATLAS_QUIT_AFTER_SHOT === '1') app.quit()
+      }, Number(process.env.TV_ATLAS_SCREENSHOT_DELAY || 8000))
+    })
+  }
+}
+
+function showWindow() {
+  if (!win) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+}
+
+function toggleWindow() {
+  if (!win) return
+  if (win.isVisible() && !win.isMinimized() && win.isFocused()) win.hide()
+  else showWindow()
+}
+
+function sendToRenderer(channel, payload) {
+  if (win && !win.webContents.isDestroyed()) win.webContents.send(channel, payload)
+}
+
+// ---------------------------------------------------------------------------
+// Tray icon and menu
+// ---------------------------------------------------------------------------
+function trayIcon(active) {
+  const file = active ? 'tray-active.png' : 'tray.png'
+  const image = nativeImage.createFromPath(path.join(ICON_DIR, file))
+  return image.resize({ width: 16, height: 16, quality: 'best' })
+}
+
+function statusText() {
+  const status = latestStatus
+  if (!status || !status.running) return 'TV Atlas'
+  if (status.stopped) return 'TV Atlas — stopped'
+  const name = status.stationName || status.title || 'Unknown channel'
+  return `TV Atlas — ${status.paused ? 'Paused' : 'Playing'}: ${name}${status.muted ? ' (muted)' : ''}`
+}
+
+function isDarkTheme() {
+  const preference = (state.settings && state.settings.theme) || 'dark'
+  if (preference === 'system') return nativeTheme.shouldUseDarkColors
+  return preference !== 'light'
+}
+
+function setThemePreference(preference) {
+  if (!['system', 'dark', 'light'].includes(preference)) return
+  state.settings.theme = preference
+  saveStateSoon()
+  sendToRenderer('theme-changed', isDarkTheme())
+  refreshTray()
+}
+
+function buildTrayMenu() {
+  const status = latestStatus || {}
+  const playing = status.running === true && !status.stopped
+  const paused = status.paused === true
+  const stopped = status.stopped === true
+  const hasChannel = Boolean(status.stationName || status.hasLastStation)
+  const theme = (state.settings && state.settings.theme) || 'dark'
+  return Menu.buildFromTemplate([
+    { label: 'Open TV Atlas', click: () => showWindow() },
+    { type: 'separator' },
+    {
+      label: playing && !paused ? 'Pause' : (stopped ? 'Resume' : 'Play'),
+      enabled: hasChannel || playing,
+      click: () => {
+        if (stopped) sendToRenderer('tray-command', 'resume')
+        else sendToRenderer('tray-command', playing ? 'toggle' : 'playpause')
+      }
+    },
+    { label: 'Next channel', enabled: playing || paused, click: () => sendToRenderer('tray-command', 'next') },
+    { label: 'Previous channel', enabled: playing || paused, click: () => sendToRenderer('tray-command', 'previous') },
+    { label: 'Stop', enabled: Boolean(status.running), click: () => sendToRenderer('tray-command', 'stop') },
+    { type: 'separator' },
+    { label: 'Tune randomly', click: () => sendToRenderer('tray-command', 'random') },
+    { label: 'Volume +5%', click: () => sendToRenderer('tray-command', 'volume-up') },
+    { label: 'Volume −5%', click: () => sendToRenderer('tray-command', 'volume-down') },
+    { label: status.muted ? 'Unmute' : 'Mute', click: () => sendToRenderer('tray-command', 'mute') },
+    {
+      label: 'Theme',
+      submenu: [
+        { label: 'Dark', type: 'radio', checked: theme === 'dark', click: () => setThemePreference('dark') },
+        { label: 'Light', type: 'radio', checked: theme === 'light', click: () => setThemePreference('light') },
+        { label: 'Follow system', type: 'radio', checked: theme === 'system', click: () => setThemePreference('system') }
+      ]
+    },
+    { label: 'Sign in to YouTube…', click: () => openYouTubeLogin() },
+    { type: 'separator' },
+    { label: 'Quit TV Atlas', click: () => { quitting = true; app.quit() } }
+  ])
+}
+
+function refreshTray() {
+  if (!tray) return
+  const status = latestStatus || {}
+  const active = status.running === true && !status.stopped && !status.paused
+  tray.setImage(trayIcon(active))
+  tray.setToolTip(statusText().slice(0, 120))
+}
+
+function createTray() {
+  tray = new Tray(trayIcon(false))
+  tray.setToolTip('TV Atlas')
+  tray.on('click', () => toggleWindow())
+  tray.on('double-click', () => showWindow())
+  tray.on('right-click', () => tray.popUpContextMenu(buildTrayMenu()))
+}
+
+// ---------------------------------------------------------------------------
+// IPC
+// ---------------------------------------------------------------------------
+ipcMain.handle('api', async (_event, action, payload) => core.apiAction(action, payload))
+
+ipcMain.handle('cache:read', async (_event, name) => readCache(name))
+ipcMain.handle('cache:write', async (_event, name, data) => writeCache(name, data))
+ipcMain.handle('cache:stale', async (_event, name) => isCacheStale(await readCache(name)))
+
+ipcMain.handle('state:get', () => state)
+
+ipcMain.handle('state:set', (_event, patch) => {
+  if (!patch || typeof patch !== 'object') return state
+  if (Array.isArray(patch.favorites)) {
+    state.favorites = patch.favorites.slice(0, 500).map(sanitizeStation).filter(Boolean)
+  }
+  if (Array.isArray(patch.recent)) {
+    state.recent = patch.recent.slice(0, 30).map(sanitizeStation).filter(Boolean)
+  }
+  if (Number.isFinite(Number(patch.volume))) {
+    state.volume = Math.max(0, Math.min(100, Math.round(Number(patch.volume))))
+  }
+  if (typeof patch.muted === 'boolean') state.muted = patch.muted
+  if (patch.lastStation !== undefined) state.lastStation = sanitizeStation(patch.lastStation)
+  saveStateSoon()
+  return state
+})
+
+ipcMain.handle('clipboard:write', (_event, text) => {
+  const value = String(text || '').replace(/[\r\n\t]+/g, ' ').slice(0, 512)
+  if (!value) return false
+  clipboard.writeText(value)
+  return true
+})
+
+ipcMain.handle('window:minimize', () => { if (win) win.minimize() })
+ipcMain.handle('window:close', () => { if (win) win.hide() })
+ipcMain.handle('window:toggle-maximize', () => {
+  if (!win) return
+  if (win.isMaximized()) win.unmaximize()
+  else win.maximize()
+})
+ipcMain.handle('window:is-maximized', () => Boolean(win && win.isMaximized()))
+ipcMain.handle('theme:get', () => isDarkTheme())
+ipcMain.handle('app:version', () => app.getVersion())
+ipcMain.handle('youtube:auth-status', () => youtubeAuthStatus())
+ipcMain.handle('youtube:login', () => openYouTubeLogin())
+
+ipcMain.handle('subtitle:state', () => Object.assign({}, subtitleEngine.getStatus(), {
+  config: state.settings.subtitles
+}))
+ipcMain.handle('subtitle:get-config', () => state.settings.subtitles)
+ipcMain.handle('subtitle:set-config', (_event, patch) => {
+  state.settings.subtitles = sanitizeSubtitleConfig(patch, state.settings.subtitles)
+  saveStateSoon()
+  subtitleEngine.resetSession()
+  return state.settings.subtitles
+})
+ipcMain.handle('subtitle:test', (_event, config) => subtitleEngine.testTranslation(config))
+ipcMain.handle('subtitle:start', async () => {
+  try {
+    const status = await subtitleEngine.beginCapture()
+    return { ok: true, status }
+  } catch (error) {
+    return {
+      ok: false,
+      error: String((error && error.message) || error),
+      status: subtitleEngine.getStatus()
+    }
+  }
+})
+ipcMain.handle('subtitle:stop', () => subtitleEngine.endCapture())
+ipcMain.on('subtitle:audio', (_event, buffer) => {
+  subtitleEngine.pushAudio(buffer)
+})
+ipcMain.handle('external:open', (_event, url) => {
+  const target = String(url || '')
+  if (!/^https:\/\/(www\.)?youtube\.com\/watch\?v=[A-Za-z0-9_-]{11}/i.test(target)) return false
+  shell.openExternal(target).catch(() => {})
+  return true
+})
+
+ipcMain.on('ui:status', (_event, status) => {
+  if (!status || typeof status !== 'object') return
+  latestStatus = {
+    running: status.running === true,
+    paused: status.paused === true,
+    stopped: status.stopped === true,
+    stationName: String(status.stationName || '').slice(0, 160),
+    title: String(status.title || '').slice(0, 160),
+    muted: status.muted === true,
+    hasLastStation: status.hasLastStation === true,
+    error: String(status.error || '').slice(0, 200)
+  }
+  refreshTray()
+})
+
+// ---------------------------------------------------------------------------
+// App lifecycle
+// ---------------------------------------------------------------------------
+const gotLock = app.requestSingleInstanceLock()
+if (!gotLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => showWindow())
+
+  app.whenReady().then(async () => {
+    configureYouTubeReferrer()
+    configureDisplayMedia()
+    subtitleEngine.start()
+    try {
+      await startStreamRelay()
+    } catch (error) {
+      console.warn('Stream relay could not start:', error.message)
+    }
+    if (process.platform === 'darwin') {
+      // Native macOS app menu: enables Cmd+Q, Cmd+C/V in the search field, etc.
+      Menu.setApplicationMenu(Menu.buildFromTemplate([
+        {
+          label: 'TV Atlas',
+          submenu: [
+            { role: 'about' },
+            { type: 'separator' },
+            { role: 'hide' },
+            { role: 'hideOthers' },
+            { role: 'unhide' },
+            { type: 'separator' },
+            { role: 'quit' }
+          ]
+        },
+        { role: 'editMenu' },
+        { role: 'windowMenu' }
+      ]))
+    }
+    createWindow()
+    createTray()
+    core.ensureCatalog().catch(error => console.warn('[tv-atlas] initial catalog warm-up failed:', error.message))
+
+    nativeTheme.on('updated', () => sendToRenderer('theme-changed', isDarkTheme()))
+
+    const shortcuts = {
+      MediaPlayPause: 'playpause',
+      MediaNextTrack: 'next',
+      MediaPreviousTrack: 'previous',
+      MediaStop: 'stop'
+    }
+    for (const [accelerator, action] of Object.entries(shortcuts)) {
+      try {
+        globalShortcut.register(accelerator, () => {
+          if (latestStatus && latestStatus.running) sendToRenderer('tray-command', action)
+        })
+      } catch (error) { /* another app owns this media key */ }
+    }
+  })
+
+  app.on('before-quit', () => {
+    quitting = true
+    subtitleEngine.stop()
+    rememberBounds()
+    saveStateNow()
+    globalShortcut.unregisterAll()
+    if (relayServer) { try { relayServer.close() } catch (error) { /* ignore */ } }
+  })
+
+  // Keep running in the tray when the window is hidden.
+  app.on('window-all-closed', () => { if (quitting) app.quit() })
+
+  app.on('activate', () => showWindow())
+}

@@ -1,0 +1,71 @@
+'use strict'
+
+const { contextBridge, ipcRenderer } = require('electron')
+
+const streamArg = process.argv.find(arg => typeof arg === 'string' && arg.startsWith('--tv-stream-base='))
+const streamBase = streamArg ? streamArg.slice('--tv-stream-base='.length) : ''
+
+contextBridge.exposeInMainWorld('tvAtlas', {
+  platform: process.platform,
+  api: (action, payload) => ipcRenderer.invoke('api', action, payload),
+  streamUrl: url => streamBase ? streamBase + encodeURIComponent(String(url || '')) : 'stream?url=' + encodeURIComponent(String(url || '')),
+  cacheRead: name => ipcRenderer.invoke('cache:read', name),
+  cacheWrite: (name, data) => ipcRenderer.invoke('cache:write', name, data),
+  cacheStale: name => ipcRenderer.invoke('cache:stale', name),
+  stateGet: () => ipcRenderer.invoke('state:get'),
+  stateSet: patch => ipcRenderer.invoke('state:set', patch),
+  clipboardWrite: text => ipcRenderer.invoke('clipboard:write', text),
+  windowMinimize: () => ipcRenderer.invoke('window:minimize'),
+  windowClose: () => ipcRenderer.invoke('window:close'),
+  windowToggleMaximize: () => ipcRenderer.invoke('window:toggle-maximize'),
+  windowIsMaximized: () => ipcRenderer.invoke('window:is-maximized'),
+  themeGet: () => ipcRenderer.invoke('theme:get'),
+  appVersion: () => ipcRenderer.invoke('app:version'),
+  sendStatus: status => ipcRenderer.send('ui:status', status),
+  onThemeChanged: callback => {
+    const listener = (_event, dark) => callback(dark)
+    ipcRenderer.on('theme-changed', listener)
+    return () => ipcRenderer.removeListener('theme-changed', listener)
+  },
+  onCommand: callback => {
+    const listener = (_event, command) => callback(command)
+    ipcRenderer.on('tray-command', listener)
+    return () => ipcRenderer.removeListener('tray-command', listener)
+  },
+  onYouTubeFrameReady: callback => {
+    const listener = (_event, info) => callback(info || {})
+    ipcRenderer.on('youtube-frame-ready', listener)
+    return () => ipcRenderer.removeListener('youtube-frame-ready', listener)
+  },
+  youtubeAuthStatus: () => ipcRenderer.invoke('youtube:auth-status'),
+  youtubeLogin: () => ipcRenderer.invoke('youtube:login'),
+  onYouTubeAuthChanged: callback => {
+    const listener = (_event, status) => callback(status || {})
+    ipcRenderer.on('youtube-auth-changed', listener)
+    return () => ipcRenderer.removeListener('youtube-auth-changed', listener)
+  },
+  openExternal: url => ipcRenderer.invoke('external:open', url),
+  subtitleAvailable: process.platform === 'win32',
+  subtitleState: () => ipcRenderer.invoke('subtitle:state'),
+  subtitleGetConfig: () => ipcRenderer.invoke('subtitle:get-config'),
+  subtitleSetConfig: config => ipcRenderer.invoke('subtitle:set-config', config),
+  subtitleTest: config => ipcRenderer.invoke('subtitle:test', config),
+  subtitleStartCapture: () => ipcRenderer.invoke('subtitle:start'),
+  subtitleStopCapture: () => ipcRenderer.invoke('subtitle:stop'),
+  subtitleAudio: buffer => ipcRenderer.send('subtitle:audio', buffer),
+  onSubtitleOriginal: callback => {
+    const listener = (_event, payload) => callback(payload || {})
+    ipcRenderer.on('subtitle-original', listener)
+    return () => ipcRenderer.removeListener('subtitle-original', listener)
+  },
+  onSubtitleResult: callback => {
+    const listener = (_event, payload) => callback(payload || {})
+    ipcRenderer.on('subtitle-result', listener)
+    return () => ipcRenderer.removeListener('subtitle-result', listener)
+  },
+  onSubtitleStatus: callback => {
+    const listener = (_event, status) => callback(status || {})
+    ipcRenderer.on('subtitle-status', listener)
+    return () => ipcRenderer.removeListener('subtitle-status', listener)
+  }
+})

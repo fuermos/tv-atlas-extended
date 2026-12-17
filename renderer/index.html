@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; connect-src 'self' http: https:; media-src 'self' blob: http: https:; worker-src 'self' blob:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>TV Atlas</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="dark">
+  <div id="app">
+    <header class="header" id="header">
+      <div class="title">TV ATLAS</div>
+      <div class="search-wrap">
+        <input id="searchInput" class="search-input" type="text" maxlength="128" spellcheck="false" autocomplete="off" placeholder="Search channel, country, or category">
+      </div>
+      <button id="randomBtn" class="icon-btn" type="button" title="Tune randomly (R)" aria-label="Tune randomly"></button>
+      <button id="helpBtn" class="icon-btn help-text" type="button" title="Show controls (?)" aria-label="Show controls">?</button>
+      <button id="closeBtn" class="icon-btn" type="button" title="Close to tray" aria-label="Close to tray"></button>
+    </header>
+
+    <div class="body" id="body">
+      <section class="map-pane" id="mapPane">
+        <div class="globe-wrap" id="globeWrap">
+          <canvas id="globeCanvas" aria-label="Interactive world TV globe"></canvas>
+          <div class="globe-tooltip" id="globeTooltip">
+            <div class="tt-name" id="tooltipName"></div>
+            <div class="tt-detail" id="tooltipDetail"></div>
+          </div>
+        </div>
+
+        <div class="zoom-controls" id="zoomControls">
+          <button id="zoomInBtn" class="zoom-btn" type="button" title="Zoom in" aria-label="Zoom in"></button>
+          <div class="zoom-divider"></div>
+          <button id="zoomOutBtn" class="zoom-btn" type="button" title="Zoom out" aria-label="Zoom out"></button>
+        </div>
+
+        <div class="map-hint" id="mapHint"></div>
+        <div class="signal-count" id="signalCount">0 signals</div>
+
+        <div class="video-pip" id="videoPip" hidden>
+          <div class="pip-bar" id="pipBar">
+            <div class="pip-title" id="pipTitle">TV Atlas</div>
+            <div class="pip-actions">
+              <button id="pipCcBtn" class="pip-text-btn" type="button" title="实时中文字幕 (Ctrl+Shift+C)" hidden>字幕</button>
+              <button id="pipSubSettingsBtn" class="icon-btn pip-btn" type="button" title="字幕设置" aria-label="字幕设置" hidden></button>
+              <button id="pipSignInBtn" class="pip-text-btn" type="button" title="Sign in to YouTube" hidden>登录 YouTube</button>
+              <button id="pipOpenBtn" class="icon-btn pip-btn" type="button" title="Open in browser (uses your browser login)" aria-label="Open in browser" hidden></button>
+              <button id="pipExpandBtn" class="icon-btn pip-btn" type="button" title="Expand video" aria-label="Expand video"></button>
+              <button id="pipCloseBtn" class="icon-btn pip-btn" type="button" title="Stop playback" aria-label="Stop playback"></button>
+            </div>
+          </div>
+          <div class="pip-stage" id="pipStage">
+            <video id="videoPlayer" playsinline controls hidden></video>
+            <iframe id="youtubeFrame" title="YouTube live player" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen hidden></iframe>
+            <div class="pip-message" id="pipMessage" hidden></div>
+            <div class="subtitle-overlay" id="subtitleOverlay" hidden>
+              <div class="subtitle-chip" id="subtitleChip" hidden></div>
+              <div class="subtitle-original" id="subtitleOriginal" hidden></div>
+              <div class="subtitle-translation" id="subtitleTranslation"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="v-divider"></div>
+
+      <aside class="sidebar" id="sidebar">
+        <div class="tabs" id="tabs">
+          <button class="tab-btn" type="button" data-mode="world">World</button>
+          <button class="tab-btn" type="button" data-mode="favorites">Favorites</button>
+          <button class="tab-btn" type="button" data-mode="recent">Recent</button>
+          <div class="tab-marker" id="tabMarker"></div>
+        </div>
+
+        <div class="station-list" id="stationList" role="listbox" aria-label="Channels" tabindex="-1">
+          <div class="list-content" id="listContent">
+            <div class="list-rows" id="listRows"></div>
+          </div>
+          <div class="list-empty" id="listEmpty" hidden></div>
+          <div class="list-loading" id="listLoading" hidden>LOADING CHANNELS</div>
+        </div>
+
+        <div class="player-panel" id="playerPanel">
+          <div class="player-info">
+            <div class="station-logo" id="stationLogo" hidden>
+              <img id="stationLogoImg" alt="">
+            </div>
+            <div class="player-text">
+              <div class="now-playing" id="nowPlaying">Nothing playing</div>
+              <div class="track-line" id="trackLine" hidden></div>
+              <div class="player-status" id="playerStatus">Choose a signal to begin</div>
+            </div>
+            <button id="playingFavBtn" class="icon-btn playing-fav" type="button" hidden></button>
+          </div>
+
+          <div class="player-controls">
+            <div class="transport">
+              <button id="prevBtn" class="icon-btn" type="button" title="Previous channel"></button>
+              <button id="playBtn" class="icon-btn" type="button" title="Play"></button>
+              <button id="nextBtn" class="icon-btn" type="button" title="Next channel"></button>
+              <button id="stopBtn" class="icon-btn" type="button" title="Stop"></button>
+            </div>
+            <div class="volume-area">
+              <button id="muteBtn" class="icon-btn" type="button" title="Mute (M)"></button>
+              <div class="volume-wrap" id="volumeWrap">
+                <div class="volume-pct" id="volumePct">70%</div>
+                <div class="volume-slider" id="volumeSlider" role="slider" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="70" tabindex="-1">
+                  <div class="vs-track"></div>
+                  <div class="vs-fill" id="volumeFill"></div>
+                  <div class="vs-knob" id="volumeKnob"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <div class="help-pane" id="helpPane" hidden>
+      <div class="help-content">
+        <h2 class="help-title">CONTROLS</h2>
+        <div class="help-grid" id="helpGrid"></div>
+      </div>
+    </div>
+
+    <div class="sub-modal" id="subtitleModal" hidden>
+      <div class="sub-dialog" role="dialog" aria-modal="true" aria-label="实时中文字幕设置">
+        <div class="sub-dialog-head">
+          <div class="sub-dialog-title">实时中文字幕</div>
+          <button id="subtitleModalCloseBtn" class="icon-btn" type="button" title="Close" aria-label="Close"></button>
+        </div>
+        <div class="sub-dialog-body">
+          <div class="sub-field sub-field-status">
+            <span class="sub-label">Whisper</span>
+            <span id="subtitleEngineState" class="sub-engine-state">加载中…</span>
+          </div>
+          <label class="sub-field">
+            <span class="sub-label">翻译接口地址（OpenAI 兼容）</span>
+            <input id="subtitleBaseUrl" class="sub-input" type="text" spellcheck="false" autocomplete="off">
+          </label>
+          <label class="sub-field">
+            <span class="sub-label">模型名</span>
+            <input id="subtitleModel" class="sub-input" type="text" spellcheck="false" autocomplete="off">
+          </label>
+          <label class="sub-field">
+            <span class="sub-label">API Key</span>
+            <input id="subtitleApiKey" class="sub-input" type="password" spellcheck="false" autocomplete="off">
+          </label>
+          <label class="sub-field">
+            <span class="sub-label">源语言</span>
+            <select id="subtitleLanguage" class="sub-input">
+              <option value="auto">自动检测</option>
+              <option value="en">English</option>
+              <option value="ja">日本語</option>
+              <option value="ko">한국어</option>
+              <option value="zh">中文</option>
+              <option value="es">Español</option>
+              <option value="fr">Français</option>
+              <option value="de">Deutsch</option>
+              <option value="it">Italiano</option>
+              <option value="pt">Português</option>
+              <option value="ru">Русский</option>
+              <option value="ar">العربية</option>
+              <option value="tr">Türkçe</option>
+              <option value="hi">हिन्दी</option>
+              <option value="th">ไทย</option>
+              <option value="vi">Tiếng Việt</option>
+              <option value="id">Bahasa Indonesia</option>
+              <option value="nl">Nederlands</option>
+              <option value="pl">Polski</option>
+            </select>
+          </label>
+          <label class="sub-check">
+            <input id="subtitleShowOriginal" type="checkbox">
+            <span>显示原文（双语字幕）</span>
+          </label>
+          <div class="sub-hint">Whisper 随应用启动和退出；识别的是系统正在播放的声音，建议单独播放 TV Atlas。翻译接口兼容 Qwen4、LM Studio、Ollama 等 OpenAI 格式服务。快捷键 Ctrl+Shift+C 开关字幕。</div>
+          <div class="sub-test-result" id="subtitleTestResult" hidden></div>
+        </div>
+        <div class="sub-dialog-actions">
+          <button id="subtitleTestBtn" class="sub-btn" type="button">测试翻译接口连接</button>
+          <span class="sub-spacer"></span>
+          <button id="subtitleCancelBtn" class="sub-btn" type="button">取消</button>
+          <button id="subtitleSaveBtn" class="sub-btn primary" type="button">保存</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="web-bridge.js"></script>
+  <script src="model.js"></script>
+  <script src="icons.js"></script>
+  <script src="globe.js"></script>
+  <script src="vendor/hls.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

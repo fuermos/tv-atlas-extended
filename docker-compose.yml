@@ -1,0 +1,21 @@
+services:
+  tv-atlas:
+    build: .
+    image: tv-atlas-web:1.1.0
+    container_name: tv-atlas
+    restart: unless-stopped
+    ports:
+      - "7094:7094"
+    environment:
+      - PORT=7094
+      - DATA_DIR=/data
+      # Optional: override Famelack data mirrors (comma separated, tried in order).
+      # - FAMELACK_DATA_ROOT=https://fastly.jsdelivr.net/gh/famelack/famelack-data@main/tv,https://data.famelack.com/tv
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||7094)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
