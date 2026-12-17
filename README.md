@@ -8,14 +8,16 @@
 
 - **多平台桌面端**：同一套 Electron 代码支持 Windows、Linux、macOS 构建；无边框窗口、系统托盘、全局媒体键、深浅色主题与窗口状态记忆。
 - **Docker Web 版**：`node:20-slim` 镜像，一条 `docker compose up -d --build` 即可在浏览器访问；与桌面端共享频道抓取/缓存核心 `server/core.js`。
-- **实时简体中文字幕（1.1.3，Windows 桌面版）**
-  - 播放小窗标题栏新增「字幕」按钮与字幕设置（⚙），快捷键 `Ctrl+Shift+C` 开关。
-  - 随包提供 Whisper base（ONNX q8）模型；应用启动时在 Electron 主进程的 worker 线程中加载一次，退出时随应用终止，无需 Python 或单独启动 Whisper 服务。
-  - 通过 Windows 系统回环音频采集当前播放的声音，能量 VAD 自动切句后本地识别，再调用 OpenAI 兼容接口翻译为简体中文。
-  - 原文 + 译文双语叠加在视频下方；停止播放或切换频道自动关闭音频采集。
-  - 设置弹窗可配置接口地址、模型名、API Key、源语言、是否显示原文，并可测试接口连接。
+- **实时简体中文字幕（1.2.0，Windows 桌面版）**
+  - 播放小窗标题栏新增「字幕」按钮与字幕设置（⚙），快捷键 `Ctrl+Shift+C` 开关；字幕改为**滚动双语字幕带**，保留最近 3 条、最新一条高亮，英文长句也更容易跟上。
+  - **低延迟双引擎**：默认 `自动` 模式使用 SenseVoiceSmall int8（`sherpa-onnx-node`，中 / 英 / 日 / 韩 / 粤）做增量识别；其他语言或手动选择「高准确 · Whisper」时回退到 Whisper base ONNX（q8）整句识别。
+  - **流式增量管线**：能量 VAD 每约 0.36–0.42 秒发送当前语音前缀做部分解码，连续两次假设取最长公共前缀（LocalAgreement）作为稳定前缀并立即送入流式翻译；句末做最终解码覆盖修正。翻译请求 `stream:true`，SSE token 增量上屏，新稳定前缀/句末优先，旧请求自动取消；中文/粤语原文直接跳过翻译接口。
+  - 随包提供 SenseVoice int8 与 Whisper base 模型；应用启动时以独立子进程加载两个引擎，退出时随应用终止，无需 Python 或单独启动 ASR 服务（两个引擎分别隔离进程，避免 Windows 下不同版本 `onnxruntime.dll` 冲突）。
+  - 通过 Windows 系统回环音频采集当前播放的声音；原文 + 译文叠在视频下方，最新译文先以流式片段显示，再被最终译文覆盖修正。
+  - 停止播放或切换频道自动关闭音频采集；设置弹窗可配置识别模式、接口地址、模型名、API Key、源语言、是否显示原文，并可测试接口连接。
   - 默认接口指向本机 LM Studio：`http://127.0.0.1:1234/v1`，默认模型 `qwen3-4b-instruct-2507`，API Key 留空。兼容 Qwen4、LM Studio、Ollama、OpenAI 等 OpenAI 格式服务。
   - 音频仅在本地识别，只有识别出的文字会发送到你配置的翻译接口，不上传音频。
+  - 技术与调研文档见 [`docs/wiki/`](docs/wiki/README.md)（架构、技术选型对比、调研结论、版本演进与发布说明）。
 - **播放体验修复**
   - YouTube Error 153 修复：为 YouTube / Google 请求补齐 Referer、Chrome UA 与 client hints，并监听 iframe 导航，避免慢速网络下误判加载失败。
   - YouTube 登录：桌面端提供应用内 Google 登录窗口，以及「在浏览器打开」按钮（复用系统浏览器登录状态）。
@@ -29,6 +31,7 @@
 3. 在 LM Studio 的 Developer / 本地服务页点击 **Start Server**，默认监听 `1234` 端口。
 4. 打开 TV Atlas，播放任意频道后点击标题栏「字幕」（或按 `Ctrl+Shift+C`）。
 5. 打开字幕设置（⚙）：
+   - 识别模式：保持默认 `自动` 即可（中/英/日/韩/粤走 SenseVoice 实时；其他语言或手动选“高准确”走 Whisper）
    - 接口地址：`http://127.0.0.1:1234/v1`
    - 模型名：填 LM Studio 加载的模型标识（可访问 `http://127.0.0.1:1234/v1/models` 查看 `id`）
    - API Key：服务未开启鉴权则留空
@@ -43,7 +46,8 @@
 
 ```bash
 npm install
-npm run model:fetch   # 下载 Whisper base ONNX 模型到 whisper/models/（不随 Git 仓库提交）
+npm run model:fetch   # 下载 Whisper base + SenseVoice int8 模型（不随 Git 仓库提交）
+# 也可单独下载：npm run model:fetch:whisper / npm run model:fetch:sensevoice
 ```
 
 国内网络可设置 npm / Electron 镜像：
@@ -61,10 +65,10 @@ npm install
 
 ```powershell
 npm run dist
-# 生成 dist\TV-Atlas-1.1.3-win-x64.exe（便携单文件）
+# 生成 dist\TV-Atlas-1.2.0-win-x64.exe（便携单文件）
 ```
 
-构建配置会把 `subtitle-whisper-worker.js` 与 `node_modules` 解包到 `resources/app.asar.unpacked`，并把 `whisper/models` 放入 `resources/whisper/models`。`dist/`、`test-shots/` 与 `whisper/models/` 均不提交到仓库。
+构建配置会把 `subtitle-whisper-worker.js`、`subtitle-sensevoice-worker.js` 与 `node_modules` 解包到 `resources/app.asar.unpacked`，并把 `whisper/models` 与 `sensevoice/models/sense-voice` 分别放入 `resources/whisper/models`、`resources/sensevoice/models/sense-voice`。`dist/`、`test-shots/`、`whisper/models/` 与 `sensevoice/models/` 均不提交到仓库。
 
 ### Linux / macOS 桌面版
 
@@ -75,11 +79,12 @@ npm run dist:mac     # 生成 macOS zip（需在 macOS 或带 Docker 的 Linux �
 
 当前实时字幕仅在 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 桌面端与 Web 版不显示字幕按钮。
 
-1.1.3 发布包（均未签名）：
+1.2.0 发布包（Windows，未签名）：
 
-- `TV-Atlas-1.1.3-win-x64.exe`：Windows 10/11 x64 便携单文件（含实时字幕与 Whisper 模型）。
-- `TV-Atlas-1.1.3-linux-x64.AppImage`：Linux x64，下载后执行 `chmod +x` 再运行。
-- `TV-Atlas-1.1.3-mac-x64.zip` / `TV-Atlas-1.1.3-mac-arm64.zip`：macOS Intel / Apple Silicon，解压后拖入「应用程序」；首次打开如被 Gatekeeper 拦截，可执行 `xattr -cr "/Applications/TV Atlas.app"` 或右键选择「打开」。
+- `TV-Atlas-1.2.0-win-x64.exe`：Windows 10/11 x64 便携单文件，包含 SenseVoice + Whisper 双引擎与低延迟流式字幕。
+- Linux / macOS 的 1.2.0 包尚未构建（实时字幕目前仍仅 Windows 启用）；1.1.3 多平台包保留在旧 Release：
+  - `TV-Atlas-1.1.3-win-x64.exe`、`TV-Atlas-1.1.3-linux-x64.AppImage`、`TV-Atlas-1.1.3-mac-x64.zip`、`TV-Atlas-1.1.3-mac-arm64.zip`。
+- 历史 1.1.3 Linux/macOS 首次打开如被 Gatekeeper 拦截，可执行 `xattr -cr "/Applications/TV Atlas.app"` 或右键选择「打开」。
 
 ### Web 版（Docker Compose）
 
@@ -98,11 +103,12 @@ docker compose up -d --build
 main.js                       Electron 主进程：窗口、托盘、YouTube 登录、本地流中继、字幕 IPC
 preload.js                    预加载脚本：window.tvAtlas / window.TA 桥接 API
 login-preload.js              YouTube 登录窗口的隐私/UA 伪装脚本
-subtitle.js                   字幕引擎：配置校验、VAD、Whisper worker 调度、OpenAI 兼容翻译
-subtitle-whisper-worker.js    worker_threads Whisper 推理：本地 ONNX 模型加载、语言检测、转写
+subtitle.js                   字幕引擎：配置校验、VAD、双引擎调度、LocalAgreement、流式翻译
+subtitle-sensevoice-worker.js SenseVoice 子进程：sherpa-onnx int8 增量/最终解码（1.2.0+）
+subtitle-whisper-worker.js     Whisper 子进程：本地 ONNX 模型加载、语言检测、整句转写
 renderer/
-  index.html / styles.css     主界面与字幕叠层、字幕设置弹窗
-  app.js                      地球仪交互、频道列表、播放控制、字幕采集与 UI 逻辑
+  index.html / styles.css     主界面、滚动字幕带、字幕设置弹窗
+  app.js                      地球仪交互、频道列表、播放控制、字幕采集与滚动字幕 UI
   globe.js / model.js         地球仪绘制与频道数据模型
   web-bridge.js               Web 版与桌面端统一桥接层
   icons.js / vendor/hls.*     图标与 HLS 播放库
@@ -112,8 +118,13 @@ server/
   server.js                   Web 版 HTTP 宿主
 tools/
   fetch-whisper-model.js      下载 Whisper ONNX 模型文件
+  fetch-sensevoice-model.js   下载 SenseVoice int8 模型文件
   make-icon.js                生成应用图标
-whisper/models/               本地模型目录（Git 忽略，由 npm run model:fetch 获取）
+whisper/models/               本地 Whisper 模型目录（Git 忽略，由 npm run model:fetch:whisper 获取）
+sensevoice/models/            本地 SenseVoice 模型目录（Git 忽略，由 npm run model:fetch:sensevoice 获取）
+licenses/                     第三方模型许可全文（FunASR Model License v1.1）
+docs/wiki/                    版本化技术 Wiki（架构、选型调研、演进、测试发布、Release Notes）
+HANDOFF.md                    维护者交接文档
 Dockerfile / docker-compose.yml
 LICENSE                       本项目 MIT 许可证（保留上游版权声明）
 LICENSE-upstream-MIT.txt      上游原始 MIT 许可证全文
@@ -123,16 +134,17 @@ THIRD_PARTY_NOTICES.md        第三方组件与数据来源说明
 ## 实现说明
 
 - 字幕音频管线：渲染层通过 `navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })` 获取系统回环音频（Electron 主进程 `setDisplayMediaRequestHandler` 返回 Windows `loopback` 音频源），丢弃视频轨后用 `AudioContext({ sampleRate: 16000 })` 转成 16 kHz 单声道 Int16 PCM，经 IPC 发往主进程。
-- 主进程按 32ms 帧做能量 VAD：预卷 7 帧、静音 600ms 收句、单句最长 5.2 秒；队列最多保留 3 句，旧句自动丢弃，避免延迟累积。
-- Whisper worker 使用 `@huggingface/transformers@3.4.2` + `onnxruntime-node@1.20.1`，模型固定为 `onnx-community/whisper-base` q8，不访问网络；自动语言检测通过 encoder + decoder 首次解码的语言 token 实现。
-- 翻译请求带上一句中英对照作为上下文，系统提示词要求只输出简体中文译文；超时 15 秒，失败时保留原文并展示错误原因。
-- 该实现已在 Windows 10 x64 实机验证：开发模式、`win-unpacked` 与单文件便携 exe 均能自动加载 Whisper（约 1.7–4.4 秒）；本地测试音频经系统回环采集后，VAD 自动切句、Whisper 识别、OpenAI 兼容接口翻译并叠加双语字幕；停止播放后采集状态归零、字幕叠加层隐藏。
-- 其余多平台/Web 功能沿用并保留 1.1.0–1.1.2 的验证结论与构建产物；1.1.3 已同时构建 Windows x64、Linux x64 与 macOS x64 / arm64 发布包，实时字幕仅在 Windows 启用。
+- 主进程按 32ms 帧做能量 VAD。1.2.0 默认（SenseVoice 实时模式）：预卷 4 帧、最短语音 180ms、静音收句 340ms、单句最长 3.4 秒（超长时保留最后约 160ms 重叠帧，避免句尾丢字）；每约 360ms 且累计语音达到 420ms 后，把当前语音前缀发给 SenseVoice 子进程做部分解码；连续两次部分结果取最长公共前缀（LocalAgreement，英文截到完整单词边界）作为稳定前缀，立即流式翻译；句末最终解码覆盖修正。
+- 双引擎子进程：`subtitle-sensevoice-worker.js` 与 `subtitle-whisper-worker.js` 均由主进程通过 `child_process.fork`（`serialization: 'advanced'`）启动，随应用启动与退出。**关键发现**：两个原生库各自携带不同版本的 `onnxruntime.dll`，在同进程内同时加载会导致第二个 worker 加载失败（`The operating system cannot run %1`）；因此两个引擎必须进程隔离。
+- 翻译：OpenAI 兼容 `/chat/completions`，`stream:true`、`temperature:0`、`max_tokens:140`；SSE `delta.content` 增量清洗后上屏；稳定前缀增长时新请求优先（完成当前后再发最新前缀，句末取消未完成的部分请求）；保留上一句中英对照作为上下文；超时 15 秒，失败时保留原文并展示错误原因。中文/粤语按字符占比判定为直通，不调用翻译接口。
+- 识别引擎选择：`auto`（默认，中/英/日/韩/粤走 SenseVoice，其余语言回退 Whisper）、`realtime`（强制 SenseVoice）、`accurate`（强制 Whisper）；某个引擎加载失败时启动采集会自动回退到另一个就绪引擎。
+- 1.2.0 验证（本机 Windows 10 x64，开发测试）：真实 `test_wavs_zh.wav`（5.6s）首个部分字幕约 1.25s 出现，稳定前缀与流式译文约 2–3.5s 增量上屏，句末最终结果约 0.6s 内覆盖修正；`test_wavs_en.wav`（7.15s）部分字幕约 1.7s 出现、流式译文逐 token 上屏、最终 Whisper 回退与流式翻译均通过；打包版 `win-unpacked` / 单文件便携 exe 探针验证结果见 [`docs/wiki/releases/v1.2.0.md`](docs/wiki/releases/v1.2.0.md)。
+- 1.1.x 的历史功能与验证结论保留在 [`docs/wiki/releases/v1.1.3.md`](docs/wiki/releases/v1.1.3.md)；1.1.3 已构建 Windows x64、Linux x64 与 macOS x64 / arm64 发布包，实时字幕仅在 Windows 启用。
 
 ## 开源协议与致谢
 
 - 本项目采用 **MIT License**，完整文本见 [`LICENSE`](LICENSE)。
 - 上游 [omarchy-tv-atlas](https://github.com/dincercelik/omarchy-tv-atlas)（Copyright (c) 2026 Dincer Celik）与 [omarchy-radio-atlas](https://github.com/AksharP5/omarchy-radio-atlas)（Copyright (c) 2026 Akshar Patel）均为 MIT 许可；上游原始许可全文保留在 [`LICENSE-upstream-MIT.txt`](LICENSE-upstream-MIT.txt)。
 - 频道数据来自 Famelack（MIT），但**不覆盖**其指向的第三方直播流；地图数据来自 Natural Earth（公共领域）；国家搜索名称来源见 `renderer/assets/NOTICE.md`。
-- 运行时与打包组件（Electron、@huggingface/transformers、ONNX Runtime、sharp、hls.js、Whisper base ONNX 模型等）的许可与数据说明详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+- 运行时与打包组件（Electron、@huggingface/transformers、ONNX Runtime、sherpa-onnx、sharp、hls.js、Whisper base ONNX 模型、SenseVoiceSmall 模型等）的许可与数据说明详见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)；FunASR 模型许可全文见 [`licenses/FunASR-MODEL_LICENSE.txt`](licenses/FunASR-MODEL_LICENSE.txt)。
 - 本项目为非官方扩展版；`TV Atlas` 名称仅用于说明来源与兼容性，不代表原作者官方发布。

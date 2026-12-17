@@ -30,7 +30,7 @@
     pipExpandBtn: $('pipExpandBtn'), pipCloseBtn: $('pipCloseBtn'),
     pipStage: $('pipStage'), pipMessage: $('pipMessage'),
     subtitleOverlay: $('subtitleOverlay'), subtitleChip: $('subtitleChip'),
-    subtitleOriginal: $('subtitleOriginal'), subtitleTranslation: $('subtitleTranslation'),
+    subtitleLines: $('subtitleLines'), subtitleEngine: $('subtitleEngine'),
     subtitleModal: $('subtitleModal'), subtitleModalCloseBtn: $('subtitleModalCloseBtn'),
     subtitleBaseUrl: $('subtitleBaseUrl'), subtitleModel: $('subtitleModel'),
     subtitleApiKey: $('subtitleApiKey'), subtitleLanguage: $('subtitleLanguage'),
@@ -1148,10 +1148,11 @@
   let subtitleProcessor = null
   let subtitleSource = null
   let subtitleSink = null
-  let subtitlePending = false
-  let subtitleLast = { original: '', translation: '', translated: false, error: '' }
-  let subtitleEngine = { available: false, loading: true, ready: false, error: '', active: false, model: '' }
-  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', showOriginal: true }
+  let subtitleLines = []
+  let subtitleActiveLineId = ''
+  let subtitleLineSeq = 0
+  let subtitleEngine = { available: false, loading: true, ready: false, error: '', active: false, engine: '', model: '' }
+  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', showOriginal: true, engine: 'auto' }
 
   function canUseSubtitles() {
     return typeof TA.subtitleStartCapture === 'function' &&
@@ -1184,6 +1185,87 @@
     return output
   }
 
+  function clearSubtitleLines() {
+    subtitleLines = []
+    subtitleActiveLineId = ''
+  }
+
+  function activeSubtitleLine() {
+    return subtitleLines.find(line => line.id === subtitleActiveLineId) || subtitleLines[subtitleLines.length - 1] || null
+  }
+
+  function ensureSubtitleLine(payload) {
+    const providedId = payload && payload.id ? String(payload.id) : ''
+    let id = providedId || subtitleActiveLineId
+    if (!id) {
+      id = 'line-' + (++subtitleLineSeq)
+    }
+    let line = subtitleLines.find(item => item.id === id)
+    if (!line) {
+      line = {
+        id,
+        original: '',
+        translation: '',
+        translated: false,
+        error: '',
+        pending: false,
+        final: false,
+        language: ''
+      }
+      subtitleLines.push(line)
+      while (subtitleLines.length > 3) subtitleLines.shift()
+    }
+    if (!providedId) subtitleActiveLineId = id
+    return line
+  }
+
+  function renderSubtitleLines() {
+    if (!el.subtitleLines) return
+    el.subtitleLines.textContent = ''
+    const showOriginal = subtitleConfig.showOriginal !== false
+    let lines = subtitleLines
+    if (!subtitleActive) {
+      const hint = subtitleStarting ? '正在连接系统音频…' : (subtitleError ? '实时字幕未开启' : '')
+      lines = hint ? [{ id: 'placeholder', original: '', translation: hint, translated: false, error: '', pending: false, final: false }] : []
+    } else if (!lines.length) {
+      lines = [{ id: 'placeholder', original: '', translation: '正在聆听…', translated: false, error: '', pending: true, final: false }]
+    }
+    for (const line of lines) {
+      const wrap = document.createElement('div')
+      wrap.className = 'subtitle-line' + (line.id === subtitleActiveLineId || lines.length === 1 ? ' active' : '')
+      const duplicateTranslation = Boolean(line.translation && line.original &&
+        line.translation.trim() === line.original.trim())
+      if (showOriginal && line.original && !duplicateTranslation) {
+        const originalEl = document.createElement('div')
+        originalEl.className = 'subtitle-original'
+        originalEl.textContent = line.original
+        wrap.appendChild(originalEl)
+      }
+      let translationText = line.translation || ''
+      let translationPending = false
+      if (!translationText) {
+        if (line.pending && line.original) {
+          translationText = '翻译中…'
+          translationPending = true
+        } else if (line.original) {
+          translationText = line.original
+        } else if (line.pending) {
+          translationText = '正在聆听…'
+          translationPending = true
+        }
+      }
+      if (translationText) {
+        const translationEl = document.createElement('div')
+        translationEl.className = 'subtitle-translation' +
+          (translationPending ? ' pending' : '') +
+          (line.error ? ' error' : '')
+        translationEl.textContent = translationText
+        wrap.appendChild(translationEl)
+      }
+      el.subtitleLines.appendChild(wrap)
+    }
+  }
+
   function updateSubtitleUI() {
     const supported = canUseSubtitles()
     if (el.pipCcBtn) {
@@ -1202,7 +1284,7 @@
         stateText = '加载中…'
         stateClass = 'loading'
       } else if (subtitleEngine.ready) {
-        stateText = '已随应用启动 · ' + (subtitleEngine.model || 'Whisper base') + ' · 就绪'
+        stateText = '已随应用启动 · ' + (subtitleEngine.model || '实时识别引擎') + ' · 就绪'
         stateClass = 'ok'
       } else if (subtitleEngine.error) {
         stateText = subtitleEngine.error
@@ -1218,53 +1300,35 @@
 
     let chip = ''
     let chipError = false
-    let originalText = ''
-    let translationText = ''
-    let translationPending = false
     if (!subtitleActive) {
       if (subtitleStarting) {
         chip = '正在开启实时字幕…'
-        translationText = '正在连接系统音频…'
       } else {
         chip = subtitleError
         chipError = true
-        translationText = '实时字幕未开启'
       }
     } else {
+      const line = activeSubtitleLine()
       if (subtitleEngine.error) {
         chip = subtitleEngine.error
         chipError = true
       } else if (subtitleEngine.loading && !subtitleEngine.ready) {
-        chip = 'Whisper 正在加载模型…'
+        chip = '识别引擎正在加载模型…'
+      } else if (subtitleEngine.ready) {
+        chip = '实时字幕 · ' + (subtitleEngine.model || 'SenseVoice')
       }
-      if (subtitleLast.error) {
-        chip = '翻译失败：' + subtitleLast.error
+      if (line && line.error) {
+        chip = '翻译失败：' + line.error
         chipError = true
-      } else if (subtitlePending) {
+      } else if (line && line.pending && !line.translation) {
         chip = '翻译中…'
-      }
-      originalText = subtitleLast.original || ''
-      if (subtitlePending) {
-        translationText = '翻译中…'
-        translationPending = true
-      } else if (subtitleLast.translation) {
-        translationText = subtitleLast.translation
-      } else if (subtitleLast.original) {
-        translationText = subtitleLast.original
-      } else {
-        translationText = '正在聆听…'
       }
     }
 
     el.subtitleChip.hidden = !chip
     el.subtitleChip.textContent = chip
     el.subtitleChip.classList.toggle('error', chipError)
-    const showOriginal = subtitleConfig.showOriginal !== false
-    el.subtitleOriginal.hidden = !(originalText && showOriginal)
-    el.subtitleOriginal.textContent = originalText
-    el.subtitleTranslation.textContent = translationText
-    el.subtitleTranslation.classList.toggle('pending', translationPending)
-    el.subtitleTranslation.classList.toggle('error', Boolean(subtitleLast.error))
+    renderSubtitleLines()
   }
 
   function applySubtitleStatus(status) {
@@ -1275,6 +1339,7 @@
       ready: status.ready === true,
       error: String(status.error || ''),
       active: status.active === true,
+      engine: status.engine || subtitleEngine.engine || '',
       model: status.model || subtitleEngine.model || ''
     }
     if (status.config && typeof status.config === 'object') {
@@ -1364,15 +1429,14 @@
     subtitleStarting = true
     const startSeq = ++subtitleStartSeq
     subtitleError = ''
-    subtitlePending = false
-    subtitleLast = { original: '', translation: '', translated: false, error: '' }
+    clearSubtitleLines()
     updateSubtitleUI()
     try {
       const started = await TA.subtitleStartCapture()
       if (startSeq !== subtitleStartSeq) return
       if (started && started.status) applySubtitleStatus(started.status)
       if (!started || started.ok !== true) {
-        throw new Error((started && started.error) || 'Whisper 未就绪')
+        throw new Error((started && started.error) || '识别引擎未就绪')
       }
       await openSubtitleCapture()
       if (startSeq !== subtitleStartSeq) {
@@ -1402,8 +1466,7 @@
     subtitleActive = false
     subtitleStarting = false
     subtitleError = ''
-    subtitlePending = false
-    subtitleLast = { original: '', translation: '', translated: false, error: '' }
+    clearSubtitleLines()
     cleanupSubtitleCapture()
     if (wasOn && canUseSubtitles()) {
       try { TA.subtitleStopCapture().catch(() => {}) } catch (error) { /* ignore */ }
@@ -1421,28 +1484,47 @@
   function initSubtitles() {
     if (!canUseSubtitles()) { updateSubtitleUI(); return }
     TA.onSubtitleStatus(status => applySubtitleStatus(status))
-    TA.onSubtitleOriginal(payload => {
-      if (!subtitleActive) return
-      subtitleLast = {
-        original: String((payload && payload.original) || ''),
-        translation: '',
-        translated: false,
-        error: ''
-      }
-      subtitlePending = true
-      updateSubtitleUI()
-    })
-    TA.onSubtitleResult(payload => {
-      if (!subtitleActive) return
-      subtitlePending = false
-      subtitleLast = {
-        original: String((payload && payload.original) || ''),
-        translation: String((payload && payload.translation) || (payload && payload.original) || ''),
-        translated: Boolean(payload && payload.translated === true),
-        error: String((payload && payload.error) || '')
-      }
-      updateSubtitleUI()
-    })
+    if (typeof TA.onSubtitleOriginal === 'function') {
+      TA.onSubtitleOriginal(payload => {
+        if (!subtitleActive) return
+        const line = ensureSubtitleLine(payload)
+        line.original = String((payload && payload.original) || '')
+        line.language = String((payload && payload.language) || line.language || '')
+        if (!line.translation) line.pending = true
+        if (!payload || !payload.final || subtitleLines[subtitleLines.length - 1] === line) {
+          subtitleActiveLineId = line.id
+        }
+        updateSubtitleUI()
+      })
+    }
+    if (typeof TA.onSubtitleTranslation === 'function') {
+      TA.onSubtitleTranslation(payload => {
+        if (!subtitleActive) return
+        const line = ensureSubtitleLine(payload)
+        const text = String((payload && payload.translation) || '')
+        if (text) line.translation = text
+        line.translated = Boolean(payload && payload.translated === true)
+        line.error = String((payload && payload.error) || '')
+        line.pending = line.translation ? false : (!line.original && !line.final)
+        if (!line.final && subtitleLines[subtitleLines.length - 1] === line) subtitleActiveLineId = line.id
+        updateSubtitleUI()
+      })
+    }
+    if (typeof TA.onSubtitleResult === 'function') {
+      TA.onSubtitleResult(payload => {
+        if (!subtitleActive) return
+        const line = ensureSubtitleLine(payload)
+        line.original = String((payload && payload.original) || line.original || '')
+        line.translation = String((payload && payload.translation) || (payload && payload.original) || line.translation || '')
+        line.translated = Boolean(payload && payload.translated === true)
+        line.error = String((payload && payload.error) || '')
+        line.pending = false
+        line.final = true
+        line.language = String((payload && payload.language) || line.language || '')
+        if (!subtitleActiveLineId || subtitleLines[subtitleLines.length - 1] === line) subtitleActiveLineId = line.id
+        updateSubtitleUI()
+      })
+    }
     TA.subtitleState().then(status => applySubtitleStatus(status)).catch(() => { updateSubtitleUI() })
     updateSubtitleUI()
   }
@@ -1460,6 +1542,11 @@
       el.subtitleLanguage.appendChild(option)
     }
     el.subtitleLanguage.value = language
+    if (el.subtitleEngine) {
+      const engine = subtitleConfig.engine || 'auto'
+      const hasEngine = Array.from(el.subtitleEngine.options).some(option => option.value === engine)
+      el.subtitleEngine.value = hasEngine ? engine : 'auto'
+    }
     el.subtitleShowOriginal.checked = subtitleConfig.showOriginal !== false
     el.subtitleTestResult.hidden = true
     el.subtitleTestResult.textContent = ''
@@ -1490,6 +1577,7 @@
       model: el.subtitleModel.value.trim(),
       apiKey: el.subtitleApiKey.value.trim(),
       sourceLanguage: el.subtitleLanguage.value,
+      engine: el.subtitleEngine ? el.subtitleEngine.value : 'auto',
       showOriginal: el.subtitleShowOriginal.checked
     }
     try {
@@ -2217,8 +2305,8 @@
           active: subtitleActive,
           starting: subtitleStarting,
           error: subtitleError,
-          pending: subtitlePending,
-          last: subtitleLast,
+          lines: subtitleLines.map(line => Object.assign({}, line)),
+          activeLineId: subtitleActiveLineId,
           engine: subtitleEngine,
           config: subtitleConfig
         }),

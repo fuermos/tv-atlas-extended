@@ -1,0 +1,80 @@
+# 04 · 测试与发布
+
+## 1. 单元/集成测试桩
+
+仓库不包含大模型与个人凭据；本地可用 Node 编写临时测试桩（不提交，或按需加入 `tools/`）验证 `subtitle.js`：
+
+1. **本地模拟 OpenAI SSE 服务**
+   - `POST /v1/chat/completions` 返回 `Content-Type: text/event-stream`；
+   - 每 50–60ms 写入一条 `data: {"choices":[{"delta":{"content":"..."}}]}`，最后写 `data: [DONE]`；
+   - 验证请求体 `stream: true`、`model`、`temperature: 0` 与消息上下文。
+2. **真实音频输入**
+   - 使用模型目录中 `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/test_wavs_zh.wav`、`test_wavs_en.wav`（16 kHz 单声道 16-bit）。
+   - 按 100ms 实时切片调用 `engine.pushAudio(piece.buffer)`，模拟渲染层回环采集节奏。
+3. **观察事件**
+   - `sendToRenderer` 记录 `subtitle-original`、`subtitle-translation`、`subtitle-result` 的时间戳与内容；
+   - 检查部分原文是否在 1–2 秒内出现、稳定前缀是否增长、流式译文是否多次更新、最终结果是否覆盖、中文是否零翻译请求、请求是否 `stream:true`。
+4. **双引擎测试**
+   - 分别以 `engine: 'auto'`、`engine: 'accurate'` 启动，确认 `sensevoice` 与 `whisper` 子进程同时 ready，互不冲突。
+
+### 1.2.0 开发测试结果（Node 22 + Windows 10 x64，4 线程 CPU）
+
+| 用例 | 结果 |
+| --- | --- |
+| 中文 5.59s wav（auto） | 首个部分原文约 1.25s 出现；约 2.1s 得到正确短语，约 3.5s 稳定前缀流式上屏；中文直通，翻译 HTTP 请求数 = 0；拆为 2 句，最终结果在句末后约 0.6s 内返回 |
+| 英文 7.15s wav（auto） | 首个部分原文约 1.7s 出现；稳定前缀增长后触发流式翻译，SSE 增量事件逐 token 到达；最终结果 `The tribal chieftain called for the boy ... gold.`（最终解码修正了部分解码的误识别） |
+| 英文 7.15s wav（accurate / Whisper） | 两引擎就绪；Whisper 整句转写 + 流式翻译成功；整句耗时长于 SenseVoice（符合准确档定位） |
+| 双引擎并发加载 | 改为独立子进程后均 ready，无 `The operating system cannot run %1` 冲突 |
+
+## 2. Electron 启动探针
+
+1.1.3 已有的调试环境变量在 1.2.0 继续可用：
+
+| 环境变量 | 作用 |
+| --- | --- |
+| `TV_ATLAS_DEBUG=1` | 启用调试接口/日志 |
+| `TV_ATLAS_SCREENSHOT=<path>` | 启动后截图 |
+| `TV_ATLAS_EXEC=<js>` | 在渲染进程执行脚本（可用 `TV.subtitleState()` 检查状态/配置） |
+| `TV_ATLAS_EXEC_WAIT=<ms>` | 执行前等待 |
+| `TV_ATLAS_QUIT_AFTER_SHOT=1` | 截图/执行后退出 |
+
+检查项：
+- 字幕状态为 `model: "SenseVoice int8 · 实时低延迟"` 且 `ready: true`；
+- 引擎状态 `engines.sensevoice.ready` 与 `engines.whisper.ready` 均为 true；
+- 默认配置无个人 API Key/内网地址；
+- 单文件便携 exe 与 `win-unpacked` 均能 fork 子进程加载两个模型。
+
+## 3. 打包检查
+
+```powershell
+# Windows
+npm run dist
+# 产物：dist\TV-Atlas-1.2.0-win-x64.exe
+```
+
+- `extraResources`：`sensevoice/models/sense-voice` → `resources/sensevoice/models/sense-voice`；`whisper/models` → `resources/whisper/models`。
+- `asarUnpack`：两个 worker 脚本 + `node_modules/**`（含 `sherpa-onnx-node`、`sherpa-onnx-win-x64`、`onnxruntime-node`）。
+- 检查 `win-unpacked/resources` 下模型与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）。
+- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产**不要删除或覆盖**。
+
+## 4. 发布流程
+
+1. 更新版本号（`package.json`、`package-lock.json`）与各平台 `artifactName`。
+2. `git status` 确认未暂存 `whisper/models/`、`sensevoice/models/`、`dist/`、`state.json`、token 文件等。
+3. 提交并推送 `origin`（内网 Gitea）与 `github`（公开仓库）。
+4. GitHub 创建 Release（tag `v1.2.0`），上传 Windows 包。大文件直传若不稳：
+   ```powershell
+   curl.exe -X POST -H "Authorization: token <TOKEN>" -H "Content-Type: application/exe" `
+     --data-binary "@dist\TV-Atlas-1.2.0-win-x64.exe" --limit-rate 8M -H "Expect:" --http1.1 -4 `
+     "https://uploads.github.com/repos/fuermos/tv-atlas-extended/releases/<ID>/assets?name=TV-Atlas-1.2.0-win-x64.exe"
+   ```
+   token 只从本机仓库外的凭据文件读取，不写进仓库或文档。
+5. 同步内网 Gitea Release（可选）。
+6. 匿名访问验证 Release 页面与附件 HTTP 200。
+7. 更新 `HANDOFF.md` 与 `docs/wiki/releases/v1.2.0.md` 的最终发布记录。
+
+## 5. 已知限制与回滚
+
+- 若打包版 Electron `fork` 子进程失败（例如 Electron fuse 禁用 RunAsNode 或杀软拦截），状态栏会显示“启动失败/已退出”，字幕不可用；可回到 1.1.3 exe（保留在 `dist`/`release-dist`）。排查方向：`subtitle.log`、`TV_ATLAS_DEBUG=1`。
+- 部分解码误识别与小语种回退见 [02-technology-options.md](02-technology-options.md) 第 5 节。
+- 日志与状态文件只在本机 `%APPDATA%\TV Atlas\`；不要将含个人接口地址/Key 的 `state.json` 或带旧配置的 exe 上传发布。

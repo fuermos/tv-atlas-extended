@@ -2,6 +2,7 @@
 node_modules/
 dist/
 release-dist/
+release-1.2.0/
 data/
 test-shots/
 *.log
@@ -10,8 +11,9 @@ test-shots/
 .DS_Store
 Thumbs.db
 
-# 本地 Whisper 模型（体积较大，使用 npm run model:fetch 下载）
+# 本地 Whisper / SenseVoice 模型（体积较大，使用 npm run model:fetch 下载）
 whisper/models/
+sensevoice/models/
 
 # 环境变量与本机配置
 .env

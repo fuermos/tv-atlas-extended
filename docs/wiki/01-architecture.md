@@ -1,0 +1,105 @@
+# 01 · 系统架构
+
+## 1. 总体组成
+
+```text
+┌────────────────────────────────────────────────────────────────────┐
+│ Electron 主进程 (main.js)                                          │
+│  · BrowserWindow / 托盘 / 全局媒体键 / 主题                         │
+│  · YouTube 登录窗口、iframe 导航与 Error 153 修复                   │
+│  · 本地 HLS 回环中继 + SSRF 防护（server/core.js）                  │
+│  · 字幕引擎 (subtitle.js)                                           │
+│      ├─ 配置 sanitize / IPC 事件 / 日志 dataDir/subtitle.log       │
+│      ├─ 16 kHz PCM 32ms 能量 VAD / 会话与历史上下文                 │
+│      ├─ 双引擎调度：SenseVoice（实时） / Whisper（准确回退）        │
+│      ├─ 流式翻译：OpenAI 兼容 /chat/completions (stream:true)       │
+│      └─ 子进程管理：child_process.fork × 2（独立进程隔离 DLL）      │
+└───────────┬──────────────────────────────────┬─────────────────────┘
+            │ IPC (preload.js / window.TA)      │ fork + advanced IPC
+            ▼                                   ▼
+┌──────────────────────────────┐   ┌──────────────────────────────────┐
+│ 渲染进程 renderer/           │   │ subtitle-sensevoice-worker.js    │
+│  · 地球仪 + 频道列表 + 播放器 │   │  sherpa-onnx OfflineRecognizer   │
+│  · getDisplayMedia 系统回环   │   │  SenseVoiceSmall int8 · CPU      │
+│  · AudioContext 16k → Int16  │   │  部分/最终解码                   │
+│  · 滚动字幕带 + 字幕设置弹窗  │   ├──────────────────────────────────┤
+└──────────────────────────────┘   │ subtitle-whisper-worker.js       │
+                                   │  @huggingface/transformers       │
+                                   │  Whisper base ONNX q8 · 语言检测 │
+                                   └──────────────────────────────────┘
+```
+
+Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与渲染层的地球仪/频道/播放功能，不包含桌面端的 YouTube 登录窗口和实时字幕。
+
+## 2. 实时字幕数据流（1.2.0）
+
+1. **音频采集（渲染层）**
+   - `getDisplayMedia({ video: true, audio: true })`，主进程 `setDisplayMediaRequestHandler` 在 Windows 上返回系统 `loopback` 音频源。
+   - 丢弃视频轨，`AudioContext({ sampleRate: 16000 })` + `ScriptProcessor(4096)` 转 16 kHz 单声道 PCM（Int16），经 `TA.subtitleAudio(buffer)` 发到主进程。
+2. **分帧与 VAD（主进程 `subtitle.js`）**
+   - 32 ms 帧（512 samples），带 RMS 能量阈值和自适应噪声底；预卷帧保证句首辅音不丢。
+   - 实时模式（SenseVoice）：`preRollFrames=4`、`minSpeechMs=180`、`silenceEndMs=340`、`maxUtteranceMs=3400`；超长句切断时保留最后 ~160 ms 重叠帧并继续下一句。
+   - 准确模式（Whisper）：`preRollFrames=7`、`silenceEndMs=600`、`maxUtteranceMs=5200`，沿用 1.1.3 的整句切分。
+3. **增量识别（SenseVoice 子进程）**
+   - 一句开始后，累计语音 ≥ `minPartialMs=420ms` 且距上次请求 ≥ `partialIntervalMs=360ms` 时，把当前整句前缀（含预卷）发给子进程做 `partial` 解码。
+   - 解码返回文本与语言标签（`<|zh|>`、`<|en|>` 等）按顺序串行处理；同一句只保留一个在途请求，若前一请求占用则等下一帧再触发。
+   - **LocalAgreement**：把当前部分假设与上一次假设取最长公共前缀，英文按单词边界截断，得到只增不减的 `committedText`（稳定前缀）。两个相邻假设一致的部分才送入翻译，降低识别抖动。
+   - 句末静音/超长触发 `partial:false` 最终解码；最终文本覆盖显示并触发最终翻译。
+   - 中文/粤语：部分文本若已是中文，直接作为译文预览/最终译文，不调用翻译接口。
+4. **流式翻译（主进程 → OpenAI 兼容接口）**
+   - 请求 `/chat/completions`：`stream:true`、`temperature:0`、`max_tokens:140`，系统提示要求“只翻译当前内容、不脑补后半句、只输出简体中文”，并携带上一句原文/译文作为上下文。
+   - SSE 逐行解析 `data:`，`choices[0].delta.content` 累加后清洗（去代码块/前缀/包裹引号），节流 ~60ms 发送增量译文事件。
+   - 稳定前缀增长时：同一句部分翻译请求完成后若 `committedText` 已变化，再发起最新前缀请求；句末最终解码时取消未完成的部分翻译，优先做最终翻译。
+   - 兼容不回 SSE 的 OpenAI 兼容实现（若响应 `application/json` 则直接取 `message.content`）。
+5. **渲染层滚动字幕带**
+   - 最多保留最近 3 条字幕；普通小窗显示最近 2 条，展开小窗显示最近 3 条。
+   - 每条由原文（小字）和译文（大字）组成；最新一条高亮，旧条半透明；译文流式原位更新；中文直通时原文与译文相同时只显示大字一份，避免重复。
+   - 状态 chip 显示“实时字幕 · 模型名 / 翻译中… / 翻译失败原因 / 引擎加载中”。
+
+## 3. IPC 与配置
+
+### 渲染层 → 主进程（preload 暴露）
+
+| API | IPC | 说明 |
+| --- | --- | --- |
+| `subtitleState()` | `subtitle:state` | 获取引擎状态 |
+| `subtitleGetConfig()` / `subtitleSetConfig(config)` | `subtitle:get-config` / `subtitle:set-config` | 读取/保存字幕配置；保存后 `sanitize`、保存状态并 `resetSession` |
+| `subtitleTest(config)` | `subtitle:test` | 测试翻译接口连通性（非流式） |
+| `subtitleStartCapture()` / `subtitleStopCapture()` | `subtitle:start` / `subtitle:stop` | 开始/结束字幕会话 |
+| `subtitleAudio(buffer)` | `subtitle:audio` | 发送 Int16 PCM |
+
+### 主进程 → 渲染层
+
+| 事件 | 载荷 | 说明 |
+| --- | --- | --- |
+| `subtitle-status` | `{available, loading, ready, error, active, engine, model, worker, language, engines}` | 任一引擎加载/失败/启动/停止时广播 |
+| `subtitle-original` | `{id, original, stableOriginal, language, final, ts}` | 部分或最终原文（带行 id） |
+| `subtitle-translation` | `{id, translation, translated, done, error, ts}` | 流式增量译文 |
+| `subtitle-result` | `{id, original, translation, translated, error, language, final, ts}` | 一句最终结果 |
+
+### 配置项（`DEFAULT_SUBTITLE_CONFIG`）
+
+`{ baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '', model: 'qwen3-4b-instruct-2507', sourceLanguage: 'auto', showOriginal: true, engine: 'auto' }`
+
+- `engine`: `auto` | `realtime` | `accurate`，1.2.0 新增。
+- `sourceLanguage`: 支持 `auto` 与 20+ 语言代码（1.2.0 增加 `yue` 粤语）。
+- `sanitizeSubtitleConfig` 校验协议（http/https）、长度、语言代码、引擎枚举，防止非法配置。
+
+## 4. 为什么两个 ASR 引擎用独立子进程
+
+1.2.0 最初尝试在同一个 Electron 主进程里用两个 `worker_threads` 分别加载 SenseVoice 与 Whisper，测试发现：
+
+- `sherpa-onnx-win-x64` 自带 `onnxruntime.dll`（约 17.8 MB）；
+- `onnxruntime-node` 也自带 `onnxruntime.dll`（约 14.7 MB），版本不同；
+- Windows 的 DLL 加载是进程级共享的，worker 线程不隔离原生库；后加载的一方报 `The operating system cannot run %1`。
+
+改为 `child_process.fork`（`serialization: 'advanced'`，支持 Int16Array 结构化传输）分别启动两个子进程后，两个引擎可同时就绪、互不影响；任一引擎崩溃也不会拖垮主进程。子进程通过环境变量 `TV_ATLAS_WORKER_DATA` 接收模型路径，退出/异常时主进程按最多 3 次、间隔 1.5 秒自动重启。
+
+## 5. 打包与运行时路径
+
+- 开发：`appDir` 下直接读取 `sensevoice/models/sense-voice`、`whisper/models` 和 worker 脚本。
+- 打包（electron-builder，asar 开启）：
+  - `subtitle-sensevoice-worker.js`、`subtitle-whisper-worker.js`、`node_modules/**` 解包到 `resources/app.asar.unpacked/`；
+  - `sensevoice/models/sense-voice/**`、`whisper/models/**` 放入 `resources/` 作为 `extraResources`；
+  - 主进程在 packaged 模式下用 `app.asar.unpacked` 下的 worker 路径 fork 子进程，子进程自然从其同级 `node_modules` 解析原生依赖。
+- 日志：`%APPDATA%\TV Atlas\subtitle.log`（追加写，超过 1 MB 清空重写），记录引擎加载耗时、每句音频长度、部分/最终解码耗时、翻译耗时与首 token 延迟。

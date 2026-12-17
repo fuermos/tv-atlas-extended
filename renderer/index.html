@@ -55,8 +55,7 @@
             <div class="pip-message" id="pipMessage" hidden></div>
             <div class="subtitle-overlay" id="subtitleOverlay" hidden>
               <div class="subtitle-chip" id="subtitleChip" hidden></div>
-              <div class="subtitle-original" id="subtitleOriginal" hidden></div>
-              <div class="subtitle-translation" id="subtitleTranslation"></div>
+              <div class="subtitle-lines" id="subtitleLines"></div>
             </div>
           </div>
         </div>
@@ -131,9 +130,17 @@
         </div>
         <div class="sub-dialog-body">
           <div class="sub-field sub-field-status">
-            <span class="sub-label">Whisper</span>
+            <span class="sub-label">识别引擎</span>
             <span id="subtitleEngineState" class="sub-engine-state">加载中…</span>
           </div>
+          <label class="sub-field">
+            <span class="sub-label">识别模式</span>
+            <select id="subtitleEngine" class="sub-input">
+              <option value="auto">自动（推荐：SenseVoice 实时，语言不支持时回退 Whisper）</option>
+              <option value="realtime">实时低延迟 · SenseVoice（中 / 英 / 日 / 韩 / 粤）</option>
+              <option value="accurate">高准确 · Whisper（多语言整句）</option>
+            </select>
+          </label>
           <label class="sub-field">
             <span class="sub-label">翻译接口地址（OpenAI 兼容）</span>
             <input id="subtitleBaseUrl" class="sub-input" type="text" spellcheck="false" autocomplete="off">
@@ -154,6 +161,7 @@
               <option value="ja">日本語</option>
               <option value="ko">한국어</option>
               <option value="zh">中文</option>
+              <option value="yue">粤语</option>
               <option value="es">Español</option>
               <option value="fr">Français</option>
               <option value="de">Deutsch</option>
@@ -174,7 +182,7 @@
             <input id="subtitleShowOriginal" type="checkbox">
             <span>显示原文（双语字幕）</span>
           </label>
-          <div class="sub-hint">Whisper 随应用启动和退出；识别的是系统正在播放的声音，建议单独播放 TV Atlas。翻译接口兼容 Qwen4、LM Studio、Ollama 等 OpenAI 格式服务。快捷键 Ctrl+Shift+C 开关字幕。</div>
+          <div class="sub-hint">SenseVoice 与 Whisper 随应用启动和退出；默认用 SenseVoice 做增量实时识别（中 / 英 / 日 / 韩 / 粤），其他语言自动回退 Whisper。识别的是系统正在播放的声音，建议单独播放 TV Atlas。翻译接口兼容 Qwen4、LM Studio、Ollama 等 OpenAI 格式流式服务。快捷键 Ctrl+Shift+C 开关字幕。</div>
           <div class="sub-test-result" id="subtitleTestResult" hidden></div>
         </div>
         <div class="sub-dialog-actions">

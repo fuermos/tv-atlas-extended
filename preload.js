@@ -58,6 +58,11 @@ contextBridge.exposeInMainWorld('tvAtlas', {
     ipcRenderer.on('subtitle-original', listener)
     return () => ipcRenderer.removeListener('subtitle-original', listener)
   },
+  onSubtitleTranslation: callback => {
+    const listener = (_event, payload) => callback(payload || {})
+    ipcRenderer.on('subtitle-translation', listener)
+    return () => ipcRenderer.removeListener('subtitle-translation', listener)
+  },
   onSubtitleResult: callback => {
     const listener = (_event, payload) => callback(payload || {})
     ipcRenderer.on('subtitle-result', listener)

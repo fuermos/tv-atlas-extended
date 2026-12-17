@@ -1,0 +1,27 @@
+# TV Atlas Extended — 版本化技术 Wiki
+
+本目录是 TV Atlas Extended 的长期技术文档，按主题与版本记录架构、技术选型、调研结论、验证数据与演进过程。发布说明与 README 面向使用者，这里面向维护者和后续版本迭代。
+
+## 阅读顺序
+
+| 文档 | 内容 |
+| --- | --- |
+| [01-architecture.md](01-architecture.md) | 当前桌面端、Web 版整体架构；1.2.0 低延迟字幕管线与 IPC 事件 |
+| [02-technology-options.md](02-technology-options.md) | 字幕延迟问题的技术选型、GitHub 调研对比、为何采用 SenseVoice + LocalAgreement + 流式翻译 |
+| [03-evolution.md](03-evolution.md) | 从 Web/Docker 到多平台桌面端、1.1.3 Whisper 字幕、1.2.0 低延迟字幕的演进路线 |
+| [04-testing-and-release.md](04-testing-and-release.md) | 音频测试桩、启动探针、打包/发布检查清单、已知限制 |
+| [releases/v1.1.3.md](releases/v1.1.3.md) | 1.1.3：多平台桌面端 + Windows Whisper 实时字幕 |
+| [releases/v1.2.0.md](releases/v1.2.0.md) | 1.2.0：SenseVoice 增量识别 + 流式翻译 + 滚动字幕带（Windows） |
+
+## 项目定位与许可
+
+- 上游：[dincercelik/omarchy-tv-atlas](https://github.com/dincercelik/omarchy-tv-atlas)（MIT），其上游为 [AksharP5/omarchy-radio-atlas](https://github.com/AksharP5/omarchy-radio-atlas)（MIT）。
+- 本仓库：非官方扩展版 **TV Atlas Extended**，整体以 MIT 许可发布，保留上游版权与许可声明（`LICENSE-upstream-MIT.txt`）。
+- 第三方组件与模型许可见仓库根目录 `THIRD_PARTY_NOTICES.md`；SenseVoice/FunASR 模型权重协议全文见 `licenses/FunASR-MODEL_LICENSE.txt`。
+- 公开发布仓库：<https://github.com/fuermos/tv-atlas-extended>。内网镜像不写入公开文档，凭据与个人 API Key 一律不进入仓库。
+
+## 当前状态（2026-12）
+
+- 最新版本：**1.2.0**（Windows x64 便携单文件），聚焦实时中文字幕低延迟改造。
+- Linux / macOS：1.1.3 包仍可用；实时字幕目前依赖 Windows 系统回环音频采集，其他平台尚未启用。
+- 后续路线见 [03-evolution.md](03-evolution.md)。

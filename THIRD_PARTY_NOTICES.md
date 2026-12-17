@@ -31,9 +31,17 @@
 | ONNX Runtime (onnxruntime-node) | ONNX 模型推理引擎 | MIT |
 | sharp | 图像处理依赖 | Apache-2.0 |
 | hls.js | 浏览器 HLS 播放 | Apache-2.0（许可全文见 `renderer/vendor/hls.LICENSE.txt`） |
-| Whisper base ONNX 模型（onnx-community/whisper-base） | 本地语音识别 | Apache-2.0（转换自 openai/whisper-base，模型卡标注 Apache-2.0） |
+| Whisper base ONNX 模型（onnx-community/whisper-base） | 本地语音识别（准确模式 / 多语言回退） | Apache-2.0（转换自 openai/whisper-base，模型卡标注 Apache-2.0） |
+| sherpa-onnx / sherpa-onnx-node | 本地 SenseVoice 推理引擎（1.2.0+） | Apache-2.0（https://github.com/k2-fsa/sherpa-onnx） |
+| SenseVoiceSmall 模型（sherpa-onnx 转换版 `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17`） | 本地实时语音识别（中 / 英 / 日 / 韩 / 粤，1.2.0+） | 模型权重遵循 FunASR Model Open Source License Agreement v1.1（FunAudioLLM / SenseVoiceSmall 官方权重，Alibaba Group 版权所有）；ONNX 转换产物来自 https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17 |
 
-Whisper 模型文件不提交到 Git 仓库，可通过 `npm run model:fetch` 下载到本地。若分发包含该模型的二进制安装包，请一并附上相应许可文本。
+Whisper 与 SenseVoice 模型文件不提交到 Git 仓库，可通过 `npm run model:fetch` 下载到本地（分别使用 `npm run model:fetch:whisper`、`npm run model:fetch:sensevoice`）。若分发包含模型的二进制安装包，请一并附上相应许可文本。
+
+### SenseVoice / FunASR 模型许可说明
+
+- SenseVoiceSmall 代码仓库（FunAudioLLM/SenseVoice）采用 MIT 许可，但**模型权重**单独遵循 [FunASR Model Open Source License Agreement v1.1](https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE)。本项目保留模型名称 `SenseVoiceSmall`，并注明来源为 FunAudioLLM / SenseVoice 与 FunASR（Alibaba Group），完整协议文本见 [`licenses/FunASR-MODEL_LICENSE.txt`](licenses/FunASR-MODEL_LICENSE.txt)。
+- 官方说明确认：遵守该协议时允许商业使用；协议第 2.2 条要求注明出处、作者信息并保留相关模型名称。本项目的模型下载脚本会把协议文本一并放入模型目录，构建时随模型打包到 `resources/sensevoice/models/sense-voice/MODEL_LICENSE.txt`。
+- 第三方转换产物（csukuangfj 的 sherpa-onnx 模型仓库）及其许可证信息请以对应模型卡为准；本项目未对模型权重进行再训练或修改，仅做 int8 ONNX 分发与推理调用。
 
 ## 4. 免责声明
 

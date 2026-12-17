@@ -1,10 +1,19 @@
-// TV Atlas — local Whisper worker (worker_threads).
-// Loads the bundled ONNX Whisper model once when the app starts, transcribes
-// PCM chunks sent from the main process, and exits when the app terminates.
+// TV Atlas — local Whisper worker.
+// Runs as a forked child process (or worker_threads in tests): loads the
+// bundled ONNX Whisper model once when the app starts, transcribes PCM chunks
+// sent from the main process, and exits when the app terminates.
 'use strict'
 
 const { parentPort, workerData } = require('worker_threads')
 const path = require('path')
+
+const workerArgs = workerData || (() => {
+  try {
+    return process.env.TV_ATLAS_WORKER_DATA ? JSON.parse(process.env.TV_ATLAS_WORKER_DATA) : {}
+  } catch (error) {
+    return {}
+  }
+})()
 
 let tf = null
 let transcriber = null
@@ -19,10 +28,23 @@ let chain = Promise.resolve()
 
 function post(message) {
   try {
-    parentPort.postMessage(message)
+    if (parentPort) parentPort.postMessage(message)
+    else if (typeof process.send === 'function') process.send(message)
   } catch (error) {
     /* parent closed */
   }
+}
+
+function onParentMessage(handler) {
+  if (parentPort) parentPort.on('message', handler)
+  else process.on('message', handler)
+}
+
+function closeWorker() {
+  try {
+    if (parentPort) parentPort.close()
+    else process.exit(0)
+  } catch (error) { /* ignore */ }
 }
 
 function prepareLanguageDetection() {
@@ -124,8 +146,8 @@ async function handleTranscribe(message) {
 
 async function init() {
   const started = Date.now()
-  const modelRoot = workerData && workerData.modelRoot
-  const modelId = (workerData && workerData.modelId) || 'onnx-community/whisper-base'
+  const modelRoot = workerArgs && workerArgs.modelRoot
+  const modelId = (workerArgs && workerArgs.modelId) || 'onnx-community/whisper-base'
   if (!modelRoot) throw new Error('Whisper model directory is missing')
   const withSep = modelRoot.endsWith(path.sep) ? modelRoot : modelRoot + path.sep
 
@@ -145,7 +167,7 @@ async function init() {
   })
 }
 
-parentPort.on('message', message => {
+onParentMessage(message => {
   if (!message || typeof message !== 'object') return
   if (message.type === 'transcribe') {
     chain = chain.then(() => handleTranscribe(message)).catch(error => {
@@ -154,7 +176,11 @@ parentPort.on('message', message => {
   }
 })
 
+if (typeof process.send === 'function' && !parentPort) {
+  process.on('disconnect', () => process.exit(0))
+}
+
 init().catch(error => {
   post({ type: 'error', error: String((error && error.message) || error) })
-  try { parentPort.close() } catch (closeError) { /* ignore */ }
+  setTimeout(closeWorker, 80)
 })
