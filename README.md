@@ -75,6 +75,12 @@ npm run dist:mac     # 生成 macOS zip（需在 macOS 或带 Docker 的 Linux �
 
 当前实时字幕仅在 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 桌面端与 Web 版不显示字幕按钮。
 
+1.1.3 发布包（均未签名）：
+
+- `TV-Atlas-1.1.3-win-x64.exe`：Windows 10/11 x64 便携单文件（含实时字幕与 Whisper 模型）。
+- `TV-Atlas-1.1.3-linux-x64.AppImage`：Linux x64，下载后执行 `chmod +x` 再运行。
+- `TV-Atlas-1.1.3-mac-x64.zip` / `TV-Atlas-1.1.3-mac-arm64.zip`：macOS Intel / Apple Silicon，解压后拖入「应用程序」；首次打开如被 Gatekeeper 拦截，可执行 `xattr -cr "/Applications/TV Atlas.app"` 或右键选择「打开」。
+
 ### Web 版（Docker Compose）
 
 ```bash
@@ -121,7 +127,7 @@ THIRD_PARTY_NOTICES.md        第三方组件与数据来源说明
 - Whisper worker 使用 `@huggingface/transformers@3.4.2` + `onnxruntime-node@1.20.1`，模型固定为 `onnx-community/whisper-base` q8，不访问网络；自动语言检测通过 encoder + decoder 首次解码的语言 token 实现。
 - 翻译请求带上一句中英对照作为上下文，系统提示词要求只输出简体中文译文；超时 15 秒，失败时保留原文并展示错误原因。
 - 该实现已在 Windows 10 x64 实机验证：开发模式、`win-unpacked` 与单文件便携 exe 均能自动加载 Whisper（约 1.7–4.4 秒）；本地测试音频经系统回环采集后，VAD 自动切句、Whisper 识别、OpenAI 兼容接口翻译并叠加双语字幕；停止播放后采集状态归零、字幕叠加层隐藏。
-- 其余多平台/Web 功能沿用并保留 1.1.0–1.1.2 的验证结论与构建产物；1.1.3 本轮仅构建 Windows 版本。
+- 其余多平台/Web 功能沿用并保留 1.1.0–1.1.2 的验证结论与构建产物；1.1.3 已同时构建 Windows x64、Linux x64 与 macOS x64 / arm64 发布包，实时字幕仅在 Windows 启用。
 
 ## 开源协议与致谢
 
