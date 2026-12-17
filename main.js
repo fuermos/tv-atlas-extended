@@ -764,7 +764,7 @@ if (!gotLock) {
   app.whenReady().then(async () => {
     configureYouTubeReferrer()
     configureDisplayMedia()
-    subtitleEngine.start()
+    if (process.platform === 'win32') subtitleEngine.start()
     try {
       await startStreamRelay()
     } catch (error) {
