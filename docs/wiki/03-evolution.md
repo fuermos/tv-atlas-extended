@@ -48,7 +48,7 @@
   3. 渲染层 `music` 行状态：连续音乐复用同一条字幕行；音乐预览若被真实语音覆盖则自动清理。
   4. 新增 5 条分类单元测试与真实模型/Whisper 集成验证；构建 Windows 1.2.1 便携包到独立目录 `release-1.2.1/`，保留 1.2.0 全部产物。
 
-## 阶段六：1.2.2 — hy-mt2 翻译调度优化（当前本地测试构建）
+## 阶段六：1.2.2 — hy-mt2 翻译调度优化（已发布 Windows 测试包）
 
 - 动因：用户实际使用本机 LM Studio + `hy-mt2-1.8b`，反馈“翻译部分改善不明显”。实测模型正常请求很快（首字 20–66ms、整句 90–130ms），但 LM Studio 偶发 700–900ms 首字/流尾停顿；7.15s 英文样例触发约 10 次翻译请求，半句直译连续覆盖，听感像频繁变化但质量不稳定。
 - 调研与取舍：
@@ -63,21 +63,38 @@
   5. 噪声 discard：`subtitle-result {discard:true, final:false}`，渲染层按 id 移除噪声/失败临时行。
   6. 失败源记录 `partialFailedSource`，避免同一稳定前缀失败后反复请求。
   7. 单测新增 8 条（总 13/13）；真实 hy-mt2 英文 e2e 请求数 10→7，日文 5 次；注入 1000ms 卡顿验证 supersede；音乐集成 7 项回归通过；Windows 1.2.2 便携包干净探针通过，旧产物保留。
-- 产物：`release-1.2.2/TV-Atlas-1.2.2-win-x64.exe`，本地测试构建，源码已推送 GitHub `main`（未发 Release）；细节见 [releases/v1.2.2.md](releases/v1.2.2.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+- 产物：`release-1.2.2/TV-Atlas-1.2.2-win-x64.exe`，Windows x64 本地测试构建，源码已推送 GitHub `main` 并发布 GitHub Release `v1.2.2`；细节见 [releases/v1.2.2.md](releases/v1.2.2.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+
+## 阶段七：1.2.3 — 完整分句翻译、提前收句与翻译缓存（当前本地测试构建）
+
+- 动因：1.2.2 把英文 7.15s 样例请求压到 7 次，但仍会翻译未说完的半句并出现 “部落首领呼吁” 之类半句错译；同时用户提出“同样内容不二次翻译”的缓存诉求。
+- 调研与取舍：
+  - 直接整段稳定前缀直译会让 hy-mt2 对未闭合句尾做猜测；改为只翻译稳定前缀中已闭合的完整分句，末尾半句等待句末最终翻译（用少量预览延迟换译文自然度）。
+  - SenseVoice 会给每个 partial 自动补句末标点，两个相同 partial 会把假句号写进 `committedText`，若按末尾句号切句会把英文切碎；因此末尾句末标点只用于“提前收句”判断，不作为部分翻译分句边界，并清理滞留的尾部句号。
+  - 提前收句最初尝试 64ms 静音门槛，实测把一句切成三段并产生错译；收紧为 `silenceMs >= 224ms` 才允许提前收句，静音收句 340→280ms、部分间隔 360→280ms。
+  - 真正 LLM KV cache 在 LM Studio/llama.cpp 服务端，OpenAI 兼容接口不可直接控制；应用层实现有界 LRU 翻译结果缓存（512 条）等价消除重复翻译请求，并保持固定系统提示词便于服务端自身复用 KV。
+- 实施：
+  1. `subtitle.js` 新增 `extractCompleteClauseSource`、`previewTranslationSource`、`endsWithSentencePunctuation`、`shouldEarlyFinalizePartial`、`createTranslationCache`、`translationCacheKey`；导出供单测。
+  2. 部分翻译只发已闭合分句；无标点长句 ≥12 英文/数字词或 ≥24 CJK 单位兜底整段预览；末尾自动句号不触发半句翻译。
+  3. 提前收句：部分结果到达时若静音 ≥224ms 且文本以句末标点结束，立即最终解码（`sense early finalize`）。
+  4. 512 条 LRU 翻译缓存：部分/最终命中直接复用、0 请求；最终命中优先于 `canReusePartialTranslation`；缓存不随 `resetSession` 清空、按 baseUrl/model 隔离、只存成功译文。
+  5. 单测新增 5 条（总 18/18）；真实 SenseVoice + hy-mt2 英文 e2e 请求 7→2、日文 5→3，英文无半句错译；两轮缓存 e2e 首句命中 `translate final cache hit`；音乐/语音 7 项回归 PASS；Windows 1.2.3 便携包干净探针通过，旧产物保留。
+- 产物：`release-1.2.3/TV-Atlas-1.2.3-win-x64.exe`，本地 Windows 测试构建，源码在 GitHub `main`（未发 Release）；细节见 [releases/v1.2.3.md](releases/v1.2.3.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
 ## 后续路线
 
 | 优先级 | 方向 | 说明 |
 | --- | --- | --- |
 | 中 | 字幕延迟进一步优化 | 可调研原生流式 Zipformer/Paraformer 或部分解码并行化；按日志实测优化 VAD 与节流参数；探索稳定前缀滞后时的尾部复用策略 |
-| 中 | 更强模型可选档 | 调研 Rumble-2-Flash / FireRedASR2-CTC 作为句末修正或准确档（需先确认 sherpa-onnx-node 绑定支持）；翻译可试 Hy-MT2-7B 或“只翻译完整分句”以质量优先 |
-| 中 | 本地翻译模型选项 | 支持 llama.cpp / LM Studio 本地小模型，免外部翻译接口（参考 LiveTranslate）；1.2.2 已针对本机 LM Studio + hy-mt2 优化调度 |
-| 中 | 发布与多平台 | 1.2.1 / 1.2.2 源码已推送 GitHub `main`，验收后决定是否创建 Release 上传本地测试包，按需补齐 Linux/macOS 构建 |
+| 中 | 更强模型可选档 | 调研 Rumble-2-Flash / FireRedASR2-CTC 作为句末修正或准确档（需先确认 sherpa-onnx-node 绑定支持）；翻译可试 Hy-MT2-7B 以质量优先；完整分句翻译已在 1.2.3 实现 |
+| 中 | 本地翻译模型选项 | 支持 llama.cpp / LM Studio 本地小模型，免外部翻译接口（参考 LiveTranslate）；1.2.2/1.2.3 已针对本机 LM Studio + hy-mt2 优化调度 |
+| 中 | 发布与多平台 | 1.2.2 已发布 GitHub Release；1.2.3 验收后决定是否创建 Release 并上传本地测试包，按需补齐 Linux/macOS 构建（字幕仍仅 Windows） |
 | 中 | 多平台字幕 | Linux（PipeWire/PulseAudio monitor）与 macOS（ScreenCaptureKit/BlackHole）音频采集与模型分发 |
 | 低 | HLS 预播放缓存 | 仅针对自有 HLS 播放器的可选延迟 1–2s 预翻译模式 |
+| 低 | 翻译缓存增强 | 1.2.3 已有 512 条进程内 LRU；可选评估持久化缓存（需考虑字幕内容落盘隐私）与缓存命中率统计 |
 | 低 | 字幕导出 / 双语切换 | SRT 导出、仅中文/仅原文模式、字号/位置可调 |
 
-> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.1（纯音乐识别）与 1.2.2（hy-mt2 翻译调度）均为 Windows x64 本地测试构建，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）与 1.2.3（完整分句 + 提前收句 + 翻译缓存）均为 Windows x64 本地测试构建，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
 ## 版本兼容与数据
 

@@ -21,14 +21,18 @@ const SENSE_LANGUAGES = new Set(['auto', 'zh', 'en', 'ja', 'ko', 'yue'])
 const TAIL_OVERLAP_FRAMES = 5 // ~160 ms overlap when a long utterance is cut by length
 const MUSIC_LABEL = '音乐'
 const PARTIAL_SUPERSEDE_MIN_AGE_MS = 120
+const EARLY_FINALIZE_MIN_SILENCE_MS = 224
+const CLAUSE_PREVIEW_FALLBACK_TOKENS = 12
+const CLAUSE_PREVIEW_FALLBACK_CJK = 24
+const TRANSLATION_CACHE_LIMIT = 512
 
 const REALTIME_VAD = {
   preRollFrames: 4,
   maxUtteranceMs: 3400,
-  silenceEndMs: 340,
+  silenceEndMs: 280,
   minSpeechMs: 180,
   minPartialMs: 420,
-  partialIntervalMs: 360
+  partialIntervalMs: 280
 }
 const ACCURATE_VAD = {
   preRollFrames: 7,
@@ -284,6 +288,124 @@ function canReusePartialTranslation(translatingSource, finalText, partialDone, p
   return finalKey === normalizeComparableSource(translatingSource)
 }
 
+const CLAUSE_DELIMITER_CHARS = new Set([',', '，', '、', ';', '；', ':', '：', '.', '!', '?', '。', '！', '？', '…'])
+const SENTENCE_END_PATTERN = /[.!?。！？…]+[\s"'”’)\]）】]*$/
+const CLOSING_CHARS_PATTERN = /^["'”’)\]）】]/
+
+function clauseBoundaryEnd(value, index) {
+  const ch = value[index]
+  if (!CLAUSE_DELIMITER_CHARS.has(ch)) return -1
+  let end = index + 1
+  while (end < value.length && CLAUSE_DELIMITER_CHARS.has(value[end])) end++
+  let after = end
+  while (after < value.length && CLOSING_CHARS_PATTERN.test(value[after])) after++
+  const next = value[after] || ''
+  const cjkOrWide = /[，、。；：！？…]/.test(ch)
+  if (!next || cjkOrWide || /\s/.test(next)) return after
+  return -1
+}
+
+// Only expose clauses that have already closed with punctuation. A trailing
+// unfinished clause is kept back so the translation model does not guess the
+// rest of the sentence from a half-clause.
+function extractCompleteClauseSource(text) {
+  const value = String(text || '').trim()
+  if (!value) return ''
+  let last = -1
+  for (let i = 0; i < value.length; i++) {
+    const end = clauseBoundaryEnd(value, i)
+    if (end > 0) {
+      last = end
+      i = end - 1
+    }
+  }
+  if (last <= 0) return ''
+  const candidate = value.slice(0, last).trim()
+  if (!candidate) return ''
+  const units = countPreviewUnits(candidate)
+  if (units.meaningful < 2) return ''
+  return candidate
+}
+
+function isLongUnpunctuatedPreview(text) {
+  const units = countPreviewUnits(text)
+  return units.cjk >= CLAUSE_PREVIEW_FALLBACK_CJK || units.tokens >= CLAUSE_PREVIEW_FALLBACK_TOKENS
+}
+
+function previewTranslationSource(text) {
+  const value = String(text || '').trim()
+  if (!value) return ''
+  const clause = extractCompleteClauseSource(value)
+  // SenseVoice appends sentence punctuation to partial hypotheses, so a
+  // period/question mark at the very end of the committed prefix is not a
+  // reliable clause boundary. A closed clause inside longer text (e.g.
+  // "Hello everyone, welcome...") is reliable; a trailing clause is handled
+  // by finalization or by a comma/semicolon/colon.
+  const terminalOnly = clause &&
+    clause.length >= value.length &&
+    /[.!?。！？…]["'”’)\]）】]*$/.test(clause)
+  if (clause && !terminalOnly) return clause
+  // Safety valve for long unpunctuated speech: do not leave the user without
+  // any translated preview forever while waiting for punctuation.
+  if (isLongUnpunctuatedPreview(value)) return value
+  return ''
+}
+
+function endsWithSentencePunctuation(text) {
+  const value = String(text || '').trim()
+  if (!value || !SENTENCE_END_PATTERN.test(value)) return false
+  const units = countPreviewUnits(value)
+  return units.tokens >= 2 || units.cjk >= 4 || units.meaningful >= 8
+}
+
+function shouldEarlyFinalizePartial(committedText, currentText, silenceMs) {
+  if ((Number(silenceMs) || 0) < EARLY_FINALIZE_MIN_SILENCE_MS) return false
+  return endsWithSentencePunctuation(committedText) || endsWithSentencePunctuation(currentText)
+}
+
+function createTranslationCache(maxEntries) {
+  const limit = Number.isFinite(maxEntries) && maxEntries > 0
+    ? Math.floor(maxEntries)
+    : TRANSLATION_CACHE_LIMIT
+  const store = new Map()
+  return {
+    get(key) {
+      if (!key || !store.has(key)) return ''
+      const value = store.get(key)
+      store.delete(key)
+      store.set(key, value)
+      return value
+    },
+    set(key, value) {
+      const text = String(value || '').trim()
+      if (!key || !text) return
+      if (store.has(key)) store.delete(key)
+      store.set(key, text)
+      while (store.size > limit) {
+        const oldest = store.keys().next().value
+        store.delete(oldest)
+      }
+    },
+    has(key) {
+      return Boolean(key) && store.has(key)
+    },
+    clear() {
+      store.clear()
+    },
+    get size() {
+      return store.size
+    }
+  }
+}
+
+function translationCacheKey(config, text) {
+  const normalized = normalizeComparableSource(text)
+  if (!normalized) return ''
+  const baseUrl = String((config && config.baseUrl) || '').trim().replace(/\/+$/, '')
+  const model = String((config && config.model) || '').trim()
+  return `v1|${baseUrl}|${model}|${normalized}`
+}
+
 function translationHeaders(config) {
   const headers = { 'Content-Type': 'application/json' }
   if (config.apiKey) headers.Authorization = 'Bearer ' + config.apiKey
@@ -500,6 +622,7 @@ function createSubtitleEngine(options) {
   let utterances = new Map()
   let whisperQueue = []
   let whisperProcessing = false
+  const translationCache = createTranslationCache(TRANSLATION_CACHE_LIMIT)
 
   const readyWaiters = new Set()
 
@@ -1034,21 +1157,42 @@ function createSubtitleEngine(options) {
   function maybeStartPartialTranslation(utt) {
     if (!active || utt.epoch !== sessionId || utt.finalRequested || utt.finalDone) return
     if (utt.musicMode) return
-    const source = utt.committedText
+    const committed = utt.committedText
     const config = sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG)
 
-    if (isChinesePassThrough(source, utt.language, config)) {
-      if (source === utt.translatingSource && utt.partialDone) return
-      utt.translatingSource = source
-      utt.partialTranslation = source
+    if (isChinesePassThrough(committed, utt.language, config)) {
+      if (committed === utt.translatingSource && utt.partialDone) return
+      utt.translatingSource = committed
+      utt.partialTranslation = committed
       utt.partialDone = true
-      if (source !== utt.lastEmittedTranslation) {
-        emitTranslation(utt, source, { translated: true, done: false })
+      if (committed !== utt.lastEmittedTranslation) {
+        emitTranslation(utt, committed, { translated: true, done: false })
       }
       return
     }
 
-    if (!isUsefulPreviewSource(source)) return
+    // Partial translation only sees clauses that already closed with
+    // punctuation (or a long unpunctuated fallback), so the model does not
+    // translate a half-finished phrase like "The tribal chieftain called for".
+    const source = previewTranslationSource(committed)
+    if (!source || !isUsefulPreviewSource(source)) return
+
+    const cacheKey = translationCacheKey(config, source)
+    const cached = translationCache.get(cacheKey)
+    if (cached) {
+      if (utt.translationInFlight) abortPartialTranslation(utt)
+      const alreadySame = utt.translatingSource === source && utt.partialDone && utt.partialTranslation === cached
+      utt.translatingSource = source
+      utt.partialTranslation = cached
+      utt.partialDone = true
+      utt.partialFailedSource = ''
+      utt.partialTranslateStartedAt = Date.now()
+      if (!alreadySame) log(`translate partial cache hit chars=${source.length} model=${config.model}`)
+      if (cached !== utt.lastEmittedTranslation) {
+        emitTranslation(utt, cached, { translated: false, done: false })
+      }
+      return
+    }
 
     if (utt.translationInFlight) {
       if (source === utt.translatingSource) return
@@ -1092,6 +1236,7 @@ function createSubtitleEngine(options) {
     }).then(translation => {
       if (controller.signal.aborted || utt.translateController !== controller) return
       if (!active || utt.epoch !== sessionId || utt.finalRequested || utt.finalDone) return
+      translationCache.set(cacheKey, translation)
       utt.partialTranslation = translation
       utt.partialDone = true
       if (translation !== utt.lastEmittedTranslation) {
@@ -1109,8 +1254,9 @@ function createSubtitleEngine(options) {
         utt.translateController = null
         utt.translationInFlight = false
       }
+      const nextPreview = previewTranslationSource(utt.committedText)
       if (active && utt.epoch === sessionId && !utt.finalRequested && !utt.finalDone &&
-          utt.committedText.length >= 2 && utt.committedText !== utt.translatingSource) {
+          utt.committedText.length >= 2 && nextPreview && nextPreview !== utt.translatingSource) {
         setTimeout(() => {
           if (active && utt.epoch === sessionId && !utt.finalRequested && !utt.finalDone) {
             maybeStartPartialTranslation(utt)
@@ -1129,6 +1275,18 @@ function createSubtitleEngine(options) {
       previousPair = { source: text, translation: text }
       lastSource = text
       finishUtteranceResult(utt, text, text, true, '')
+      return
+    }
+
+    // Same source seen before (repeat line, looped video, or a finished
+    // partial clause): reuse cached translation without another API request.
+    const finalCacheKey = translationCacheKey(config, text)
+    const cachedFinal = translationCache.get(finalCacheKey)
+    if (cachedFinal) {
+      previousPair = { source: text, translation: cachedFinal }
+      lastSource = text
+      log(`translate final cache hit chars=${text.length} model=${config.model}`)
+      finishUtteranceResult(utt, text, cachedFinal, true, '')
       return
     }
 
@@ -1166,6 +1324,7 @@ function createSubtitleEngine(options) {
     }).then(translation => {
       if (controller.signal.aborted || utt.finalDone) return
       if (!active || utt.epoch !== sessionId) return
+      translationCache.set(finalCacheKey, translation)
       previousPair = { source: text, translation }
       lastSource = text
       log(`translate final ok total=${Date.now() - startedAt}ms first=${firstAt ? firstAt - startedAt : 0}ms model=${config.model} chars=${text.length}`)
@@ -1185,7 +1344,7 @@ function createSubtitleEngine(options) {
     })
   }
 
-  function handleSensePartial(utt, result, durationMs) {
+  function handleSensePartial(utt, result, durationMs, state) {
     utt.partialInFlight = false
     if (!active || utt.epoch !== sessionId || utt.finalRequested || utt.finalDone) return
     if (isMusicResult(result, durationMs)) {
@@ -1207,12 +1366,32 @@ function createSubtitleEngine(options) {
     if (previousHypothesis) {
       let agreement = longestCommonPrefix(previousHypothesis, text)
       agreement = trimAgreementBoundary(agreement, text)
-      if (agreement.length > utt.committedText.length) utt.committedText = agreement
+      if (agreement.length > utt.committedText.length) {
+        utt.committedText = agreement
+      } else if (agreement && utt.committedText &&
+                 /[.!?。！？…]+$/.test(utt.committedText) &&
+                 agreement === utt.committedText.replace(/[.!?。！？…]+\s*$/, '').trim()) {
+        // Two identical partials can both carry the ASR's automatic trailing
+        // period; once the next hypothesis extends the words, drop that stale
+        // period so the committed prefix can keep growing.
+        utt.committedText = agreement
+      }
     }
 
     if (text !== utt.displayedText) {
       utt.displayedText = text
       emitOriginal(utt, text, false)
+    }
+    // SenseVoice punctuation at the end of a partial is a good sentence
+    // boundary signal when either LocalAgreement has confirmed it or the
+    // audio has already been silent for a couple of frames. Finalize early
+    // instead of waiting for the full VAD silence timeout.
+    if (state && state.utterance === utt && state.speaking &&
+        durationMs >= REALTIME_VAD.minSpeechMs &&
+        shouldEarlyFinalizePartial(utt.committedText, text, state.silenceMs)) {
+      log(`sense early finalize chars=${text.length} silence=${Math.round(state.silenceMs || 0)}ms total=${Math.round(durationMs || 0)}ms`)
+      finishUtterance(state, false)
+      return
     }
     // Chinese / Cantonese sources need no translation API call: show the
     // current partial transcript immediately as the large caption.
@@ -1392,7 +1571,7 @@ function createSubtitleEngine(options) {
     const pcm = concatFrames(state.frames)
     const durationMs = state.totalMs
     requestSlot(slot, 'decode', { pcm, partial: true }, 15000)
-      .then(result => handleSensePartial(utt, result, durationMs))
+      .then(result => handleSensePartial(utt, result, durationMs, state))
       .catch(error => {
         if (utt.partialInFlight) utt.partialInFlight = false
         if (active && utt.epoch === sessionId) log('sense partial failed: ' + ((error && error.message) || error))
@@ -1564,5 +1743,11 @@ module.exports = {
   hasUsefulPartialIncrement,
   normalizeComparableSource,
   canReusePartialTranslation,
+  extractCompleteClauseSource,
+  previewTranslationSource,
+  endsWithSentencePunctuation,
+  shouldEarlyFinalizePartial,
+  createTranslationCache,
+  translationCacheKey,
   cleanTranslation
 }

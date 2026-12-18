@@ -48,6 +48,16 @@
 - 打包验证：便携 exe `TV-Atlas-1.2.2-win-x64.exe` 干净 profile 探针 exit=0；`version=1.2.2`；SenseVoice 与 Whisper 均 ready；默认配置干净；证据 `release-1.2.2/verify/win-1.2.2-portable-probe.{png,log}`。
 - 备注：真实英/日短句中 `translate final reused partial` 未命中（LocalAgreement 稳定前缀通常停在句尾前 1–3 词），该分支由单测 `canReusePartialTranslation` 覆盖；1.2.2 的实测主要收益为减少半句请求/闪动、卡顿不阻塞新前缀与噪声行清理。
 
+### 1.2.3 完整分句 / 提前收句 / 缓存测试结果（2026-12-18）
+
+- 单元测试：`node --test tests/music-classification.test.js tests/translation-scheduling.test.js`，**18/18 通过**（音乐分类 5 条 + 翻译调度 13 条；1.2.3 新增 5 条：分句提取、分句预览门控（terminal-only 末尾句号拒绝、逗号分句、长句兜底）、句末标点判定、提前收句门槛、LRU 缓存与 key）。
+- 真实 SenseVoice + 本机 LM Studio `hy-mt2-1.8b` e2e（与 1.2.2 同一 100ms 切片测试桩，单独顺序运行）：
+  - 英文 7.15s `test_wavs_en.wav`：翻译请求 **2 次**（1.2.2 同一测试桩 7 次），仅最终整句请求；无半句错译（1.2.2 曾在 `called for` 处译成“部落首领呼吁”），最终译文 `部落首领召唤了那个男孩。` / `并给了他50枚金币。`；第二个最终结果日志 `sense early finalize chars=41 silence=256ms total=2848ms`；两个最终结果到达时间约 `+4385ms` / `+7649ms`（1.2.2 基线 `+4334ms` / `+7727ms`，存在 LM Studio 抖动，第二句约提前 78ms）。
+  - 日文 7.20s `test_wavs_ja.wav`：翻译请求 **3 次**（1.2.2 为 5 次）；日志 `sense early finalize chars=11 silence=224ms total=1920ms`；最终结果正常（`うちの中学は弁当制で。`→`我们中学实行便当制。`，`買う？`→`买吗？`）。
+  - 缓存两轮 e2e（同一 `createSubtitleEngine` 会话把英文 wav 实时播两遍）：第一遍 2 次请求；第二遍仅 1 次请求，第一句文本与第一遍完全一致命中 `translate final cache hit chars=40`（立即返回、0 请求），第二句因 ASR 识别差异（`gold` 被识别为 `code`）未命中并正常请求；日志确认 `cache hit` 路径生效。
+- 音乐/语音集成回归（沿用 1.2.1 测试桩，SenseVoice + Whisper + mock 翻译 HTTP）：7 项检查全部 PASS（纯音乐 0 翻译请求 + 预览、中文直通 0 请求、英文 1 请求、中文+25% 音乐非音乐、Whisper 纯音乐 0 请求、Whisper 英文 1 请求）；脚本只喂前 3.4s 音频时返回 `开饭时间早上9点。` 属预期截断，不是回归。
+- 打包验证：便携 exe `TV-Atlas-1.2.3-win-x64.exe` 干净 profile 探针 exit=0；`version=1.2.3`；`available=true`、`ready=true`、`engine=sensevoice`；SenseVoice 与 Whisper 均 ready；默认配置干净；证据 `release-1.2.3/verify/win-1.2.3-portable-probe.{png,log}`。
+
 ## 2. Electron 启动探针
 
 1.1.3 已有的调试环境变量在 1.2.0 继续可用：
@@ -69,17 +79,17 @@
 ## 3. 打包检查
 
 ```powershell
-# Windows（当前 package.json 版本 1.2.2）
+# Windows（当前 package.json 版本 1.2.3）
 npm run dist
-# 产物：dist\TV-Atlas-1.2.2-win-x64.exe
+# 产物：dist\TV-Atlas-1.2.3-win-x64.exe
 # 保留旧版时指定独立输出目录：
-npx electron-builder --win portable --x64 --config.directories.output=release-1.2.2
+npx electron-builder --win portable --x64 --config.directories.output=release-1.2.3
 ```
 
 - `extraResources`：`sensevoice/models/sense-voice` → `resources/sensevoice/models/sense-voice`；`whisper/models` → `resources/whisper/models`。
 - `asarUnpack`：两个 worker 脚本 + `node_modules/**`（含 `sherpa-onnx-node`、`sherpa-onnx-win-x64`、`onnxruntime-node`）。
-- 检查 `win-unpacked/resources` 下模型与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes。
-- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/` **不要删除或覆盖**；1.2.2 输出到 `release-1.2.2/`（已加入 `.gitignore`）。
+- 检查 `win-unpacked/resources` 下模型与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes。
+- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/`、`release-1.2.2/` **不要删除或覆盖**；1.2.3 输出到 `release-1.2.3/`（已加入 `.gitignore`）。
 
 ### Linux / macOS 交叉构建（2026-12-18 实际流程）
 
@@ -131,6 +141,8 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 5. 内网 Gitea 镜像已删除（2026-12-18 释放空间），只维护 GitHub Release；历史记录中的 Gitea Release id 不再有效。
 6. 用 GitHub API 与匿名页面验证 Release 与附件状态（本次 `state=uploaded`、size 与本地一致）。
 7. 更新 `HANDOFF.md`、`README.md` 与 `docs/wiki/releases/v1.2.0.md` 的最终发布记录。
+8. 已发布记录（2026-12-18）：`v1.2.2` Release id `487399501`，Windows 资产 id `899365663`（`state=uploaded`，418,619,203 bytes）；1.2.1 与 1.2.3 仍为本地测试构建，1.2.3 Release 待用户验收后决定。
+9. 推送注意：本机 `github.com:443` HTTPS 被重置、`api.github.com:443` 与 SSH 22 可用；可用 API 创建临时 repo deploy key 后 `git push ssh://git@github.com/fuermos/tv-atlas-extended.git main:main`，推送后删除临时 key。上传大文件继续用 `uploads.github.com` + `curl --limit-rate 8M -H "Expect:" --http1.1 -4`。
 
 ## 5. 已知限制与回滚
 

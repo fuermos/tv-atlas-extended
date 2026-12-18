@@ -12,7 +12,7 @@
 │      ├─ 配置 sanitize / IPC 事件 / 日志 dataDir/subtitle.log       │
 │      ├─ 16 kHz PCM 32ms 能量 VAD / 会话与历史上下文                 │
 │      ├─ 双引擎调度：SenseVoice（实时） / Whisper（准确回退）        │
-│      ├─ 流式翻译：OpenAI 兼容 /chat/completions (stream:true)       │
+│      ├─ 流式翻译：OpenAI 兼容 /chat/completions (stream:true) + LRU 缓存 │
 │      └─ 子进程管理：child_process.fork × 2（独立进程隔离 DLL）      │
 └───────────┬──────────────────────────────────┬─────────────────────┘
             │ IPC (preload.js / window.TA)      │ fork + advanced IPC
@@ -31,29 +31,32 @@
 
 Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与渲染层的地球仪/频道/播放功能，不包含桌面端的 YouTube 登录窗口和实时字幕。
 
-## 2. 实时字幕数据流（1.2.2）
+## 2. 实时字幕数据流（1.2.3）
 
 1. **音频采集（渲染层）**
    - `getDisplayMedia({ video: true, audio: true })`，主进程 `setDisplayMediaRequestHandler` 在 Windows 上返回系统 `loopback` 音频源。
    - 丢弃视频轨，`AudioContext({ sampleRate: 16000 })` + `ScriptProcessor(4096)` 转 16 kHz 单声道 PCM（Int16），经 `TA.subtitleAudio(buffer)` 发到主进程。
 2. **分帧与 VAD（主进程 `subtitle.js`）**
    - 32 ms 帧（512 samples），带 RMS 能量阈值和自适应噪声底；预卷帧保证句首辅音不丢。
-   - 实时模式（SenseVoice）：`preRollFrames=4`、`minSpeechMs=180`、`silenceEndMs=340`、`maxUtteranceMs=3400`；超长句切断时保留最后 ~160 ms 重叠帧并继续下一句。
+   - 实时模式（SenseVoice）：`preRollFrames=4`、`minSpeechMs=180`、`silenceEndMs=280`（1.2.3 由 340 收紧）、`maxUtteranceMs=3400`；超长句切断时保留最后 ~160 ms 重叠帧并继续下一句。
    - 准确模式（Whisper）：`preRollFrames=7`、`silenceEndMs=600`、`maxUtteranceMs=5200`，沿用 1.1.3 的整句切分。
 3. **增量识别（SenseVoice 子进程）**
-   - 一句开始后，累计语音 ≥ `minPartialMs=420ms` 且距上次请求 ≥ `partialIntervalMs=360ms` 时，把当前整句前缀（含预卷）发给子进程做 `partial` 解码。
+   - 一句开始后，累计语音 ≥ `minPartialMs=420ms` 且距上次请求 ≥ `partialIntervalMs=280ms`（1.2.3 由 360 收紧）时，把当前整句前缀（含预卷）发给子进程做 `partial` 解码。
    - 解码返回文本、语言标签（`<|zh|>`、`<|en|>` 等）与 SenseVoice 事件标签（`event`，如 `<|Speech|>` / `<|BGM|>`）；按顺序串行处理，同一句只保留一个在途请求，若前一请求占用则等下一帧再触发。
    - **纯音乐识别（1.2.1）**：`event === BGM` 且文本为空 / 噪声 / 极短碎片（如 `The.`、`我.`、`。`）时判定为纯音乐，不送入翻译；连续两次部分命中可提前显示“音乐”预览并停止该句后续部分解码，句末最终解码仍会兜底（若恢复出完整人声则按正常语音处理）。`event` 为 BGM 但带完整人声句子时仍正常识别翻译，避免把“带背景音乐的人声”误判为纯音乐。
    - Whisper 准确档：Whisper 转写后用 SenseVoice 子进程对同一段 PCM 做事件/短文本分类；纯音乐同样只输出“音乐”且不触发翻译。
-   - **LocalAgreement**：把当前部分假设与上一次假设取最长公共前缀，英文按单词边界截断，得到只增不减的 `committedText`（稳定前缀）。两个相邻假设一致的部分才送入翻译，降低识别抖动。
+   - **LocalAgreement**：把当前部分假设与上一次假设取最长公共前缀，英文按单词边界截断，得到只增不减的 `committedText`（稳定前缀）。两个相邻假设一致的部分才送入翻译，降低识别抖动。1.2.3 修复 SenseVoice 给每个 partial 自动补句末标点导致的假句号滞留：若新 agreement 恰为 `committedText` 去掉末尾句末标点的结果，则将 `committedText` 收缩到 agreement，允许前缀继续增长。
+   - **句末提前收句（1.2.3）**：SenseVoice 部分结果到达时，若当前静音已达 `EARLY_FINALIZE_MIN_SILENCE_MS=224ms`（7 帧）且 `committedText` 或当前 partial 以句末标点 `.!?。！？…` 结束，则立即触发 `finishUtterance(state, false)` 做最终解码（日志 `sense early finalize`），不等满 `silenceEndMs=280ms` 或 3.4s 切句；无静音门槛的版本实测会误切，故保留 224ms 门槛。
    - 句末静音/超长触发 `partial:false` 最终解码；最终文本覆盖显示并触发最终翻译。
    - 中文/粤语：部分文本若已是中文，直接作为译文预览/最终译文，不调用翻译接口。
 4. **流式翻译（主进程 → OpenAI 兼容接口）**
    - 请求 `/chat/completions`：`stream:true`、`temperature:0`、`max_tokens:140`、`chat_template_kwargs:{enable_thinking:false}`，系统提示要求“只翻译当前内容、不脑补后半句、只输出简体中文”，并携带上一句原文/译文作为上下文。
    - SSE 逐行解析 `data:`，`choices[0].delta.content` 累加后清洗（去代码块/前缀/包裹引号），节流 ~60ms 发送增量译文事件；`lastEmittedTranslation` 避免流式回调与 Promise 完成时重复发送相同译文。
+   - **完整分句部分翻译（1.2.3）**：`previewTranslationSource` 先调用 `extractCompleteClauseSource` 从稳定前缀提取已经闭合的分句（分隔符 `, ， 、 ; ； : ： . ! ? 。 ！ ？ …`；英文标点要求后接空白/引号/结尾，CJK/全角直接成立，忽略数字小数点）作为部分翻译原文。**位于整段 `committedText` 末尾的句末标点不作为分句边界**（SenseVoice 会给每个 partial 自动补句号，避免翻译未说完的半句）；内部已闭合分句（如 `Hello everyone,`）正常送译；没有标点的长句仅在 ≥12 英文/数字词或 ≥24 CJK 单位时兜底整段预览翻译；其余情况等待句末最终翻译。
    - **部分翻译门控（1.2.2）**：英文首次至少 2 词（或 ≥8 字符），非 ASCII 文本中 CJK/假名/谚文至少 4 个单位；后续稳定前缀仅在新增 ≥2 个英文/数字词或 ≥3 个 CJK 单位时才重译（标点/空白/单个词增量跳过）；未达门槛时保留上次已翻译前缀，等待累计增长。中文/粤语直通路径不受门控影响。
    - **流式卡顿替换（1.2.2）**：旧部分请求在途且已有可见译文（`partialTranslation` 非空）、新稳定前缀达到门槛且旧请求已启动 ≥120ms 时，立即 `abort` 旧请求并发起最新前缀请求；旧回调通过 `AbortSignal` + controller 身份校验，避免晚到译文回写覆盖新译文。同一前缀失败后会记录 `partialFailedSource`，前缀增长前不重复刷失败请求。
-   - **句末最终翻译（1.2.2）**：最终解码时先检查中文直通，再用 `canReusePartialTranslation` 比较规范化文本（忽略大小写/空白/标点）；若已完成的稳定前缀（`partialDone=true`）与最终文本一致则直接复用译文并更新 `previousPair`，否则取消未完成的部分翻译并发起最终翻译。
+   - **翻译结果 LRU 缓存（1.2.3）**：引擎内 `createTranslationCache(512)`，key 为 `v1|baseUrl(去尾斜杠)|model|normalizeComparableSource(text)`（忽略大小写/空白/标点，不含 API Key 与上一句上下文）。`maybeStartPartialTranslation` 先查缓存，命中则中止旧在途请求、立即回填 `partialTranslation/partialDone` 并发送 `subtitle-translation`（日志 `translate partial cache hit`）；`finalizeUtteranceText` 在中文直通后先查最终缓存（日志 `translate final cache hit`），未命中再走 `canReusePartialTranslation` 与最终请求；部分/最终成功结果均写入缓存。缓存不随 `resetSession` 清空，进程内跨采集会话有效，按 baseUrl/model 自然隔离。
+   - **句末最终翻译（1.2.2/1.2.3）**：最终解码时先检查中文直通与最终缓存，再用 `canReusePartialTranslation` 比较规范化文本（忽略大小写/空白/标点）；若已完成的稳定前缀（`partialDone=true`）与最终文本一致则直接复用译文并更新 `previousPair`，否则取消未完成的部分翻译并发起最终翻译。说明：真正的 LLM KV cache 由 LM Studio/llama.cpp 服务端管理，OpenAI 兼容接口不能直接控制；系统提示词保持稳定前缀便于服务端复用，应用层结果缓存等价实现相同内容不二次请求。
    - 兼容不回 SSE 的 OpenAI 兼容实现（若响应 `application/json` 则直接取 `message.content`）。
    - **噪声行清理（1.2.2）**：SenseVoice/Whisper 最终判为噪声、语音过短、请求失败或队列溢出的句子由 `discardUtterance` 中止翻译并发送 `subtitle-result {id, discard:true, final:false}`，渲染层按 id 移除临时字幕行，避免残留 `翻译中…`。
 5. **渲染层滚动字幕带**
@@ -107,4 +110,4 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
   - `subtitle-sensevoice-worker.js`、`subtitle-whisper-worker.js`、`node_modules/**` 解包到 `resources/app.asar.unpacked/`；
   - `sensevoice/models/sense-voice/**`、`whisper/models/**` 放入 `resources/` 作为 `extraResources`；
   - 主进程在 packaged 模式下用 `app.asar.unpacked` 下的 worker 路径 fork 子进程，子进程自然从其同级 `node_modules` 解析原生依赖。
-- 日志：`%APPDATA%\TV Atlas\subtitle.log`（追加写，超过 1 MB 清空重写），记录引擎加载耗时、每句音频长度、部分/最终解码耗时、翻译耗时与首 token 延迟。
+- 日志：`%APPDATA%\TV Atlas\subtitle.log`（追加写，超过 1 MB 清空重写），记录引擎加载耗时、每句音频长度、部分/最终解码耗时、翻译耗时与首 token 延迟；1.2.3 新增 `sense early finalize chars=... silence=...ms total=...ms`、`translate partial cache hit ...`、`translate final cache hit ...` 等日志。

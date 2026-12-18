@@ -9,6 +9,12 @@ const {
   hasUsefulPartialIncrement,
   normalizeComparableSource,
   canReusePartialTranslation,
+  extractCompleteClauseSource,
+  previewTranslationSource,
+  endsWithSentencePunctuation,
+  shouldEarlyFinalizePartial,
+  createTranslationCache,
+  translationCacheKey,
   cleanTranslation
 } = require('../subtitle')
 
@@ -113,4 +119,70 @@ test('cleanTranslation strips wrappers without trimming normal text', () => {
   assert.equal(cleanTranslation('“你好，世界。”'), '你好，世界。')
   assert.equal(cleanTranslation('译文：大家好'), '大家好')
   assert.equal(cleanTranslation('```\n晚安\n```'), '晚安')
+})
+
+test('clause extraction keeps only closed clauses', () => {
+  assert.equal(extractCompleteClauseSource('The tribal chieftain called for'), '')
+  assert.equal(extractCompleteClauseSource('The tribal chieftain called for the boy.'), 'The tribal chieftain called for the boy.')
+  assert.equal(extractCompleteClauseSource('Hello everyone, welcome to the show'), 'Hello everyone,')
+  assert.equal(extractCompleteClauseSource('Hello everyone, welcome to the show,'), 'Hello everyone, welcome to the show,')
+  assert.equal(extractCompleteClauseSource('50.5 percent is fine'), '')
+  assert.equal(extractCompleteClauseSource('うちの中学は、弁当制です'), 'うちの中学は、')
+  assert.equal(extractCompleteClauseSource('“Hello.” Next'), '“Hello.”')
+  assert.equal(extractCompleteClauseSource('...'), '')
+  assert.equal(extractCompleteClauseSource('The end.'), 'The end.')
+})
+
+test('previewTranslationSource waits for a closed clause or long fallback', () => {
+  assert.equal(previewTranslationSource('The tribal chieftain called for'), '')
+  assert.equal(previewTranslationSource('The tribal chieftain called for the boy.'), '')
+  assert.equal(previewTranslationSource('Hello everyone,'), 'Hello everyone,')
+  assert.equal(previewTranslationSource('Hello everyone. Welcome there'), 'Hello everyone.')
+  assert.equal(previewTranslationSource('Hello everyone, welcome to the show'), 'Hello everyone,')
+  const longEnglish = Array.from({ length: 12 }, (_, i) => `word${i + 1}`).join(' ')
+  assert.equal(previewTranslationSource(longEnglish), longEnglish)
+  const longCjk = '一二三四五六七八九十一二三四五六七八九十一二三四'
+  assert.equal(previewTranslationSource(longCjk), longCjk)
+})
+
+test('endsWithSentencePunctuation requires a meaningful sentence', () => {
+  assert.equal(endsWithSentencePunctuation('The boy.'), true)
+  assert.equal(endsWithSentencePunctuation('“Hello there!”'), true)
+  assert.equal(endsWithSentencePunctuation('今天天气很好。'), true)
+  assert.equal(endsWithSentencePunctuation('Mr.'), false)
+  assert.equal(endsWithSentencePunctuation('The tribal chieftain called for'), false)
+  assert.equal(endsWithSentencePunctuation('......'), false)
+})
+
+test('shouldEarlyFinalizePartial uses stable prefix or terminal punctuation during brief silence', () => {
+  assert.equal(shouldEarlyFinalizePartial('The boy.', 'The boy ran', 0), false)
+  assert.equal(shouldEarlyFinalizePartial('The boy.', 'The boy ran', 224), true)
+  assert.equal(shouldEarlyFinalizePartial('The boy ran', 'The boy ran home.', 192), false)
+  assert.equal(shouldEarlyFinalizePartial('The boy ran', 'The boy ran home.', 224), true)
+})
+
+test('translation cache is LRU-bounded and keyed by endpoint/model/normalized text', () => {
+  const cache = createTranslationCache(2)
+  const cfg = { baseUrl: 'http://127.0.0.1:1234/v1/', model: 'hy-mt2-1.8b' }
+  const key1 = translationCacheKey(cfg, 'Hello there!')
+  const key2 = translationCacheKey(cfg, 'hello there')
+  assert.equal(key1, key2)
+  assert.notEqual(key1, translationCacheKey(cfg, 'Good evening'))
+  assert.notEqual(key1, translationCacheKey({ ...cfg, model: 'other' }, 'Hello there!'))
+  cache.set(key1, '你好')
+  cache.set(key2, '你好呀')
+  assert.equal(cache.size, 1)
+  assert.equal(cache.get(key2), '你好呀')
+  const key3 = translationCacheKey(cfg, 'Good evening')
+  cache.set(key3, '晚上好')
+  assert.equal(cache.size, 2)
+  cache.get(key2)
+  const key4 = translationCacheKey(cfg, 'Good morning')
+  cache.set(key4, '早上好')
+  assert.equal(cache.size, 2)
+  assert.equal(cache.has(key3), false)
+  assert.equal(cache.has(key2), true)
+  assert.equal(cache.get(key3), '')
+  cache.clear()
+  assert.equal(cache.size, 0)
 })
