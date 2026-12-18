@@ -31,7 +31,7 @@
 
 Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与渲染层的地球仪/频道/播放功能，不包含桌面端的 YouTube 登录窗口和实时字幕。
 
-## 2. 实时字幕数据流（1.2.1）
+## 2. 实时字幕数据流（1.2.2）
 
 1. **音频采集（渲染层）**
    - `getDisplayMedia({ video: true, audio: true })`，主进程 `setDisplayMediaRequestHandler` 在 Windows 上返回系统 `loopback` 音频源。
@@ -49,10 +49,13 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
    - 句末静音/超长触发 `partial:false` 最终解码；最终文本覆盖显示并触发最终翻译。
    - 中文/粤语：部分文本若已是中文，直接作为译文预览/最终译文，不调用翻译接口。
 4. **流式翻译（主进程 → OpenAI 兼容接口）**
-   - 请求 `/chat/completions`：`stream:true`、`temperature:0`、`max_tokens:140`，系统提示要求“只翻译当前内容、不脑补后半句、只输出简体中文”，并携带上一句原文/译文作为上下文。
-   - SSE 逐行解析 `data:`，`choices[0].delta.content` 累加后清洗（去代码块/前缀/包裹引号），节流 ~60ms 发送增量译文事件。
-   - 稳定前缀增长时：同一句部分翻译请求完成后若 `committedText` 已变化，再发起最新前缀请求；句末最终解码时取消未完成的部分翻译，优先做最终翻译。
+   - 请求 `/chat/completions`：`stream:true`、`temperature:0`、`max_tokens:140`、`chat_template_kwargs:{enable_thinking:false}`，系统提示要求“只翻译当前内容、不脑补后半句、只输出简体中文”，并携带上一句原文/译文作为上下文。
+   - SSE 逐行解析 `data:`，`choices[0].delta.content` 累加后清洗（去代码块/前缀/包裹引号），节流 ~60ms 发送增量译文事件；`lastEmittedTranslation` 避免流式回调与 Promise 完成时重复发送相同译文。
+   - **部分翻译门控（1.2.2）**：英文首次至少 2 词（或 ≥8 字符），非 ASCII 文本中 CJK/假名/谚文至少 4 个单位；后续稳定前缀仅在新增 ≥2 个英文/数字词或 ≥3 个 CJK 单位时才重译（标点/空白/单个词增量跳过）；未达门槛时保留上次已翻译前缀，等待累计增长。中文/粤语直通路径不受门控影响。
+   - **流式卡顿替换（1.2.2）**：旧部分请求在途且已有可见译文（`partialTranslation` 非空）、新稳定前缀达到门槛且旧请求已启动 ≥120ms 时，立即 `abort` 旧请求并发起最新前缀请求；旧回调通过 `AbortSignal` + controller 身份校验，避免晚到译文回写覆盖新译文。同一前缀失败后会记录 `partialFailedSource`，前缀增长前不重复刷失败请求。
+   - **句末最终翻译（1.2.2）**：最终解码时先检查中文直通，再用 `canReusePartialTranslation` 比较规范化文本（忽略大小写/空白/标点）；若已完成的稳定前缀（`partialDone=true`）与最终文本一致则直接复用译文并更新 `previousPair`，否则取消未完成的部分翻译并发起最终翻译。
    - 兼容不回 SSE 的 OpenAI 兼容实现（若响应 `application/json` 则直接取 `message.content`）。
+   - **噪声行清理（1.2.2）**：SenseVoice/Whisper 最终判为噪声、语音过短、请求失败或队列溢出的句子由 `discardUtterance` 中止翻译并发送 `subtitle-result {id, discard:true, final:false}`，渲染层按 id 移除临时字幕行，避免残留 `翻译中…`。
 5. **渲染层滚动字幕带**
    - 最多保留最近 3 条字幕；普通小窗显示最近 2 条，展开小窗显示最近 3 条。
    - 每条由原文（小字）和译文（大字）组成；最新一条高亮，旧条半透明；译文流式原位更新；中文直通时原文与译文相同时只显示大字一份，避免重复。
@@ -77,7 +80,7 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 | `subtitle-status` | `{available, loading, ready, error, active, engine, model, worker, language, engines}` | 任一引擎加载/失败/启动/停止时广播 |
 | `subtitle-original` | `{id, original, stableOriginal, language, final, music?, ts}` | 部分或最终原文（带行 id）；纯音乐预览带 `music: true` |
 | `subtitle-translation` | `{id, translation, translated, done, error, music?, ts}` | 流式增量译文 |
-| `subtitle-result` | `{id, original, translation, translated, error, language, final, music?, ts}` | 一句最终结果；纯音乐结果 `music: true`、原文/译文均为“音乐” |
+| `subtitle-result` | `{id, original, translation, translated, error, language, final, music?, ts}` 或 `{id, discard:true, final:false, ts}` | 一句最终结果；纯音乐结果 `music: true`、原文/译文均为“音乐”；`discard:true` 表示丢弃噪声/失败行，渲染层移除对应字幕行 |
 
 ### 配置项（`DEFAULT_SUBTITLE_CONFIG`）
 

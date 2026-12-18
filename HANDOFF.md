@@ -1,6 +1,6 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-18（1.2.2 迭代进行中：本机 LM Studio + hy-mt2-1.8b 翻译调度优化）
+最后更新：2026-12-18（1.2.2 已完成本地测试构建与验证：本机 LM Studio + hy-mt2-1.8b 翻译调度优化；尚未推送/发布）
 
 ## 0. 每轮迭代约定（必须执行）
 
@@ -9,7 +9,7 @@
 - 旧版本产物与旧 Release 不覆盖、不删除；新版本使用新的 `release-x.y.z/` 目录与新的 artifactName。
 - 文档与提交中不得出现个人 API Key、内网翻译地址、Gitea 凭据或带个人配置的 `state.json`。
 
-### 当前迭代计划：1.2.2（hy-mt2 翻译调度优化，Windows 本地测试构建）
+### 本轮迭代：1.2.2（hy-mt2 翻译调度优化，Windows 本地测试构建）— 已完成
 
 - 背景：用户实际使用本机 LM Studio + `hy-mt2-1.8b`；实测正常请求首字约 20–66ms、整句约 90–130ms，但偶发约 700ms 首字/中途停顿；7.15s 英文样例触发约 10 次翻译请求；半句重译多、译文上屏比原文晚约 0.5s。
 - 计划改动：
@@ -21,16 +21,38 @@
   6. 翻译请求兼容：发送 `chat_template_kwargs: { enable_thinking: false }`（对 hy-mt2 无影响，兼容 Qwen4 等思考模型）。
   7. 版本号升到 1.2.2，输出到 `release-1.2.2/`；1.2.1 与 1.2.0 产物保持不变。
 - 验证计划：新增翻译调度单测；真实 SenseVoice + hy-mt2 端到端（7.15s 英文、7.2s 日文）；原有音乐单测与真实模型音乐/语音集成回归；1.2.2 便携 exe 干净 profile 探针。
-- 状态：进行中（先写 handoff，随后实现与测试）。
+- 完成情况：全部实施并验证；单测 13/13；英文 e2e 请求 10→7、注入 1000ms 卡顿 supersede 生效、日文 5 次请求、音乐集成 7 项 PASS、便携 exe 探针 exit=0 / version=1.2.2 / 双引擎 ready；产物 `release-1.2.2/TV-Atlas-1.2.2-win-x64.exe`（418,619,203 bytes，SHA-256 `B699B4E1BD42BCC80F41949F948A1E4196E14FBD7EB115119A80C26ACECAB095`）；详见 `docs/wiki/releases/v1.2.2.md` 与 `docs/wiki/05-iteration-log.md`。
+- 状态：已完成本地 Windows 测试构建；未推送 GitHub/Gitea、未发 Release，未构建 Linux/macOS 1.2.2，待用户验收决定。
 
 ## 1. 项目与仓库
 
 - 项目目录：`D:\code\omarchy\tv-atlas-win`（Electron 桌面端 + 共享 Web 宿主，上游 `dincercelik/omarchy-tv-atlas`，MIT）。
 - 公开发布：<https://github.com/fuermos/tv-atlas-extended>（镜像：内网 Gitea，地址与凭据不写入公开文档）。
-- 发布标签：`v1.1.3`（历史多平台）、`v1.2.0`（低延迟实时字幕 + 四平台桌面包：Windows x64、Linux x64、macOS x64、macOS arm64）；**1.2.1**（纯音乐识别）当前仅完成本地 Windows x64 测试构建，尚未提交/发布到 GitHub / Gitea。
-- 版本策略：旧版本产物与 1.1.3 四个平台包、1.2.0 四个平台包保留在 `dist/`、`release-dist/`、`release-1.2.0/` 与旧 Release，**不要删除或覆盖**；新版本使用新文件名与新输出目录（1.2.1 输出到 `release-1.2.1/`，已加入 `.gitignore`）。
+- 发布标签：`v1.1.3`（历史多平台）、`v1.2.0`（低延迟实时字幕 + 四平台桌面包：Windows x64、Linux x64、macOS x64、macOS arm64）；**1.2.1**（纯音乐识别）与 **1.2.2**（hy-mt2 翻译调度优化）当前仅完成本地 Windows x64 测试构建，尚未推送/发布到 GitHub / Gitea。
+- 版本策略：旧版本产物与 1.1.3 四个平台包、1.2.0 四个平台包保留在 `dist/`、`release-dist/`、`release-1.2.0/` 与旧 Release，**不要删除或覆盖**；新版本使用新文件名与新输出目录（1.2.1 → `release-1.2.1/`，1.2.2 → `release-1.2.2/`，均已加入 `.gitignore`）。
 
 ## 2. 版本记录
+
+### 1.2.2（2026-12-18，Windows 本地测试构建）
+
+- 需求：用户实际使用本机 LM Studio + `hy-mt2-1.8b`，反馈翻译改善不明显；要求测试后继续优化，并约定每轮写 HANDOFF、更新项目文档与迭代记录。
+- 排查：hy-mt2 正常请求 20–66ms 首字 / 90–130ms 整句，但 LM Studio 偶发 700–900ms 首字或流尾停顿；7.15s 英文端到端约 10 次翻译请求；提示词对比无明显收益，本轮不改提示词/模型。
+- 实现：
+  - `subtitle.js` 新增 `countPreviewUnits` / `isUsefulPreviewSource` / `hasUsefulPartialIncrement` / `normalizeComparableSource` / `canReusePartialTranslation`；英文首发 ≥2 词（或 ≥8 字符），CJK 首发 ≥4 单位；后续增量 ≥2 英文/数字词或 ≥3 CJK 单位，单长词例外已收紧取消；`partialFailedSource` 防同一失败前缀重试风暴。
+  - 旧部分请求在途且已有可见译文（`partialTranslation` 非空）、新前缀达标且旧请求启动 ≥120ms → `abort` 旧请求并发起最新前缀（`translate partial supersede`）；旧 `.then`/`.catch`/`.finally` 做 controller 身份校验，防止清掉/覆盖新请求。
+  - `lastEmittedTranslation` 消除 onDelta 与 Promise 完成重复发送；`buildTranslationBody` 增加 `chat_template_kwargs: { enable_thinking: false }`（hy-mt2 reasoning=0，兼容 Qwen4 等思考模型）。
+  - `finalizeUtteranceText` 在中文直通后、最终请求前用 `canReusePartialTranslation` 检查规范化文本一致且 `partialDone` → 复用部分译文（`translate final reused partial`）；真实英/日短句因稳定前缀停在句尾前几词，未命中，保留为边界优化。
+  - 新增 `discardUtterance`：噪声/过短/失败/队列溢出句子发 `subtitle-result {id, discard:true, final:false}` 并中止翻译；`renderer/app.js` 按 id 移除字幕行。
+  - 版本/文件名升 1.2.2，`.gitignore` 加 `release-1.2.2/`；新增 `tests/translation-scheduling.test.js`（8 条）。
+- 验证：
+  - 单测：`node --test tests/music-classification.test.js tests/translation-scheduling.test.js` 13/13 PASS。
+  - 真实 hy-mt2 英文 e2e：请求 7 次（基线 10 次）；请求体 `enable_thinking:false`、reasoning=0；首内容 25–46ms、总耗时 37–125ms；最终译文 `部落首领召唤了那个男孩。` / `并给了他50枚金币。`。
+  - 注入 1000ms 流式卡顿：日志 `translate partial supersede oldChars=13 newChars=22`；新请求先返回且旧译文未见晚到回写。
+  - 日文 e2e：5 次请求；短碎片未触发；噪声句 `id=1-3` 产生 discard 事件。
+  - 音乐/语音集成回归（SenseVoice + Whisper + mock 翻译）：7/7 PASS（纯音乐 0 请求、中文直通 0 请求、带 BGM 人声正常、Whisper 正常）。
+  - 便携 exe 干净 profile 探针：exit=0；`version=1.2.2`；双引擎 ready；默认配置干净；证据 `release-1.2.2/verify/win-1.2.2-portable-probe.{png,log}`。
+- 产物：`release-1.2.2/TV-Atlas-1.2.2-win-x64.exe`，418,619,203 bytes，SHA-256 `B699B4E1BD42BCC80F41949F948A1E4196E14FBD7EB115119A80C26ACECAB095`；1.2.1 / 1.2.0 / 1.1.3 旧产物未改动。
+- 文档：`docs/wiki/releases/v1.2.2.md`、`docs/wiki/05-iteration-log.md`、01/03/04/wiki README、README 已同步。
 
 ### 1.2.1（2026-12-18，Windows 本地测试构建）
 
@@ -70,6 +92,8 @@
 5. **模型许可**：SenseVoice 代码 MIT，但权重为 FunASR Model Open Source License Agreement v1.1（须注明来源并保留模型名）；`licenses/` 与模型目录 `MODEL_LICENSE.txt` 随包附带。
 6. **构建输出**：1.2.0 输出目录为 `release-1.2.0/`（已加入 `.gitignore`），四平台产物均在该目录（Windows exe + Linux AppImage + macOS x64/arm64 zip），避免覆盖 `dist/` 和 `release-dist/` 里带有用户原配置的 1.1.3 产物；1.2.1 输出目录为 `release-1.2.1/`，仅构建 Windows x64 便携包，不覆盖 1.2.0。
 7. **纯音乐判定不能只看 BGM 事件**：SenseVoice 对带背景音乐的人声也会返回 `<|BGM|>`；必须结合短/噪声文本阈值，否则会把正常节目（尤其配乐新闻/访谈）全部标成“音乐”。
+8. **翻译优化先调度、后模型/提示词**：hy-mt2 单请求本身很快，主要损耗来自过密半句请求、LM Studio 偶发 700–900ms 流式停顿阻塞、重复翻译与事件重复；1.2.2 以“≥2 英文词 / ≥3 CJK 单位”门控 + 已出译文后 supersede + 事件去重为主。提示词对比无显著收益，暂不重写。
+9. **丢弃噪声行必须通知渲染层**：此前 `utterances.delete()` 只清引擎状态，渲染层会留下 `翻译中…` 或半句噪声行；统一走 `discardUtterance` 发 `subtitle-result {discard:true, final:false}`，并置 `finalDone=true` + abort 翻译，避免迟到事件复活行。`final:false` 保持现有等待最终结果的测试/调用方语义。
 
 ## 4. 本地开发/构建/测试
 
@@ -78,7 +102,7 @@ cd D:\code\omarchy\tv-atlas-win
 npm install
 npm run model:fetch        # 下载 Whisper base + SenseVoice int8 到本地（Git 忽略）
 npm start                  # 开发模式
-npm run dist               # 默认输出 dist\TV-Atlas-1.2.0-win-x64.exe
+npm run dist               # 默认输出 dist\TV-Atlas-1.2.2-win-x64.exe
 ```
 
 本次 1.2.0 发布实际构建命令（输出到独立目录，保留旧产物）：
@@ -97,6 +121,18 @@ $env:ELECTRON_BUILDER_BINARIES_MIRROR='https://npmmirror.com/mirrors/electron-bu
 npx electron-builder --win portable --x64 --config.directories.output=release-1.2.1
 node --test tests/music-classification.test.js
 ```
+
+1.2.2 本地测试构建与测试命令：
+
+```powershell
+$env:ELECTRON_MIRROR='https://npmmirror.com/mirrors/electron/'
+$env:ELECTRON_BUILDER_BINARIES_MIRROR='https://npmmirror.com/mirrors/electron-builder-binaries/'
+npx electron-builder --win portable --x64 --config.directories.output=release-1.2.2
+node --test tests/music-classification.test.js tests/translation-scheduling.test.js
+```
+
+- 真实模型 e2e 测试桩在临时目录 `%TEMP%\tv-translate-bench\`（`e2e-122.js` 诊断版、`e2e-supersede.js` 注入 1000ms 卡顿版，均未入库），环境变量：`MODEL_BASE=http://127.0.0.1:1234/v1`、`MODEL_NAME=hy-mt2-1.8b`、`TEST_WAV=en|ja`。不依赖也不写入个人凭据。
+- 音乐/语音集成回归桩在 `%TEMP%\tv-music-probe\integration.js`（SenseVoice + Whisper + 本地 mock 翻译 HTTP）。
 
 Linux / macOS 交叉构建命令（Linux 主机 Docker `node:20-slim`，挂载工程到 `/proj`；需先准备 `whisper/models` 与 `sensevoice/models/sense-voice`）：
 
@@ -151,8 +187,13 @@ $env:TV_ATLAS_QUIT_AFTER_SHOT='1'
 ## 5. 已知限制与下一步
 
 - 1.2.1 纯音乐边界：主要覆盖 BGM + 空/噪声/极短文本；极少数音乐若被模型幻觉出完整长句可能仍按语音处理；带 BGM 的极短人声回复（≤1 个 CJK 或 ≤3 个拉丁字母，如 `OK.`）可能被当作“音乐”。后续如需更稳可评估 Silero VAD/专用音乐分类器（会增加模型与子进程）。
-- 1.2.1 仅本地构建了 Windows 版，尚未推送 GitHub/Gitea、未发 Release；用户验收后再决定是否提交/发布，以及是否补 Linux/macOS 包。
-- 模型升级调研结论（尚未实施）：当前 `sherpa-onnx-node@2.0.4` 未暴露 Qwen3-ASR / Rumble-2-Flash / FireRedASR2-CTC 配置，直接替换需升级或补绑定；翻译可先试 Hy-MT2-1.8B Q4_K_M（约 1.1GB），识别准确档可评估 Rumble-2-Flash int8（618MB）或 FireRedASR2-CTC（740MB）做句末修正。
+- 1.2.1 与 1.2.2 均仅本地构建了 Windows 版，尚未推送 GitHub/Gitea、未发 Release；待用户验收后决定是否提交/发布，以及是否补 Linux/macOS 包。
+- 1.2.2 翻译调度边界：
+  - 句末复用 `canReusePartialTranslation` 仅在已完成稳定前缀与最终文本规范化一致时命中；真实 English/Japanese 短句因 LocalAgreement 通常停在句尾前 1–3 词，命中率低，句末通常仍有一次最终翻译（约 100–250ms）。
+  - LM Studio 偶发 700–900ms 首字/流尾停顿属于服务端行为；部分请求已有可见译文时 supersede 可避免被旧流阻塞；若首次请求即卡顿且尚无任何译文，只能等待或由最终翻译兜底。
+  - `hy-mt2-1.8b` 半句直译质量仍有限；若用户追求更准译文，后续可评估 Hy-MT2-7B 或“只翻译完整分句”（增加 0.5–0.8s 延迟）。
+  - `partialFailedSource` 只在稳定前缀增长后重试；如果翻译服务持续不可用，部分译文不会反复请求，句末最终翻译仍会尝试并展示错误。
+- 模型升级调研结论（尚未实施）：当前 `sherpa-onnx-node@2.0.4` 未暴露 Qwen3-ASR / Rumble-2-Flash / FireRedASR2-CTC 配置，直接替换需升级或补绑定；翻译已按本机 Hy-MT2-1.8B Q4_K_M 实测调优，识别准确档可评估 Rumble-2-Flash int8（618MB）或 FireRedASR2-CTC（740MB）做句末修正。
 - 部分解码短前缀可能短暂误识别，最终结果会修正；长句 3.4s 切分（160ms 重叠）。
 - 实时字幕仅 Windows；Linux/macOS 1.2.0 桌面包已构建并发布，但不启用字幕引擎。若后续要做跨平台字幕，需分别处理音频采集（PipeWire/PulseAudio monitor、ScreenCaptureKit/BlackHole）、目标平台 `onnxruntime-node`/`sherpa-onnx` 二进制打包与 `subtitleAvailable` 平台判断。
 - 可继续优化方向：部分解码节流、原生流式模型对比、本地 llama.cpp 翻译选项、HLS 预延迟缓存、字幕导出。
@@ -164,3 +205,4 @@ $env:TV_ATLAS_QUIT_AFTER_SHOT='1'
 - 不删除/覆盖旧产物与用户数据；删除前必须先列清单并获用户确认。
 - 日志 `%APPDATA%\TV Atlas\subtitle.log` 可能包含识别文本，反馈问题前注意脱敏。
 - 发布前检查：`git status --short` 不含 `whisper/models/`、`sensevoice/models/`、`dist/`、`release-*`、`state.json`、token 文件。
+- 每轮迭代记录统一追加到 `docs/wiki/05-iteration-log.md`；本轮为 [1.2.2 详细记录](docs/wiki/05-iteration-log.md#122-详细记录2026-12-18)。

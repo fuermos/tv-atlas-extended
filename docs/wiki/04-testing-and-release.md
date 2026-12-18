@@ -37,6 +37,17 @@
   - Whisper 准确档纯音乐：`music=true`、原文/译文=`音乐`、翻译请求 0；Whisper 英文语音仍触发翻译。
 - 打包验证：`release-1.2.1/win-unpacked` 与便携 exe `TV-Atlas-1.2.1-win-x64.exe` 干净配置探针均 exit=0，`version=1.2.1`，双引擎 ready，默认配置干净；证据在 `release-1.2.1/verify/`。
 
+### 1.2.2 翻译调度测试结果（2026-12-18）
+
+- 单元测试：`node --test tests/music-classification.test.js tests/translation-scheduling.test.js`，**13/13 通过**（音乐分类 5 条 + 翻译调度 8 条：预览/增量门控、规范化复用、请求体、清洗）。
+- 真实 SenseVoice + 本机 LM Studio `hy-mt2-1.8b` 端到端（7.15s `test_wavs_en.wav`，100ms 切片，本地 HTTP 代理记录请求）：
+  - 翻译请求 **7 次**（1.2.1 同一测试桩约 10 次）；首内容 25–46ms、总耗时 37–125ms；所有请求 `chat_template_kwargs:{enable_thinking:false}` 生效且 `reasoningChars=0`；最终译文 `部落首领召唤了那个男孩。` / `并给了他50枚金币。`。
+  - 注入 1000ms 流式卡顿（匹配 `And presented` 首个 content 分片后暂停代理 1000ms）：稳定前缀增长至 `And presented him with`（+2 词）后日志 `translate partial supersede oldChars=13 newChars=22`；新请求在旧请求未结束（总耗时 1050ms）前发起并返回 `然后把他交给了`，旧译文未覆盖。
+  - 日文 `test_wavs_ja.wav`：翻译请求 **5 次**；短碎片未触发；最终结果正常；尾段噪声句产生 `subtitle-result {id, discard:true, final:false}`。
+- 音乐/语音回归（沿用 1.2.1 集成桩，SenseVoice + Whisper + mock 翻译 HTTP）：7 项检查全部 PASS（纯音乐 0 翻译请求、中文直通 0 请求、带 BGM 人声正常、Whisper 纯音乐/英文正常）。
+- 打包验证：便携 exe `TV-Atlas-1.2.2-win-x64.exe` 干净 profile 探针 exit=0；`version=1.2.2`；SenseVoice 与 Whisper 均 ready；默认配置干净；证据 `release-1.2.2/verify/win-1.2.2-portable-probe.{png,log}`。
+- 备注：真实英/日短句中 `translate final reused partial` 未命中（LocalAgreement 稳定前缀通常停在句尾前 1–3 词），该分支由单测 `canReusePartialTranslation` 覆盖；1.2.2 的实测主要收益为减少半句请求/闪动、卡顿不阻塞新前缀与噪声行清理。
+
 ## 2. Electron 启动探针
 
 1.1.3 已有的调试环境变量在 1.2.0 继续可用：
@@ -58,17 +69,17 @@
 ## 3. 打包检查
 
 ```powershell
-# Windows（当前 package.json 版本 1.2.1）
+# Windows（当前 package.json 版本 1.2.2）
 npm run dist
-# 产物：dist\TV-Atlas-1.2.1-win-x64.exe
-# 保留旧版时可指定独立输出目录：
-npx electron-builder --win portable --x64 --config.directories.output=release-1.2.1
+# 产物：dist\TV-Atlas-1.2.2-win-x64.exe
+# 保留旧版时指定独立输出目录：
+npx electron-builder --win portable --x64 --config.directories.output=release-1.2.2
 ```
 
 - `extraResources`：`sensevoice/models/sense-voice` → `resources/sensevoice/models/sense-voice`；`whisper/models` → `resources/whisper/models`。
 - `asarUnpack`：两个 worker 脚本 + `node_modules/**`（含 `sherpa-onnx-node`、`sherpa-onnx-win-x64`、`onnxruntime-node`）。
-- 检查 `win-unpacked/resources` 下模型与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 便携 exe 为 418,617,743 bytes。
-- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产**不要删除或覆盖**；1.2.1 输出到 `release-1.2.1/`（已加入 `.gitignore`）。
+- 检查 `win-unpacked/resources` 下模型与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes。
+- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/` **不要删除或覆盖**；1.2.2 输出到 `release-1.2.2/`（已加入 `.gitignore`）。
 
 ### Linux / macOS 交叉构建（2026-12-18 实际流程）
 

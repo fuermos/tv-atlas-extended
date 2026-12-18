@@ -6,13 +6,15 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [01-architecture.md](01-architecture.md) | 当前桌面端、Web 版整体架构；1.2.1 低延迟字幕管线、纯音乐识别与 IPC 事件 |
+| [01-architecture.md](01-architecture.md) | 当前桌面端、Web 版整体架构；1.2.2 低延迟字幕管线、纯音乐识别、翻译调度与 IPC 事件 |
 | [02-technology-options.md](02-technology-options.md) | 字幕延迟问题的技术选型、GitHub 调研对比、为何采用 SenseVoice + LocalAgreement + 流式翻译 |
-| [03-evolution.md](03-evolution.md) | 从 Web/Docker 到多平台桌面端、1.1.3 Whisper 字幕、1.2.0 低延迟字幕、1.2.1 纯音乐识别的演进路线 |
+| [03-evolution.md](03-evolution.md) | 从 Web/Docker 到多平台桌面端、1.1.3 Whisper 字幕、1.2.0 低延迟字幕、1.2.1 纯音乐识别、1.2.2 hy-mt2 翻译调度的演进路线 |
 | [04-testing-and-release.md](04-testing-and-release.md) | 音频测试桩、启动探针、打包/发布检查清单、已知限制 |
+| [05-iteration-log.md](05-iteration-log.md) | 每轮迭代记录：问题排查、改动、关键取舍、验证、产物与遗留（后续迭代按模板追加） |
 | [releases/v1.1.3.md](releases/v1.1.3.md) | 1.1.3：多平台桌面端 + Windows Whisper 实时字幕 |
 | [releases/v1.2.0.md](releases/v1.2.0.md) | 1.2.0：SenseVoice 增量识别 + 流式翻译 + 滚动字幕带（Windows），以及 Linux/macOS 多平台桌面包 |
 | [releases/v1.2.1.md](releases/v1.2.1.md) | 1.2.1：纯音乐识别只显示“音乐”不翻译，带 BGM 的人声正常翻译（Windows 本地测试构建） |
+| [releases/v1.2.2.md](releases/v1.2.2.md) | 1.2.2：hy-mt2 翻译请求门控、流式卡顿 supersede、句末复用、事件去重、噪声 discard（Windows 本地测试构建） |
 
 ## 项目定位与许可
 
@@ -23,6 +25,6 @@
 
 ## 当前状态（2026-12）
 
-- 最新版本：**1.2.1**（Windows x64 本地测试构建，在 1.2.0 基础上新增纯音乐识别；待验收后发布）；已发布版本为 **1.2.0**（Windows x64 便携单文件 + Linux x64 AppImage + macOS x64 / arm64 zip）。
+- 最新版本：**1.2.2**（Windows x64 本地测试构建，在 1.2.1 基础上优化 hy-mt2 翻译调度；待验收后发布）；1.2.1（纯音乐识别）也保持本地测试构建状态；已发布版本为 **1.2.0**（Windows x64 便携单文件 + Linux x64 AppImage + macOS x64 / arm64 zip）。
 - 实时字幕目前仅 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 1.2.0 包可正常使用地球仪/频道/播放，字幕引擎不启动。
 - 后续路线见 [03-evolution.md](03-evolution.md)。

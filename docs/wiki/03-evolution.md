@@ -35,7 +35,7 @@
   7. 文档体系：README、THIRD_PARTY_NOTICES、`licenses/`、`docs/wiki/`、`HANDOFF.md`。
 - 发布范围：Windows x64 便携单文件 + Linux x64 AppImage + macOS x64 / arm64 zip（四平台 1.2.0）；实时字幕仍仅 Windows，Linux/macOS 为不启用字幕的完整桌面端，包内仍附带模型资源以便后续复用。
 
-## 阶段五：1.2.1 — 纯音乐识别（当前）
+## 阶段五：1.2.1 — 纯音乐识别
 
 - 动因：用户试用 1.2.0 后提出“纯音乐时字幕提示是音乐就行，不用翻译”；此前能量 VAD 会把持续音乐当作语音送入 ASR，模型对器乐常幻觉出 `The.` / `我.` / `。` 等短文本并触发翻译。
 - 调研与取舍：
@@ -48,18 +48,36 @@
   3. 渲染层 `music` 行状态：连续音乐复用同一条字幕行；音乐预览若被真实语音覆盖则自动清理。
   4. 新增 5 条分类单元测试与真实模型/Whisper 集成验证；构建 Windows 1.2.1 便携包到独立目录 `release-1.2.1/`，保留 1.2.0 全部产物。
 
+## 阶段六：1.2.2 — hy-mt2 翻译调度优化（当前本地测试构建）
+
+- 动因：用户实际使用本机 LM Studio + `hy-mt2-1.8b`，反馈“翻译部分改善不明显”。实测模型正常请求很快（首字 20–66ms、整句 90–130ms），但 LM Studio 偶发 700–900ms 首字/流尾停顿；7.15s 英文样例触发约 10 次翻译请求，半句直译连续覆盖，听感像频繁变化但质量不稳定。
+- 调研与取舍：
+  - 对比当前/精简/口语化/Hy-MT2 模板提示词，速度与质量无明显差异，部分模板更生硬 → 本轮不改提示词、不换模型。
+  - Qwen4 思考模式会耗尽 `max_tokens` 产生空译文，但当前用户并非 Qwen4；请求体加 `chat_template_kwargs:{enable_thinking:false}` 对 hy-mt2 无副作用（reasoning=0）且兼容思考模型，已保留。
+  - 主要问题在调度：触发过密、单请求被卡顿阻塞、流式结束重复事件、最终句重复翻译、噪声残影。
+- 实施：
+  1. 部分翻译门控：英文首次 ≥2 词（或 ≥8 字符），CJK 首次 ≥4 单位；后续稳定前缀新增 ≥2 英文/数字词或 ≥3 CJK 单位才重译；单个长单词增量也不触发（实测多一次半句请求）。
+  2. 流式卡顿 supersede：旧部分请求已出过译文且新前缀达标（旧请求 ≥120ms）时中止旧流并发起最新前缀；controller 身份校验防止旧 `.finally`/`.then` 影响新请求。
+  3. 句末复用：`normalizeComparableSource` + `canReusePartialTranslation`，规范化一致且 `partialDone` 时复用部分译文；真实短句因稳定前缀常停在句尾前几词，复用命中少，主要作为边界优化。
+  4. 事件去重：`lastEmittedTranslation` 消除 onDelta 与 Promise 完成重复发送。
+  5. 噪声 discard：`subtitle-result {discard:true, final:false}`，渲染层按 id 移除噪声/失败临时行。
+  6. 失败源记录 `partialFailedSource`，避免同一稳定前缀失败后反复请求。
+  7. 单测新增 8 条（总 13/13）；真实 hy-mt2 英文 e2e 请求数 10→7，日文 5 次；注入 1000ms 卡顿验证 supersede；音乐集成 7 项回归通过；Windows 1.2.2 便携包干净探针通过，旧产物保留。
+- 产物：`release-1.2.2/TV-Atlas-1.2.2-win-x64.exe`，本地测试构建，尚未发布；细节见 [releases/v1.2.2.md](releases/v1.2.2.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+
 ## 后续路线
 
 | 优先级 | 方向 | 说明 |
 | --- | --- | --- |
-| 中 | 字幕延迟进一步优化 | 可调研原生流式 Zipformer/Paraformer 或部分解码并行化；按日志实测优化 VAD 与节流参数 |
-| 中 | 更强模型可选档 | 调研 Rumble-2-Flash / FireRedASR2-CTC 作为句末修正或准确档（需先确认 sherpa-onnx-node 绑定支持）；翻译可试 Hy-MT2-1.8B |
-| 中 | 本地翻译模型选项 | 支持 llama.cpp / LM Studio 本地小模型，免外部翻译接口（参考 LiveTranslate） |
+| 中 | 字幕延迟进一步优化 | 可调研原生流式 Zipformer/Paraformer 或部分解码并行化；按日志实测优化 VAD 与节流参数；探索稳定前缀滞后时的尾部复用策略 |
+| 中 | 更强模型可选档 | 调研 Rumble-2-Flash / FireRedASR2-CTC 作为句末修正或准确档（需先确认 sherpa-onnx-node 绑定支持）；翻译可试 Hy-MT2-7B 或“只翻译完整分句”以质量优先 |
+| 中 | 本地翻译模型选项 | 支持 llama.cpp / LM Studio 本地小模型，免外部翻译接口（参考 LiveTranslate）；1.2.2 已针对本机 LM Studio + hy-mt2 优化调度 |
+| 中 | 发布与多平台 | 1.2.1 / 1.2.2 本地测试包验收后推送 GitHub/Gitea，按需补齐 Linux/macOS 构建 |
 | 中 | 多平台字幕 | Linux（PipeWire/PulseAudio monitor）与 macOS（ScreenCaptureKit/BlackHole）音频采集与模型分发 |
 | 低 | HLS 预播放缓存 | 仅针对自有 HLS 播放器的可选延迟 1–2s 预翻译模式 |
 | 低 | 字幕导出 / 双语切换 | SRT 导出、仅中文/仅原文模式、字号/位置可调 |
 
-> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.1 为 Windows x64 本地测试构建，见 [releases/v1.2.1.md](releases/v1.2.1.md)。
+> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.1（纯音乐识别）与 1.2.2（hy-mt2 翻译调度）均为 Windows x64 本地测试构建，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
 ## 版本兼容与数据
 

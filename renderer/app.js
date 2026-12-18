@@ -1567,6 +1567,17 @@
     if (typeof TA.onSubtitleResult === 'function') {
       TA.onSubtitleResult(payload => {
         if (!subtitleActive) return
+        if (payload && payload.discard === true) {
+          const id = payload.id ? String(payload.id) : ''
+          if (id) {
+            subtitleLines = subtitleLines.filter(line => line.id !== id)
+            if (subtitleActiveLineId === id) {
+              subtitleActiveLineId = subtitleLines.length ? subtitleLines[subtitleLines.length - 1].id : ''
+            }
+          }
+          updateSubtitleUI()
+          return
+        }
         if (payload && payload.music === true) {
           const line = musicLineFor(payload)
           applyMusicLine(line, true)

@@ -20,6 +20,7 @@ const SENSE_MODEL_ID = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17'
 const SENSE_LANGUAGES = new Set(['auto', 'zh', 'en', 'ja', 'ko', 'yue'])
 const TAIL_OVERLAP_FRAMES = 5 // ~160 ms overlap when a long utterance is cut by length
 const MUSIC_LABEL = '音乐'
+const PARTIAL_SUPERSEDE_MIN_AGE_MS = 120
 
 const REALTIME_VAD = {
   preRollFrames: 4,
@@ -209,8 +210,78 @@ function buildTranslationBody(config, text, previousPair, stream) {
     messages,
     temperature: 0,
     max_tokens: stream ? 140 : 180,
-    stream: Boolean(stream)
+    stream: Boolean(stream),
+    // Harmless for non-thinking models (hy-mt2, instruct models) and prevents
+    // thinking-capable local models from spending the token budget on reasoning.
+    chat_template_kwargs: { enable_thinking: false }
   }
+}
+
+const CJK_UNIT_PATTERN = /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/g
+
+function countPreviewUnits(raw) {
+  const value = String(raw || '').trim()
+  const cjk = (value.match(CJK_UNIT_PATTERN) || []).length
+  const rest = value.replace(CJK_UNIT_PATTERN, ' ')
+  const tokens = rest.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) || []
+  let longest = 0
+  for (const token of tokens) {
+    if (token.length > longest) longest = token.length
+  }
+  const meaningful = value.replace(/[\s\p{P}\p{S}]+/gu, '').length
+  return { cjk, tokens: tokens.length, longest, meaningful }
+}
+
+// Minimum source length before spending a translation request on a partial
+// hypothesis: 2 English words (or a long token), or >= 4 CJK characters.
+function isUsefulPreviewSource(text) {
+  const value = String(text || '').trim()
+  if (value.length < 2) return false
+  if (/^[\x20-\x7e]+$/.test(value)) {
+    const words = value.split(/\s+/).filter(Boolean)
+    return words.length >= 2 || value.length >= 8
+  }
+  const units = countPreviewUnits(value)
+  if (units.cjk > 0) return units.cjk >= 4
+  return units.tokens >= 2 || units.meaningful >= 4
+}
+
+// Decide whether a newer stable prefix is worth another partial translation
+// request. Avoid re-translating for one extra English word (which mostly
+// produces flickering half-sentence guesses) or trailing punctuation.
+function hasUsefulPartialIncrement(previousSource, nextSource) {
+  const prev = String(previousSource || '').trim()
+  const next = String(nextSource || '').trim()
+  if (!next || next === prev) return false
+  if (!prev) return isUsefulPreviewSource(next)
+  const before = countPreviewUnits(prev)
+  const after = countPreviewUnits(next)
+  if (!next.startsWith(prev)) {
+    const cjkDelta = after.cjk - before.cjk
+    const tokenDelta = after.tokens - before.tokens
+    const charDelta = after.meaningful - before.meaningful
+    if (cjkDelta >= 3 || tokenDelta >= 2) return true
+    if (before.cjk === 0 && before.tokens === 0) return charDelta >= 4
+    return false
+  }
+  const cjkDelta = after.cjk - before.cjk
+  if (cjkDelta >= 3) return true
+  if (cjkDelta > 0) return false
+  const tokenDelta = after.tokens - before.tokens
+  if (tokenDelta >= 2) return true
+  if (tokenDelta === 0 && before.cjk === 0 && before.tokens === 0 &&
+      after.meaningful - before.meaningful >= 4) return true
+  return false
+}
+
+function normalizeComparableSource(value) {
+  return String(value || '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '')
+}
+
+function canReusePartialTranslation(translatingSource, finalText, partialDone, partialTranslation) {
+  const finalKey = normalizeComparableSource(finalText)
+  if (!finalKey || !partialDone || !partialTranslation) return false
+  return finalKey === normalizeComparableSource(translatingSource)
 }
 
 function translationHeaders(config) {
@@ -813,6 +884,9 @@ function createSubtitleEngine(options) {
       translatingSource: '',
       partialTranslation: '',
       partialDone: false,
+      partialTranslateStartedAt: 0,
+      partialFailedSource: '',
+      lastEmittedTranslation: '',
       translationInFlight: false,
       translateController: null,
       partialInFlight: false,
@@ -822,7 +896,8 @@ function createSubtitleEngine(options) {
       durationMs: 0,
       musicPreview: false,
       musicMode: false,
-      musicHits: 0
+      musicHits: 0,
+      discarded: false
     }
     utterances.set(utt.id, utt)
     return utt
@@ -846,6 +921,7 @@ function createSubtitleEngine(options) {
   }
 
   function emitTranslation(utt, translation, extra) {
+    if (utt) utt.lastEmittedTranslation = String(translation || '')
     const payload = Object.assign({
       id: utt.id,
       translation,
@@ -855,6 +931,26 @@ function createSubtitleEngine(options) {
       ts: Date.now()
     }, extra || {})
     emit('subtitle-translation', payload)
+  }
+
+  function discardUtterance(utt) {
+    if (!utt || utt.discarded) return
+    utt.discarded = true
+    utt.finalDone = true
+    if (utt.translateController) {
+      try { utt.translateController.abort() } catch (error) { /* ignore */ }
+      utt.translateController = null
+    }
+    utt.translationInFlight = false
+    utterances.delete(utt.id)
+    if (active && utt.epoch === sessionId) {
+      emit('subtitle-result', {
+        id: utt.id,
+        discard: true,
+        final: false,
+        ts: Date.now()
+      })
+    }
   }
 
   function emitMusicPreview(utt) {
@@ -935,35 +1031,46 @@ function createSubtitleEngine(options) {
     utt.translationInFlight = false
   }
 
-  function isUsefulPreviewSource(text) {
-  const value = String(text || '').trim()
-  if (value.length < 2) return false
-  if (/^[\x20-\x7e]+$/.test(value)) {
-    const words = value.split(/\s+/).filter(Boolean)
-    return words.length >= 2 || value.length >= 8
-  }
-  return true
-}
-
-function maybeStartPartialTranslation(utt) {
+  function maybeStartPartialTranslation(utt) {
     if (!active || utt.epoch !== sessionId || utt.finalRequested || utt.finalDone) return
-    if (utt.translationInFlight || utt.musicMode) return
+    if (utt.musicMode) return
     const source = utt.committedText
-    if (!isUsefulPreviewSource(source)) return
-    if (source === utt.translatingSource && (utt.partialDone || utt.partialTranslation)) return
     const config = sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG)
 
     if (isChinesePassThrough(source, utt.language, config)) {
+      if (source === utt.translatingSource && utt.partialDone) return
       utt.translatingSource = source
       utt.partialTranslation = source
       utt.partialDone = true
-      emitTranslation(utt, source, { translated: true, done: false })
+      if (source !== utt.lastEmittedTranslation) {
+        emitTranslation(utt, source, { translated: true, done: false })
+      }
+      return
+    }
+
+    if (!isUsefulPreviewSource(source)) return
+
+    if (utt.translationInFlight) {
+      if (source === utt.translatingSource) return
+      if (!hasUsefulPartialIncrement(utt.translatingSource, source)) return
+      if (!utt.partialTranslation) return
+      if (Date.now() - (utt.partialTranslateStartedAt || 0) < PARTIAL_SUPERSEDE_MIN_AGE_MS) return
+      const oldSource = utt.translatingSource
+      abortPartialTranslation(utt)
+      log(`translate partial supersede oldChars=${oldSource.length} newChars=${source.length}`)
+    } else if (source === utt.translatingSource) {
+      if (utt.partialDone || utt.partialTranslation) return
+      if (utt.partialFailedSource === source) return
+    } else if (utt.translatingSource && utt.partialTranslation &&
+               !hasUsefulPartialIncrement(utt.translatingSource, source)) {
       return
     }
 
     utt.translationInFlight = true
     utt.translatingSource = source
     utt.partialDone = false
+    utt.partialFailedSource = ''
+    utt.partialTranslateStartedAt = Date.now()
     const controller = new AbortController()
     utt.translateController = controller
     const startedAt = Date.now()
@@ -977,20 +1084,25 @@ function maybeStartPartialTranslation(utt) {
         if (!firstAt) firstAt = Date.now()
         utt.partialTranslation = accumulated
         const now = Date.now()
-        if (now - lastEmitAt >= 60) {
+        if (now - lastEmitAt >= 60 && accumulated !== utt.lastEmittedTranslation) {
           lastEmitAt = now
           emitTranslation(utt, accumulated, { translated: false, done: false })
         }
       }
     }).then(translation => {
-      if (controller.signal.aborted || !active || utt.epoch !== sessionId || utt.finalRequested || utt.finalDone) return
+      if (controller.signal.aborted || utt.translateController !== controller) return
+      if (!active || utt.epoch !== sessionId || utt.finalRequested || utt.finalDone) return
       utt.partialTranslation = translation
       utt.partialDone = true
-      emitTranslation(utt, translation, { translated: false, done: false })
+      if (translation !== utt.lastEmittedTranslation) {
+        emitTranslation(utt, translation, { translated: false, done: false })
+      }
       log(`translate partial ok total=${Date.now() - startedAt}ms first=${firstAt ? firstAt - startedAt : 0}ms model=${config.model} chars=${source.length}`)
     }).catch(error => {
       if (error && error.name === 'AbortError') return
+      if (controller.signal.aborted || utt.translateController !== controller) return
       if (!active || utt.epoch !== sessionId || utt.finalRequested || utt.finalDone) return
+      utt.partialFailedSource = source
       log('translate partial failed: ' + ((error && error.message) || error))
     }).finally(() => {
       if (utt.translateController === controller) {
@@ -1020,6 +1132,18 @@ function maybeStartPartialTranslation(utt) {
       return
     }
 
+    // If the stable partial prefix already covered this exact final text
+    // (ignoring punctuation/whitespace differences), reuse its finished
+    // translation instead of paying for a duplicate final request.
+    const reusePartial = canReusePartialTranslation(utt.translatingSource, text, utt.partialDone, utt.partialTranslation)
+    if (reusePartial) {
+      previousPair = { source: text, translation: utt.partialTranslation }
+      lastSource = text
+      log(`translate final reused partial chars=${text.length}`)
+      finishUtteranceResult(utt, text, utt.partialTranslation, true, '')
+      return
+    }
+
     utt.translationInFlight = true
     const controller = new AbortController()
     utt.translateController = controller
@@ -1034,7 +1158,7 @@ function maybeStartPartialTranslation(utt) {
         if (!firstAt) firstAt = Date.now()
         utt.partialTranslation = accumulated
         const now = Date.now()
-        if (now - lastEmitAt >= 50) {
+        if (now - lastEmitAt >= 50 && accumulated !== utt.lastEmittedTranslation) {
           lastEmitAt = now
           emitTranslation(utt, accumulated, { translated: false, done: false })
         }
@@ -1114,7 +1238,7 @@ function maybeStartPartialTranslation(utt) {
         emitOriginal(utt, utt.committedText, true)
         finalizeUtteranceText(utt, utt.committedText, fallbackLanguage)
       } else {
-        utterances.delete(utt.id)
+        discardUtterance(utt)
       }
       return
     }
@@ -1136,7 +1260,7 @@ function maybeStartPartialTranslation(utt) {
         finishMusicUtterance(utt)
         return
       }
-      utterances.delete(utt.id)
+      discardUtterance(utt)
       return
     }
     let language = String(result.language || utt.language || '').toLowerCase()
@@ -1185,7 +1309,7 @@ function maybeStartPartialTranslation(utt) {
           }
           if (isNoiseTranscript(text)) {
             if (text) log('skip noise transcript: ' + text.slice(0, 80))
-            utterances.delete(utt.id)
+            discardUtterance(utt)
             continue
           }
           let detectedLanguage = result.language || (language === 'auto' ? '' : language)
@@ -1198,7 +1322,7 @@ function maybeStartPartialTranslation(utt) {
           finalizeUtteranceText(utt, text, detectedLanguage)
         } catch (error) {
           if (active && utt.epoch === sessionId) log('whisper transcribe failed: ' + ((error && error.message) || error))
-          utterances.delete(utt.id)
+          discardUtterance(utt)
         }
       }
     })().catch(error => log('whisper pump error: ' + ((error && error.message) || error))).finally(() => {
@@ -1223,7 +1347,7 @@ function maybeStartPartialTranslation(utt) {
     state.utterance = null
     state.preRoll = carryOverTail ? frames.slice(-TAIL_OVERLAP_FRAMES) : []
     if (speechMs < vs.minSpeechMs || frames.length < 2 || !utt) {
-      if (utt) utterances.delete(utt.id)
+      if (utt) discardUtterance(utt)
       return
     }
     utt.finalRequested = true
@@ -1241,13 +1365,16 @@ function maybeStartPartialTranslation(utt) {
             } else if (!isNoiseTranscript(utt.committedText)) {
               finalizeUtteranceText(utt, utt.committedText, utt.language || sessionLanguage || '')
             } else {
-              utterances.delete(utt.id)
+              discardUtterance(utt)
             }
           }
         })
     } else {
       whisperQueue.push({ utt, pcm, durationMs: totalMs })
-      while (whisperQueue.length > MAX_QUEUE) whisperQueue.shift()
+      while (whisperQueue.length > MAX_QUEUE) {
+        const dropped = whisperQueue.shift()
+        if (dropped && dropped.utt) discardUtterance(dropped.utt)
+      }
       pumpWhisperQueue()
     }
   }
@@ -1311,7 +1438,7 @@ function maybeStartPartialTranslation(utt) {
       finishUtterance(vad, carryOverTail)
     } else if (vad.silenceMs >= 700 && vad.speechMs < vs.minSpeechMs) {
       // A click or short noise burst: drop it.
-      if (vad.utterance) utterances.delete(vad.utterance.id)
+      if (vad.utterance) discardUtterance(vad.utterance)
       vad.speaking = false
       vad.frames = []
       vad.utterance = null
@@ -1430,5 +1557,12 @@ module.exports = {
   MUSIC_LABEL,
   isMusicResult,
   isExplicitMusicTranscript,
-  normalizeSenseEvent
+  normalizeSenseEvent,
+  buildTranslationBody,
+  countPreviewUnits,
+  isUsefulPreviewSource,
+  hasUsefulPartialIncrement,
+  normalizeComparableSource,
+  canReusePartialTranslation,
+  cleanTranslation
 }
