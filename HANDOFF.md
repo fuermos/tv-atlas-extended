@@ -33,7 +33,7 @@
     - 韩语 `dict_ko.wav`：首条译文 1273ms（草稿命中 `안녕하세요`）、最终 1500 / 3436 / 6878ms，**requests=1**（仅一个被丢弃的前缀请求），第三句 ASR 输出 `시청해 해주 셔서 감사 합니다.` 经折叠重复音命中 `시청해 주셔서 감사합니다` → `感谢收看`。
     - 波动提示：韩语另一轮 ASR 把第三句截成 `시청해 해주 감사.`（与包内文本差异过大）→ 走 LLM，2 次请求、译文仍可读。精确命中率受 ASR 稳定性限制，属预期。
   - 便携 exe / win-unpacked 干净 profile 探针：exit=0；`version=1.2.6`；SenseVoice + Whisper 双引擎 ready；`previewMode=early`、`cacheBackend=sqlite`、`dictionaryEnabled=true`；`cacheStats.dictionary` = `phrases:155, glossary:0, fuzzyCandidates:154, lastError:""`（说明 asar 内短语包加载成功）；弹窗内复选框存在且默认勾选，标签“内置短语包 / 术语表（命中即本地返回，不调用翻译模型）”；截图 `release-1.2.6/verify/win-1.2.6-portable-probe.png`、`win-1.2.6-unpacked-probe.png` 与同名 `.log`。
-- 产物：`release-1.2.6/TV-Atlas-1.2.6-win-x64.exe`，418,788,471 bytes，SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`。
+- 产物：`release-1.2.6/TV-Atlas-1.2.6-win-x64.exe`，418,788,471 bytes，SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`。- 提交：GitHub `main` = `1056cb3c0399bd0957329d22e02990b6410e41d5`（`feat: 1.2.6 built-in phrase pack, glossary and fuzzy short-line matching`）；临时 deploy key 已删除（仓库 keys=0）。
 - 遗留：
   - 内置包目前只覆盖“寒暄/开场/结束/致谢”类套话，正式新闻长句仍走 LLM；扩充需人工整理，禁止抓字幕。
   - 术语表默认无内置文件，需用户自行放 `dictionary/glossary.jsonl` 或 `<dataDir>/dictionary/*glossary*.jsonl`。
