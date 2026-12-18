@@ -28,7 +28,7 @@
     - 证据摘要：`release-1.2.7/verify/e2e-127-summary.txt`。
   - 便携 exe 干净 profile 探针：exit=0；`version=1.2.7`；SenseVoice + Whisper 双引擎 ready；`previewMode=early`、`cacheBackend=sqlite`、`dictionaryEnabled=true`；`cacheStats.dictionary` = `phrases:825, glossary:0, fuzzyCandidates:824, lastError:""`；弹窗复选框默认勾选，设置页缓存状态显示“短语包 825 条 · 命中 0（精确 0）”；截图与日志 `release-1.2.7/verify/win-1.2.7-portable-probe.png(.log)`。
 - 产物：`release-1.2.7/TV-Atlas-1.2.7-win-x64.exe`，418,796,562 bytes，SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`。
-- 发布：GitHub Release `v1.2.7`（见下“发布记录”）。
+- 发布：GitHub Release `v1.2.7`（release id `487998884`，tag 指向 `54c5981`），资产 `TV-Atlas-1.2.7-win-x64.exe`（asset id `901423886`，`state=uploaded`，418,796,562 bytes）；下载地址 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.7/TV-Atlas-1.2.7-win-x64.exe>。
 - 遗留：
   - 近似阈值仍为 0.94（未下调）；草稿预览阶段（early）因 ASR 前缀与包内条目不一致，仍可能调用 LLM 生成短暂草稿字幕，最终句以短语包/缓存为准。
   - 内置包仍以高频套话为主，新闻正文长句走 LLM；术语表默认无内置文件。

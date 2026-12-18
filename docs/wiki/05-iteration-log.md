@@ -16,7 +16,7 @@
 | 1.2.4 | 2026-12-18 | 类 Redis 持久化 KV 翻译缓存（重启仍命中、跨采集会话复用） | 新增 `translation-cache-store.js`：内存 LRU 512 + SQLite 持久化（`node:sqlite`，WAL/TTL/LRU/损坏保留/回退）+ 可选 Redis（ioredis，失败退避回退本地）；key v2；字幕设置缓存模式/Redis/状态/清空；IPC 统计与清空 | 单测 29/29；Electron 45 内置 Node 重启命中；真实 SenseVoice+hy-mt2 重启后 0 请求/2 条 sqlite 命中；真实 ioredis 失败 127ms 回退；便携探针含缓存 UI/清空按钮 | Windows 本地测试包（`release-1.2.4/`）；源码随文档提交推送 `main`，未发 Release；见 [releases/v1.2.4.md](releases/v1.2.4.md) |
 | 1.2.5 | 2026-12-18 | 无标点语言字幕翻译延迟优化 | `previewMode=early` 尽早草稿预览（闭合分句优先，CJK ≥4 单位无标点前缀每 utterance 最多一次草稿，英文不早草稿）；提前收句门槛 224→256ms、保留 3400ms 上限；句末投机翻译与复用/取消清理；设置“预览翻译”下拉 | 单测 33/33；音乐/语音集成 7/7；真实 SenseVoice+hy-mt2 日文首译文 4485→1690ms、韩语 4000→1374ms，最终译文与 1.2.4 一致；`clause`/英文回归；便携探针 `version=1.2.5`、默认 `early` | Windows 本地测试包（`release-1.2.5/`）；源码随文档提交推送 `main`，未发 Release；见 [releases/v1.2.5.md](releases/v1.2.5.md) |
 | 1.2.6 | 2026-12-18 | 用开源翻译字典/记忆库思路提升翻译效率（高频短语不再调用模型） | 新增 `translation-dictionary.js`（归一化精确 → 唯一源 → 重复音折叠 → ≤24 字符短句近似 ≥0.94）、术语表 `⟦Gn⟧` 占位符保护、内置 `dictionary/phrases.jsonl`（155 条自写套话 ja/ko/en）、`tools/build-dictionary-pack.js` 构建/校验、设置开关 `dictionaryEnabled`、缓存状态显示短语包命中 | 单测 46/46；短语包 155 条 0 重复 0 非法；真实 SenseVoice+hy-mt2 日文样例 0 请求全本地命中（1340/3767/6978ms）、韩语首译文 1273ms 且仅 1 次被丢弃请求；便携与 unpacked 探针 `phrases=155`、复选框默认勾选 | 已发布 GitHub Release `v1.2.6`（release id `487915766`，资产 id `901184585`，418,788,471 bytes，`release-1.2.6/` 本地保留）；见 [releases/v1.2.6.md](releases/v1.2.6.md) |
-| 1.2.7 | 2026-12-18 | 扩充内置短语包覆盖更多高频场景 | `dictionary/phrases.jsonl` 155→825 条（ja 327 / ko 244 / en 254，新增 670 条：寒暄/客套/致谢道歉/指令回应/日常问答/新闻播报/天气灾害/YouTube 订阅点赞结束语/广告衔接/体育娱乐）；`FUZZY_MAX_CANDIDATES` 240→600；工具头注释通用化；新增扩充包抽样单测 | 单测 47/47；校验 825 条 0 重复 0 非法；真实 SenseVoice+hy-mt2 新音频日/韩/英最终句全部短语包精确命中（英文 0 请求，日/韩少量草稿预览请求）；便携探针 `version=1.2.7`、`phrases=825`、`fuzzyCandidates=824`、复选框默认勾选 | 已发布 GitHub Release `v1.2.7`（待补 release/asset id；418,796,562 bytes，`release-1.2.7/` 本地保留）；见 [releases/v1.2.7.md](releases/v1.2.7.md) |
+| 1.2.7 | 2026-12-18 | 扩充内置短语包覆盖更多高频场景 | `dictionary/phrases.jsonl` 155→825 条（ja 327 / ko 244 / en 254，新增 670 条：寒暄/客套/致谢道歉/指令回应/日常问答/新闻播报/天气灾害/YouTube 订阅点赞结束语/广告衔接/体育娱乐）；`FUZZY_MAX_CANDIDATES` 240→600；工具头注释通用化；新增扩充包抽样单测 | 单测 47/47；校验 825 条 0 重复 0 非法；真实 SenseVoice+hy-mt2 新音频日/韩/英最终句全部短语包精确命中（英文 0 请求，日/韩少量草稿预览请求）；便携探针 `version=1.2.7`、`phrases=825`、`fuzzyCandidates=824`、复选框默认勾选 | 已发布 GitHub Release `v1.2.7`（release id `487998884`，tag 指向 `54c5981`，资产 id `901423886`，418,796,562 bytes，`release-1.2.7/` 本地保留）；见 [releases/v1.2.7.md](releases/v1.2.7.md) |
 
 ## 1.2.7 详细记录（2026-12-18）
 
@@ -54,7 +54,7 @@
 ### 产物与发布
 
 - `release-1.2.7/TV-Atlas-1.2.7-win-x64.exe`：418,796,562 bytes，SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`；1.2.0–1.2.6 目录与产物全部保留。
-- 发布：GitHub Release `v1.2.7`（release id / asset id 待发布后补齐）。
+- 发布：GitHub Release `v1.2.7`（release id `487998884`，tag 指向 `54c5981`），资产 `TV-Atlas-1.2.7-win-x64.exe`（asset id `901423886`，`state=uploaded`，418,796,562 bytes）。
 - 遗留：内置包仍以高频套话为主，新闻正文长句走 LLM；术语表默认无内置文件；ASR 识别形态波动仍可能漏命中；草稿预览阶段可能调用模型；未构建 Linux/macOS 1.2.7。
 ## 1.2.6 详细记录（2026-12-18）
 
