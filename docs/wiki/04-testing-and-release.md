@@ -178,7 +178,7 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 5. 内网 Gitea 镜像已删除（2026-12-18 释放空间），只维护 GitHub Release；历史记录中的 Gitea Release id 不再有效。
 6. 用 GitHub API 与匿名页面验证 Release 与附件状态（本次 `state=uploaded`、size 与本地一致）。
 7. 更新 `HANDOFF.md`、`README.md` 与 `docs/wiki/releases/v1.2.0.md` 的最终发布记录。
-8. 已发布记录（2026-12-18）：`v1.2.2` Release id `487399501`，Windows 资产 id `899365663`（`state=uploaded`，418,619,203 bytes）；1.2.1、1.2.3 与 1.2.4 仍为本地测试构建，1.2.3/1.2.4 Release 待用户验收后决定；1.2.4 尚未创建 tag / Release，未构建 Linux / macOS 1.2.4。
+8. 已发布记录（2026-12-18）：`v1.2.2` Release id `487399501`，Windows 资产 id `899365663`（`state=uploaded`，418,619,203 bytes）；`v1.2.6` Release id `487915766`，tag 指向 `f1482be`，Windows 资产 id `901184585`（`state=uploaded`，418,788,471 bytes，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.6/TV-Atlas-1.2.6-win-x64.exe>）；1.2.1、1.2.3、1.2.4、1.2.5 仍为本地测试构建（未创建 tag / Release）；未构建 Linux / macOS 1.2.4+。
 9. 推送注意：本机 `github.com:443` HTTPS 被重置、`api.github.com:443` 与 SSH 22 可用；可用 API 创建临时 repo deploy key 后 `git push ssh://git@github.com/fuermos/tv-atlas-extended.git main:main`，推送后删除临时 key。上传大文件继续用 `uploads.github.com` + `curl --limit-rate 8M -H "Expect:" --http1.1 -4`。
 10. 1.2.5 / 1.2.6 已按同一流程推送 `main`；1.2.3 起的本地测试构建默认不创建 tag/Release，需用户确认后再发。
 

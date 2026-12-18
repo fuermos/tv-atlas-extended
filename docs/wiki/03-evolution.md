@@ -107,7 +107,7 @@
 - 验证：单测 33/33（新增 4 条预览门控/投机复用/previewMode/参数测试）；音乐/语音集成 7/7；真实 SenseVoice + `hy-mt2-1.8b` e2e：日文首条译文 4485→1690ms（-62%）、最终 4383/7054ms、4 请求（2 draft + 2 speculative 全复用）；韩语首条 4000→1374ms（-66%）、最终 4071/7787/7834ms、6 请求（2 draft + 2 speculative 未复用 + 2 最终），最终译文与 1.2.4 一致；`clause` 与英文回归正常；Windows 1.2.5 便携包干净探针通过（`version=1.2.5`、默认 `previewMode=early`、双引擎 ready），旧产物保留。
 - 产物：`release-1.2.5/TV-Atlas-1.2.5-win-x64.exe`，本地 Windows 测试构建，源码在 GitHub `main`（未发 Release）；细节见 [releases/v1.2.5.md](releases/v1.2.5.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
-## 阶段十：1.2.6 — 内置短语包与术语表（翻译链路本地优先，当前本地测试构建）
+## 阶段十：1.2.6 — 内置短语包与术语表（翻译链路本地优先，已发布 GitHub Release v1.2.6）
 
 - 动因：1.2.5 把首条译文压到 1.3–1.7s 后，瓶颈转移到“每句都要等模型”。用户提出“能不能通过现有开源的一些翻译字典技术提高翻译效率”，目标是让高频短句不再经过 LLM。
 - 调研与取舍：
@@ -118,7 +118,7 @@
   - **否决项**：CC-CEDICT / JMdict 逐词查表（直译词序不可用，且 CC BY-SA 需署名与同方式共享）、OmegaT/Translate Toolkit 代码集成（GPL）、语义向量缓存（误命中）、按媒体文件缓存。
 - 查找顺序：短语包（精确 → 唯一源 → 折叠重复音 → 短句近似）→ KV 缓存 → LLM 流式翻译；partial/speculative/final 三处均先查表。
 - 验证：单测 46/46；短语包 155 条（ja 61 / ko 51 / en 43）、0 重复 0 非法；真实 SenseVoice + `hy-mt2-1.8b`：日文样例 **0 次请求**、三句全部本地命中，最终 1340/3767/6978ms；韩语样例首条译文 1273ms、仅 1 次被丢弃请求，第三句经折叠命中；Windows 1.2.6 便携包与 unpacked 干净 profile 探针通过（`phrases=155`、复选框默认勾选）。
-- 产物：`release-1.2.6/TV-Atlas-1.2.6-win-x64.exe`（418,788,471 bytes，SHA-256 `0AC03649…D77E9`），旧产物全部保留；细节见 [releases/v1.2.6.md](releases/v1.2.6.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+- 产物：`release-1.2.6/TV-Atlas-1.2.6-win-x64.exe`（418,788,471 bytes，SHA-256 `0AC03649…D77E9`），旧产物全部保留；已发布 GitHub Release `v1.2.6`（release id `487915766`，资产 id `901184585`）；细节见 [releases/v1.2.6.md](releases/v1.2.6.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
 ## 后续路线
 
@@ -133,7 +133,7 @@
 | 低 | 翻译缓存增强 | 1.2.4 完成 SQLite 默认 + 内存 LRU + 可选 Redis、命中统计与清空；1.2.6 完成内置短语包 + 术语表 + 短句近似匹配；后续可评估命中统计导出、短语包在线更新、按频道维度清理（语义向量匹配暂不采用以免误命中） |
 | 低 | 字幕导出 / 双语切换 | SRT 导出、仅中文/仅原文模式、字号/位置可调 |
 
-> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）、1.2.4（类 Redis 持久化 KV 翻译缓存）、1.2.5（草稿预览 + 句末投机翻译）与 1.2.6（内置短语包 + 术语表）均为 Windows x64 本地测试构建，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md)、[releases/v1.2.5.md](releases/v1.2.5.md)、[releases/v1.2.6.md](releases/v1.2.6.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）、1.2.4（类 Redis 持久化 KV 翻译缓存）、1.2.5（草稿预览 + 句末投机翻译）为 Windows x64 本地测试构建；1.2.6（内置短语包 + 术语表）已发布 GitHub Release `v1.2.6`，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md)、[releases/v1.2.5.md](releases/v1.2.5.md)、[releases/v1.2.6.md](releases/v1.2.6.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
 ## 版本兼容与数据
 

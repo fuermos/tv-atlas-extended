@@ -1,6 +1,6 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-18（1.2.6 已完成：内置短语包 + 术语表 + 短句近似/重复音合并匹配，Windows 本地测试构建与探针通过）
+最后更新：2026-12-18（1.2.6 已完成并发布 GitHub Release v1.2.6：内置短语包 + 术语表 + 短句近似/重复音合并匹配，Windows 便携包探针通过）
 
 ## 0. 每轮迭代约定（必须执行）
 
@@ -9,7 +9,7 @@
 - 旧版本产物与旧 Release 不覆盖、不删除；新版本使用新的 `release-x.y.z/` 目录与新的 artifactName。
 - 文档与提交中不得出现个人 API Key、内网翻译地址、Gitea 凭据或带个人配置的 `state.json`。
 
-### 本轮迭代：1.2.6（内置短语包 / 术语表 / 短句近似匹配，翻译链路本地优先）— 已完成
+### 本轮迭代：1.2.6（内置短语包 / 术语表 / 短句近似匹配，翻译链路本地优先）— 已完成并发布 GitHub Release v1.2.6
 
 - 需求：用户在 1.2.5 之后问“能不能通过现有开源的一些翻译字典技术提高翻译效率”。调研结论（详细表格见 `docs/wiki/02-technology-options.md` 第 6 节）：
   - **采用**：自制精确短语包（只读内置 JSONL + 用户可放 `<dataDir>/dictionary/*.jsonl`）、术语表 Glossaries 占位符保护、短句规范化近似匹配（TM 思路的最小化实现）、短语包构建/校验工具。
@@ -34,11 +34,12 @@
     - 波动提示：韩语另一轮 ASR 把第三句截成 `시청해 해주 감사.`（与包内文本差异过大）→ 走 LLM，2 次请求、译文仍可读。精确命中率受 ASR 稳定性限制，属预期。
   - 便携 exe / win-unpacked 干净 profile 探针：exit=0；`version=1.2.6`；SenseVoice + Whisper 双引擎 ready；`previewMode=early`、`cacheBackend=sqlite`、`dictionaryEnabled=true`；`cacheStats.dictionary` = `phrases:155, glossary:0, fuzzyCandidates:154, lastError:""`（说明 asar 内短语包加载成功）；弹窗内复选框存在且默认勾选，标签“内置短语包 / 术语表（命中即本地返回，不调用翻译模型）”；截图 `release-1.2.6/verify/win-1.2.6-portable-probe.png`、`win-1.2.6-unpacked-probe.png` 与同名 `.log`。
 - 产物：`release-1.2.6/TV-Atlas-1.2.6-win-x64.exe`，418,788,471 bytes，SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`。- 提交：GitHub `main` = `1056cb3c0399bd0957329d22e02990b6410e41d5`（`feat: 1.2.6 built-in phrase pack, glossary and fuzzy short-line matching`）；临时 deploy key 已删除（仓库 keys=0）。
+- 发布：GitHub Release `v1.2.6`（release id `487915766`，tag 指向 `f1482be`），资产 `TV-Atlas-1.2.6-win-x64.exe`（asset id `901184585`，`state=uploaded`，418,788,471 bytes）；下载地址 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.6/TV-Atlas-1.2.6-win-x64.exe>。
 - 遗留：
   - 内置包目前只覆盖“寒暄/开场/结束/致谢”类套话，正式新闻长句仍走 LLM；扩充需人工整理，禁止抓字幕。
   - 术语表默认无内置文件，需用户自行放 `dictionary/glossary.jsonl` 或 `<dataDir>/dictionary/*glossary*.jsonl`。
   - 近似阈值 0.94 对 1 字差异的 14 字以内短句会漏（`13/14=0.929`）；当前用重复音折叠补这一类，未下调阈值以免长句误命中。
-  - 未发 GitHub Release/tag，未构建 Linux/macOS 1.2.6（1.2.0 多平台包保持现状）。
+  - 未构建 Linux/macOS 1.2.6（1.2.0 多平台包保持现状）；未发布 1.2.3/1.2.4/1.2.5 的 tag/Release（保持本地测试构建）。
 
 ### 本轮迭代：1.2.5（无标点语言延迟优化：尽早草稿预览 / 句末投机翻译，Windows 本地测试构建）— 已完成
 
