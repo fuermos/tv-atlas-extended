@@ -10,6 +10,11 @@
 const path = require('path')
 const fs = require('fs')
 const { fork } = require('child_process')
+const {
+  DEFAULT_MEMORY_LIMIT,
+  createTranslationCache,
+  createTranslationCacheManager
+} = require('./translation-cache-store.js')
 
 const SAMPLE_RATE = 16000
 const FRAME_MS = 32
@@ -24,7 +29,11 @@ const PARTIAL_SUPERSEDE_MIN_AGE_MS = 120
 const EARLY_FINALIZE_MIN_SILENCE_MS = 224
 const CLAUSE_PREVIEW_FALLBACK_TOKENS = 12
 const CLAUSE_PREVIEW_FALLBACK_CJK = 24
-const TRANSLATION_CACHE_LIMIT = 512
+const TRANSLATION_CACHE_LIMIT = DEFAULT_MEMORY_LIMIT
+const TRANSLATION_TARGET_LANG = 'zh-Hans'
+// Bump when the translation system prompt / output contract changes so old
+// cached translations do not silently override the new prompt's results.
+const TRANSLATION_PROMPT_VERSION = 1
 
 const REALTIME_VAD = {
   preRollFrames: 4,
@@ -47,7 +56,9 @@ const DEFAULT_SUBTITLE_CONFIG = {
   model: 'qwen3-4b-instruct-2507',
   sourceLanguage: 'auto',
   showOriginal: true,
-  engine: 'auto'
+  engine: 'auto',
+  cacheBackend: 'sqlite',
+  redisUrl: ''
 }
 
 const ENGINE_LABELS = {
@@ -86,8 +97,23 @@ function sanitizeSubtitleConfig(input, base) {
   const engine = requestedEngine === 'auto' || requestedEngine === 'realtime' || requestedEngine === 'accurate'
     ? requestedEngine
     : (fallback.engine === 'realtime' || fallback.engine === 'accurate' ? fallback.engine : 'auto')
+  const requestedCache = typeof source.cacheBackend === 'string' ? source.cacheBackend.trim().toLowerCase() : ''
+  const cacheBackend = requestedCache === 'sqlite' || requestedCache === 'memory' || requestedCache === 'redis'
+    ? requestedCache
+    : (fallback.cacheBackend === 'memory' || fallback.cacheBackend === 'redis' ? fallback.cacheBackend : 'sqlite')
+  let redisUrl = source.redisUrl !== undefined
+    ? String(source.redisUrl || '').trim().slice(0, 500)
+    : String(fallback.redisUrl || '').trim().slice(0, 500)
+  if (redisUrl) {
+    try {
+      const parsed = new URL(redisUrl)
+      if (parsed.protocol !== 'redis:' && parsed.protocol !== 'rediss:') redisUrl = ''
+    } catch (error) {
+      redisUrl = ''
+    }
+  }
 
-  return { baseUrl, apiKey, model, sourceLanguage, showOriginal, engine }
+  return { baseUrl, apiKey, model, sourceLanguage, showOriginal, engine, cacheBackend, redisUrl }
 }
 
 function isMostlyChinese(text) {
@@ -363,47 +389,23 @@ function shouldEarlyFinalizePartial(committedText, currentText, silenceMs) {
   return endsWithSentencePunctuation(committedText) || endsWithSentencePunctuation(currentText)
 }
 
-function createTranslationCache(maxEntries) {
-  const limit = Number.isFinite(maxEntries) && maxEntries > 0
-    ? Math.floor(maxEntries)
-    : TRANSLATION_CACHE_LIMIT
-  const store = new Map()
-  return {
-    get(key) {
-      if (!key || !store.has(key)) return ''
-      const value = store.get(key)
-      store.delete(key)
-      store.set(key, value)
-      return value
-    },
-    set(key, value) {
-      const text = String(value || '').trim()
-      if (!key || !text) return
-      if (store.has(key)) store.delete(key)
-      store.set(key, text)
-      while (store.size > limit) {
-        const oldest = store.keys().next().value
-        store.delete(oldest)
-      }
-    },
-    has(key) {
-      return Boolean(key) && store.has(key)
-    },
-    clear() {
-      store.clear()
-    },
-    get size() {
-      return store.size
-    }
-  }
-}
-
 function translationCacheKey(config, text) {
   const normalized = normalizeComparableSource(text)
   if (!normalized) return ''
   const baseUrl = String((config && config.baseUrl) || '').trim().replace(/\/+$/, '')
   const model = String((config && config.model) || '').trim()
-  return `v1|${baseUrl}|${model}|${normalized}`
+  return `v2|${TRANSLATION_TARGET_LANG}|p${TRANSLATION_PROMPT_VERSION}|${baseUrl}|${model}|${normalized}`
+}
+
+function translationCacheMeta(config, text) {
+  return {
+    sourceNorm: normalizeComparableSource(text),
+    sourceText: String(text || '').slice(0, 500),
+    model: String((config && config.model) || ''),
+    baseUrl: String((config && config.baseUrl) || '').trim().replace(/\/+$/, ''),
+    targetLang: TRANSLATION_TARGET_LANG,
+    promptVersion: TRANSLATION_PROMPT_VERSION
+  }
 }
 
 function translationHeaders(config) {
@@ -622,7 +624,11 @@ function createSubtitleEngine(options) {
   let utterances = new Map()
   let whisperQueue = []
   let whisperProcessing = false
-  const translationCache = createTranslationCache(TRANSLATION_CACHE_LIMIT)
+  const translationCacheStore = createTranslationCacheManager({
+    dataDir,
+    getConfig: () => sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG),
+    log
+  })
 
   const readyWaiters = new Set()
 
@@ -925,6 +931,7 @@ function createSubtitleEngine(options) {
       slot.pending.clear()
     }
     vad = createVadState()
+    try { translationCacheStore.close() } catch (error) { /* ignore */ }
   }
 
   function waitForReady(kind, timeoutMs) {
@@ -1009,11 +1016,13 @@ function createSubtitleEngine(options) {
       partialDone: false,
       partialTranslateStartedAt: 0,
       partialFailedSource: '',
+      partialCacheSeq: 0,
       lastEmittedTranslation: '',
       translationInFlight: false,
       translateController: null,
       partialInFlight: false,
       finalRequested: false,
+      finalTranslationStarted: false,
       finalDone: false,
       finalText: '',
       durationMs: 0,
@@ -1154,7 +1163,7 @@ function createSubtitleEngine(options) {
     utt.translationInFlight = false
   }
 
-  function maybeStartPartialTranslation(utt) {
+  async function maybeStartPartialTranslation(utt) {
     if (!active || utt.epoch !== sessionId || utt.finalRequested || utt.finalDone) return
     if (utt.musicMode) return
     const committed = utt.committedText
@@ -1178,7 +1187,22 @@ function createSubtitleEngine(options) {
     if (!source || !isUsefulPreviewSource(source)) return
 
     const cacheKey = translationCacheKey(config, source)
-    const cached = translationCache.get(cacheKey)
+    const lookupSeq = (utt.partialCacheSeq || 0) + 1
+    utt.partialCacheSeq = lookupSeq
+    let cachedEntry = null
+    try {
+      cachedEntry = await translationCacheStore.lookup(cacheKey, normalizeComparableSource(source), config)
+    } catch (error) {
+      log('translate partial cache lookup failed: ' + ((error && error.message) || error))
+    }
+    if (utt.partialCacheSeq !== lookupSeq || !active || utt.epoch !== sessionId ||
+        utt.finalRequested || utt.finalDone || utt.musicMode) return
+    const latestPreview = previewTranslationSource(utt.committedText)
+    if (latestPreview !== source) {
+      if (latestPreview && isUsefulPreviewSource(latestPreview)) void maybeStartPartialTranslation(utt)
+      return
+    }
+    const cached = cachedEntry && cachedEntry.translation ? cachedEntry.translation : ''
     if (cached) {
       if (utt.translationInFlight) abortPartialTranslation(utt)
       const alreadySame = utt.translatingSource === source && utt.partialDone && utt.partialTranslation === cached
@@ -1187,7 +1211,7 @@ function createSubtitleEngine(options) {
       utt.partialDone = true
       utt.partialFailedSource = ''
       utt.partialTranslateStartedAt = Date.now()
-      if (!alreadySame) log(`translate partial cache hit chars=${source.length} model=${config.model}`)
+      if (!alreadySame) log(`translate partial cache hit chars=${source.length} layer=${cachedEntry.layer} model=${config.model}`)
       if (cached !== utt.lastEmittedTranslation) {
         emitTranslation(utt, cached, { translated: false, done: false })
       }
@@ -1236,7 +1260,8 @@ function createSubtitleEngine(options) {
     }).then(translation => {
       if (controller.signal.aborted || utt.translateController !== controller) return
       if (!active || utt.epoch !== sessionId || utt.finalRequested || utt.finalDone) return
-      translationCache.set(cacheKey, translation)
+      void translationCacheStore.store(cacheKey, translation, translationCacheMeta(config, source), config)
+        .catch(error => log('translate partial cache store failed: ' + ((error && error.message) || error)))
       utt.partialTranslation = translation
       utt.partialDone = true
       if (translation !== utt.lastEmittedTranslation) {
@@ -1259,7 +1284,7 @@ function createSubtitleEngine(options) {
           utt.committedText.length >= 2 && nextPreview && nextPreview !== utt.translatingSource) {
         setTimeout(() => {
           if (active && utt.epoch === sessionId && !utt.finalRequested && !utt.finalDone) {
-            maybeStartPartialTranslation(utt)
+            void maybeStartPartialTranslation(utt)
           }
         }, 0)
       }
@@ -1267,8 +1292,16 @@ function createSubtitleEngine(options) {
   }
 
   function finalizeUtteranceText(utt, text, language) {
-    if (!active || utt.epoch !== sessionId || utt.finalDone) return
+    void finalizeUtteranceTextAsync(utt, text, language).catch(error => {
+      log('translate final error: ' + ((error && error.message) || error))
+    })
+  }
+
+  async function finalizeUtteranceTextAsync(utt, text, language) {
+    if (!active || utt.epoch !== sessionId || utt.finalDone || utt.finalTranslationStarted) return
+    utt.finalTranslationStarted = true
     utt.finalRequested = true
+    utt.partialCacheSeq = (utt.partialCacheSeq || 0) + 1
     abortPartialTranslation(utt)
     const config = sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG)
     if (isChinesePassThrough(text, language, config)) {
@@ -1281,11 +1314,18 @@ function createSubtitleEngine(options) {
     // Same source seen before (repeat line, looped video, or a finished
     // partial clause): reuse cached translation without another API request.
     const finalCacheKey = translationCacheKey(config, text)
-    const cachedFinal = translationCache.get(finalCacheKey)
+    let cachedEntry = null
+    try {
+      cachedEntry = await translationCacheStore.lookup(finalCacheKey, normalizeComparableSource(text), config)
+    } catch (error) {
+      log('translate final cache lookup failed: ' + ((error && error.message) || error))
+    }
+    if (!active || utt.epoch !== sessionId || utt.finalDone || utt.discarded) return
+    const cachedFinal = cachedEntry && cachedEntry.translation ? cachedEntry.translation : ''
     if (cachedFinal) {
       previousPair = { source: text, translation: cachedFinal }
       lastSource = text
-      log(`translate final cache hit chars=${text.length} model=${config.model}`)
+      log(`translate final cache hit chars=${text.length} layer=${cachedEntry.layer} model=${config.model}`)
       finishUtteranceResult(utt, text, cachedFinal, true, '')
       return
     }
@@ -1324,7 +1364,8 @@ function createSubtitleEngine(options) {
     }).then(translation => {
       if (controller.signal.aborted || utt.finalDone) return
       if (!active || utt.epoch !== sessionId) return
-      translationCache.set(finalCacheKey, translation)
+      void translationCacheStore.store(finalCacheKey, translation, translationCacheMeta(config, text), config)
+        .catch(error => log('translate final cache store failed: ' + ((error && error.message) || error)))
       previousPair = { source: text, translation }
       lastSource = text
       log(`translate final ok total=${Date.now() - startedAt}ms first=${firstAt ? firstAt - startedAt : 0}ms model=${config.model} chars=${text.length}`)
@@ -1401,7 +1442,7 @@ function createSubtitleEngine(options) {
         emitTranslation(utt, text, { translated: true, done: false })
       }
     }
-    if (utt.committedText.length >= 2) maybeStartPartialTranslation(utt)
+    if (utt.committedText.length >= 2) void maybeStartPartialTranslation(utt)
   }
 
   function handleSenseFinal(utt, result) {
@@ -1722,7 +1763,9 @@ function createSubtitleEngine(options) {
     endCapture,
     pushAudio,
     resetSession,
-    testTranslation
+    testTranslation,
+    getCacheStats: () => translationCacheStore.stats(),
+    clearTranslationCache: () => translationCacheStore.clear()
   }
 }
 
@@ -1749,5 +1792,7 @@ module.exports = {
   shouldEarlyFinalizePartial,
   createTranslationCache,
   translationCacheKey,
+  TRANSLATION_TARGET_LANG,
+  TRANSLATION_PROMPT_VERSION,
   cleanTranslation
 }

@@ -58,6 +58,17 @@
 - 音乐/语音集成回归（沿用 1.2.1 测试桩，SenseVoice + Whisper + mock 翻译 HTTP）：7 项检查全部 PASS（纯音乐 0 翻译请求 + 预览、中文直通 0 请求、英文 1 请求、中文+25% 音乐非音乐、Whisper 纯音乐 0 请求、Whisper 英文 1 请求）；脚本只喂前 3.4s 音频时返回 `开饭时间早上9点。` 属预期截断，不是回归。
 - 打包验证：便携 exe `TV-Atlas-1.2.3-win-x64.exe` 干净 profile 探针 exit=0；`version=1.2.3`；`available=true`、`ready=true`、`engine=sensevoice`；SenseVoice 与 Whisper 均 ready；默认配置干净；证据 `release-1.2.3/verify/win-1.2.3-portable-probe.{png,log}`。
 
+### 1.2.4 持久化 KV 翻译缓存测试结果（2026-12-18）
+
+- 单元测试：`node --test tests/music-classification.test.js tests/translation-scheduling.test.js tests/translation-cache-store.test.js`，**29/29 通过**（原 18 条全部回归 + 新增 11 条缓存 store 测试：v2 key 维度、SQLite 跨重开持久化与 `source_norm` 碰撞保护、manager 模拟进程重启命中、memory 后端不落盘、sqlite 不可用回退内存并报告 effective、TTL/maxEntries LRU/maxBytes 裁剪、损坏 db + `-wal`/`-shm` 改名保留并恢复、clear 清空与统计重置、Redis fake 命中/清空、Redis 连接失败回退 SQLite、ioredis 可加载）。
+- Electron 45.8.0（内置 Node 24.24.0 / SQLite 3.54.1）运行时验证：`ELECTRON_RUN_AS_NODE=1` 加载 `translation-cache-store.js`，写入→关闭→重开命中 `layer=sqlite`；`ioredis` 可加载。
+- 真实 `ioredis` 失败回退（Electron Node，`redis://127.0.0.1:6399/0` 无服务）：首次 `lookup` 127ms 内返回 miss 并标记 Redis 不可用；`store` 返回 true 且 SQLite 落盘 1 条；`stats.redis.connected=false`；`clear` 移除 1 条，统计文件（主库+WAL+SHM）由 69,856 bytes 收缩至 49,152 bytes。
+- 真实 SenseVoice + 本机 LM Studio `hy-mt2-1.8b` e2e（`%TEMP%\tv-translate-bench\e2e-cache-124.js`，英文 `test_wavs_en.wav` 7.15s）：
+  - 引擎实例 1（首轮）：翻译请求 **2 次**；最终译文 `部落首领召唤了那个男孩。` / `并给了他50枚金币。`；`stats`: `writes=2, misses=2, sqlite.entries=2`。
+  - 关闭引擎 1、在同一 `dataDir` 新建引擎实例 2（模拟应用重启）重播同一 wav：**翻译请求 0 次**；两句均从 `sqlite` 命中并输出相同译文；`stats`: `hits.sqlite=2, misses=0, writes=0`；日志 `translate final cache hit chars=40 layer=sqlite` / `chars=41 layer=sqlite`。
+  - `clearTranslationCache()` 返回 `{sqliteRemoved:2, redisRemoved:0}`，清空后 `sqlite.entries=0`、`memoryEntries=0`、统计归零。
+- 打包验证：`npx electron-builder --win portable --x64 --config.directories.output=release-1.2.4`；便携 exe 干净 profile 探针 exit=0；`version=1.2.4`；`available=true`、`ready=true`、SenseVoice/Whisper 均 ready；默认 `cacheBackend=sqlite`、`redisUrl=""`；字幕弹窗新增控件存在且渲染正常（缓存模式 3 选项、Redis 输入、状态文本、清空按钮），状态文本 `SQLite 本地持久化 · 内存 0 条 · 磁盘 0 条...`；第二次探针调用 `subtitleClearCache()` 与点击清空按钮均成功返回并显示“已清空翻译缓存”；证据 `release-1.2.4/verify/win-1.2.4-portable-probe.{png,log}`。
+
 ## 2. Electron 启动探针
 
 1.1.3 已有的调试环境变量在 1.2.0 继续可用：
@@ -74,22 +85,23 @@
 - 字幕状态为 `model: "SenseVoice int8 · 实时低延迟"` 且 `ready: true`；
 - 引擎状态 `engines.sensevoice.ready` 与 `engines.whisper.ready` 均为 true；
 - 默认配置无个人 API Key/内网地址；
+- 1.2.4 起探针额外检查 `subtitleCacheStats()` / `subtitleClearCache()` IPC 可调用，默认 `cacheBackend=sqlite`、`redisUrl=""`，字幕设置弹窗包含 `subtitleCacheBackend` / `subtitleRedisUrl` / `subtitleCacheState` / `subtitleCacheClearBtn`；
 - 单文件便携 exe 与 `win-unpacked` 均能 fork 子进程加载两个模型。
 
 ## 3. 打包检查
 
 ```powershell
-# Windows（当前 package.json 版本 1.2.3）
+# Windows（当前 package.json 版本 1.2.4）
 npm run dist
-# 产物：dist\TV-Atlas-1.2.3-win-x64.exe
+# 产物：dist\TV-Atlas-1.2.4-win-x64.exe
 # 保留旧版时指定独立输出目录：
-npx electron-builder --win portable --x64 --config.directories.output=release-1.2.3
+npx electron-builder --win portable --x64 --config.directories.output=release-1.2.4
 ```
 
 - `extraResources`：`sensevoice/models/sense-voice` → `resources/sensevoice/models/sense-voice`；`whisper/models` → `resources/whisper/models`。
-- `asarUnpack`：两个 worker 脚本 + `node_modules/**`（含 `sherpa-onnx-node`、`sherpa-onnx-win-x64`、`onnxruntime-node`）。
-- 检查 `win-unpacked/resources` 下模型与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes。
-- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/`、`release-1.2.2/` **不要删除或覆盖**；1.2.3 输出到 `release-1.2.3/`（已加入 `.gitignore`）。
+- `asarUnpack`：两个 worker 脚本 + `node_modules/**`（含 `sherpa-onnx-node`、`sherpa-onnx-win-x64`、`onnxruntime-node`、`ioredis`）；`build.files` 包含 `translation-cache-store.js`（1.2.4 新增）。
+- 检查 `win-unpacked/resources` 下模型与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes；1.2.4 为 418,778,011 bytes。
+- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/`、`release-1.2.2/`、`release-1.2.3/` **不要删除或覆盖**；1.2.4 输出到 `release-1.2.4/`（已加入 `.gitignore`）。
 
 ### Linux / macOS 交叉构建（2026-12-18 实际流程）
 
@@ -141,7 +153,7 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 5. 内网 Gitea 镜像已删除（2026-12-18 释放空间），只维护 GitHub Release；历史记录中的 Gitea Release id 不再有效。
 6. 用 GitHub API 与匿名页面验证 Release 与附件状态（本次 `state=uploaded`、size 与本地一致）。
 7. 更新 `HANDOFF.md`、`README.md` 与 `docs/wiki/releases/v1.2.0.md` 的最终发布记录。
-8. 已发布记录（2026-12-18）：`v1.2.2` Release id `487399501`，Windows 资产 id `899365663`（`state=uploaded`，418,619,203 bytes）；1.2.1 与 1.2.3 仍为本地测试构建，1.2.3 Release 待用户验收后决定。
+8. 已发布记录（2026-12-18）：`v1.2.2` Release id `487399501`，Windows 资产 id `899365663`（`state=uploaded`，418,619,203 bytes）；1.2.1、1.2.3 与 1.2.4 仍为本地测试构建，1.2.3/1.2.4 Release 待用户验收后决定；1.2.4 尚未创建 tag / Release，未构建 Linux / macOS 1.2.4。
 9. 推送注意：本机 `github.com:443` HTTPS 被重置、`api.github.com:443` 与 SSH 22 可用；可用 API 创建临时 repo deploy key 后 `git push ssh://git@github.com/fuermos/tv-atlas-extended.git main:main`，推送后删除临时 key。上传大文件继续用 `uploads.github.com` + `curl --limit-rate 8M -H "Expect:" --http1.1 -4`。
 
 ## 5. 已知限制与回滚
@@ -149,3 +161,5 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 - 若打包版 Electron `fork` 子进程失败（例如 Electron fuse 禁用 RunAsNode 或杀软拦截），状态栏会显示“启动失败/已退出”，字幕不可用；可回到 1.1.3 exe（保留在 `dist`/`release-dist`）。排查方向：`subtitle.log`、`TV_ATLAS_DEBUG=1`。
 - 部分解码误识别与小语种回退见 [02-technology-options.md](02-technology-options.md) 第 5 节。
 - 日志与状态文件只在本机 `%APPDATA%\TV Atlas\`；不要将含个人接口地址/Key 的 `state.json` 或带旧配置的 exe 上传发布。
+- 1.2.4 持久化缓存文件 `<dataDir>/translation-cache.sqlite`（及 `-wal`/`-shm`）包含识别原文与译文；默认保留 30 天 / 50,000 条 / 50MB，可在字幕设置点“清空翻译缓存”或切换“仅内存”。不要擅自删除用户缓存或 `.corrupt-<ts>` 备份。
+- SQLite 不可用/不可写时 manager 自动回退内存（`stats.effective=memory`），不阻断字幕；损坏库改名保留后重建空库；Redis 不可用时 30 秒内跳过并回退本地 SQLite。回滚旧版本只需换回旧 exe，旧版不读取该 SQLite 文件，互不影响。

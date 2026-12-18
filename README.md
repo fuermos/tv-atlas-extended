@@ -8,8 +8,9 @@
 
 - **多平台桌面端**：同一套 Electron 代码支持 Windows、Linux、macOS 构建；无边框窗口、系统托盘、全局媒体键、深浅色主题与窗口状态记忆。
 - **Docker Web 版**：`node:20-slim` 镜像，一条 `docker compose up -d --build` 即可在浏览器访问；与桌面端共享频道抓取/缓存核心 `server/core.js`。
-- **实时简体中文字幕（1.2.3，Windows 桌面版）**
-  - **完整分句翻译 + 提前收句 + 翻译缓存（1.2.3）**：部分翻译只取稳定前缀中已闭合的完整分句（逗号/分号/冒号/句内句末标点），不再发送末尾未闭合半句；SenseVoice 部分结果在已有 ≥224ms 静音且文本以句末标点结束时提前收句，静音收句 340→280ms、部分解码间隔 360→280ms；新增应用内 512 条 LRU 翻译结果缓存（按接口地址 + 模型 + 归一化原文），部分/最终译文二次出现直接复用，0 次上游请求。真实 SenseVoice + `hy-mt2-1.8b` 英文 7.15s 样例翻译请求 7→2 次、日文 5→3 次。
+- **实时简体中文字幕（1.2.4，Windows 桌面版）**
+  - **持久化类 Redis KV 翻译缓存（1.2.4）**：默认使用 Electron 内置 `node:sqlite` 将成功译文落盘到本机 `translation-cache.sqlite`（重启应用后仍可命中），与 512 条内存 LRU 组成双层缓存；缓存 key 含接口地址、模型、目标语言、提示词版本与归一化原文（`v2|zh-Hans|p1|...`），换模型/改接口自动隔离；默认 30 天 TTL、最多 5 万条、50MB（按最近命中 LRU 清理）；设置里可切换“仅内存（不落盘）”或“Redis 共享”（填写 `redis://` / `rediss://`，失败自动回退本地 SQLite），并可查看命中统计和“清空翻译缓存”。只缓存成功且非空的译文。真实 SenseVoice + `hy-mt2-1.8b` e2e：首轮 2 次请求，重启新引擎实例再播同一音频 **0 次翻译请求、2 条 SQLite 命中**。
+  - **完整分句翻译 + 提前收句 + 翻译缓存（1.2.3）**：部分翻译只取稳定前缀中已闭合的完整分句（逗号/分号/冒号/句内句末标点），不再发送末尾未闭合半句；SenseVoice 部分结果在已有 ≥224ms 静音且文本以句末标点结束时提前收句，静音收句 340→280ms、部分解码间隔 360→280ms；新增应用内 512 条 LRU 翻译结果缓存（1.2.4 起扩展为持久化双层缓存）。真实 SenseVoice + `hy-mt2-1.8b` 英文 7.15s 样例翻译请求 7→2 次、日文 5→3 次。
   - **翻译调度优化（1.2.2）**：针对本机 LM Studio + `hy-mt2-1.8b` 调整翻译节奏——部分翻译仅在累计新增 ≥2 英文词或 ≥3 个 CJK 单位时重译，减少半句直译闪动；旧部分翻译已出内容后若新稳定前缀达标则直接取消旧请求并翻译最新前缀（不被偶发长尾卡顿阻塞）；译文事件去重、句末相同文本可复用已完成译文；噪声/失败临时行自动清理；请求体携带 `enable_thinking:false` 兼容思考模型（对 hy-mt2 无副作用）。
   - **纯音乐提示（1.2.1）**：检测到无有效人声的纯音乐时，字幕只显示“音乐”，不调用翻译接口；带背景音乐的人声仍正常识别并翻译；连续纯音乐合并为一条字幕。
   - 播放小窗标题栏新增「字幕」按钮与字幕设置（⚙），快捷键 `Ctrl+Shift+C` 开关；字幕改为**滚动双语字幕带**，保留最近 3 条、最新一条高亮，英文长句也更容易跟上。
@@ -17,7 +18,7 @@
   - **流式增量管线**：能量 VAD 每约 0.28 秒发送当前语音前缀做部分解码，连续两次假设取最长公共前缀（LocalAgreement）作为稳定前缀并送入流式翻译；部分翻译只翻译已闭合分句（无标点长句超 12 词/24 CJK 兜底），翻译请求 `stream:true`，SSE token 增量上屏；句末或 ≥224ms 静音后句末标点可提前触发最终解码覆盖修正；翻译结果带进程内 LRU 缓存；中文/粤语原文直接跳过翻译接口。
   - 随包提供 SenseVoice int8 与 Whisper base 模型；应用启动时以独立子进程加载两个引擎，退出时随应用终止，无需 Python 或单独启动 ASR 服务（两个引擎分别隔离进程，避免 Windows 下不同版本 `onnxruntime.dll` 冲突）。
   - 通过 Windows 系统回环音频采集当前播放的声音；原文 + 译文叠在视频下方，最新译文先以流式片段显示，再被最终译文覆盖修正。
-  - 停止播放或切换频道自动关闭音频采集；设置弹窗可配置识别模式、接口地址、模型名、API Key、源语言、是否显示原文，并可测试接口连接。
+  - 停止播放或切换频道自动关闭音频采集；设置弹窗可配置识别模式、接口地址、模型名、API Key、源语言、是否显示原文、翻译缓存模式（SQLite 本地持久化 / 仅内存 / Redis 共享）与 Redis 地址，可查看缓存条目/命中统计、清空翻译缓存，并可测试接口连接。
   - 默认接口指向本机 LM Studio：`http://127.0.0.1:1234/v1`，默认模型 `qwen3-4b-instruct-2507`，API Key 留空。兼容 Qwen4、LM Studio、Ollama、OpenAI 等 OpenAI 格式服务。
   - 音频仅在本地识别，只有识别出的文字会发送到你配置的翻译接口，不上传音频。
   - 技术与调研文档见 [`docs/wiki/`](docs/wiki/README.md)（架构、技术选型对比、调研结论、版本演进与发布说明）。
@@ -38,6 +39,7 @@
    - 接口地址：`http://127.0.0.1:1234/v1`
    - 模型名：填 LM Studio 加载的模型标识（可访问 `http://127.0.0.1:1234/v1/models` 查看 `id`）
    - API Key：服务未开启鉴权则留空
+   - 翻译缓存：默认 `SQLite 本地持久化`（重启后仍命中）；不想让字幕内容落盘可选 `仅内存`；需要多设备共享可填 `redis://...` 选 `Redis 共享`
    - 点击「测试翻译接口连接」，成功后保存
 6. 字幕识别日志位于 Windows 用户数据目录的 `subtitle.log`（默认 `%APPDATA%\TV Atlas\subtitle.log`）。
 
@@ -68,7 +70,7 @@ npm install
 
 ```powershell
 npm run dist
-# 生成 dist\TV-Atlas-1.2.3-win-x64.exe（便携单文件）
+# 生成 dist\TV-Atlas-1.2.4-win-x64.exe（便携单文件）
 ```
 
 构建配置会把 `subtitle-whisper-worker.js`、`subtitle-sensevoice-worker.js` 与 `node_modules` 解包到 `resources/app.asar.unpacked`，并把 `whisper/models` 与 `sensevoice/models/sense-voice` 分别放入 `resources/whisper/models`、`resources/sensevoice/models/sense-voice`。`dist/`、`test-shots/`、`whisper/models/` 与 `sensevoice/models/` 均不提交到仓库。
@@ -82,7 +84,7 @@ npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux
 
 当前实时字幕仅在 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 桌面端与 Web 版不显示字幕按钮。Linux / macOS 包沿用统一 `extraResources` 配置，仍附带 Whisper 与 SenseVoice 模型文件，便于后续跨平台字幕复用，但 1.2.0 不会在非 Windows 平台启动字幕引擎。
 
-当前源码版本为 1.2.3（源码在 GitHub `main`；Windows 本地测试构建为 `release-1.2.3/TV-Atlas-1.2.3-win-x64.exe`，尚未发 Release）。1.2.2 已发布 GitHub Release `v1.2.2`（Windows 测试包，本地保留在 `release-1.2.2/`）；1.2.1 纯音乐识别包本地保留在 `release-1.2.1/`（未发 Release）；1.2.0 四平台发布包与 1.1.3 历史包保持不变：
+当前源码版本为 1.2.4（源码在 GitHub `main`；Windows 本地测试构建为 `release-1.2.4/TV-Atlas-1.2.4-win-x64.exe`，尚未发 Release）。1.2.3 本地测试构建保留在 `release-1.2.3/`，1.2.1 保留在 `release-1.2.1/`；1.2.2 已发布 GitHub Release `v1.2.2`（Windows 测试包，本地保留在 `release-1.2.2/`）；1.2.0 四平台发布包与 1.1.3 历史包保持不变：
 
 1.2.0 发布包（未签名，四平台）：
 
@@ -111,6 +113,7 @@ main.js                       Electron 主进程：窗口、托盘、YouTube 登
 preload.js                    预加载脚本：window.tvAtlas / window.TA 桥接 API
 login-preload.js              YouTube 登录窗口的隐私/UA 伪装脚本
 subtitle.js                   字幕引擎：配置校验、VAD、双引擎调度、LocalAgreement、流式翻译
+translation-cache-store.js    翻译缓存：内存 LRU + SQLite 持久化 KV + 可选 Redis（1.2.4+）
 subtitle-sensevoice-worker.js SenseVoice 子进程：sherpa-onnx int8 增量/最终解码（1.2.0+）
 subtitle-whisper-worker.js     Whisper 子进程：本地 ONNX 模型加载、语言检测、整句转写
 renderer/
@@ -143,11 +146,13 @@ THIRD_PARTY_NOTICES.md        第三方组件与数据来源说明
 - 字幕音频管线：渲染层通过 `navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })` 获取系统回环音频（Electron 主进程 `setDisplayMediaRequestHandler` 返回 Windows `loopback` 音频源），丢弃视频轨后用 `AudioContext({ sampleRate: 16000 })` 转成 16 kHz 单声道 Int16 PCM，经 IPC 发往主进程。
 - 主进程按 32ms 帧做能量 VAD。1.2.3 默认（SenseVoice 实时模式）：预卷 4 帧、最短语音 180ms、静音收句 280ms、单句最长 3.4 秒（超长时保留最后约 160ms 重叠帧，避免句尾丢字）；每约 280ms 且累计语音达到 420ms 后，把当前语音前缀发给 SenseVoice 子进程做部分解码；连续两次部分结果取最长公共前缀（LocalAgreement，英文截到完整单词边界）作为稳定前缀；若已有 ≥224ms 静音且稳定前缀或当前部分文本以句末标点结束，则提前触发最终解码；句末最终解码覆盖修正。
 - 双引擎子进程：`subtitle-sensevoice-worker.js` 与 `subtitle-whisper-worker.js` 均由主进程通过 `child_process.fork`（`serialization: 'advanced'`）启动，随应用启动与退出。**关键发现**：两个原生库各自携带不同版本的 `onnxruntime.dll`，在同进程内同时加载会导致第二个 worker 加载失败（`The operating system cannot run %1`）；因此两个引擎必须进程隔离。
-- 翻译：OpenAI 兼容 `/chat/completions`，`stream:true`、`temperature:0`、`max_tokens:140`、`chat_template_kwargs:{enable_thinking:false}`；SSE `delta.content` 增量清洗后上屏；部分翻译先取稳定前缀中已闭合的完整分句（末尾自动句号不单独作为分句，长句 ≥12 英文/数字词或 ≥24 CJK 才兜底整段预览），再按新增门槛（英文首发 ≥2 词、CJK 首发 ≥4 单位；后续新增 ≥2 英文/数字词或 ≥3 CJK 单位）门控；旧部分请求已出内容且新前缀达标（旧请求 ≥120ms）时取消旧流并发最新前缀；应用内 512 条 LRU 翻译结果缓存（key=`baseUrl|model|归一化原文`，忽略大小写/标点/空白），部分/最终命中直接复用（0 请求）；句末先做中文直通与缓存/规范化文本复用检查，再取消未完成部分请求做最终翻译；保留上一句中英对照作为上下文；超时 15 秒，失败时保留原文并展示错误原因；噪声/失败临时行通过 `subtitle-result {discard:true}` 清理。中文/粤语按字符占比判定为直通，不调用翻译接口。真正的 LLM KV cache 由 LM Studio/llama.cpp 服务端管理，OpenAI 接口不可直接控制；应用层结果缓存等价消除重复翻译请求。
+- 翻译缓存（1.2.4）：`translation-cache-store.js` 提供三层实现——内存 LRU 512 条、SQLite（`node:sqlite`，`<dataDir>/translation-cache.sqlite`，WAL、`synchronous=NORMAL`、`busy_timeout=3000`，`translation_cache` 表含 `key` 主键、`source_norm`、原文、译文、模型、接口、目标语言、提示词版本、创建/最近命中时间与命中次数；默认 30 天 TTL、最多 50,000 条、50MB 文件+WAL+SHM，每 64 次写入维护；损坏文件及 `-wal`/`-shm` 改名为 `.corrupt-<时间戳>` 保留不自动删除；`node:sqlite` 不可用回退内存）以及可选 Redis（`ioredis`，key=`tvatlas:tr:v1:`+sha256(缓存key)，值存译文并带 `EX` TTL，单次命令超时 180ms，失败后 30 秒内跳过并回退内存+本地 SQLite；Redis 模式同时写本地 SQLite 兜底）。查找顺序 memory → Redis（仅 Redis 模式）→ SQLite；key=`v2|zh-Hans|p1|baseUrl(去尾斜杠)|model|normalizeComparableSource(text)`，并校验 `source_norm` 防碰撞。只缓存成功且非空译文；部分/最终缓存查询为异步并带会话/epoch 过期校验；`resetSession` 不清缓存，`stop()` 关闭连接。注意：SQLite 文件包含识别原文与译文，可选“仅内存”或在设置中清空。
+- 翻译：OpenAI 兼容 `/chat/completions`，`stream:true`、`temperature:0`、`max_tokens:140`、`chat_template_kwargs:{enable_thinking:false}`；SSE `delta.content` 增量清洗后上屏；部分翻译先取稳定前缀中已闭合的完整分句（末尾自动句号不单独作为分句，长句 ≥12 英文/数字词或 ≥24 CJK 才兜底整段预览），再按新增门槛（英文首发 ≥2 词、CJK 首发 ≥4 单位；后续新增 ≥2 英文/数字词或 ≥3 CJK 单位）门控；旧部分请求已出内容且新前缀达标（旧请求 ≥120ms）时取消旧流并发最新前缀；应用内 1.2.4 持久化翻译结果缓存（内存 LRU 512 + SQLite 默认 / 可选 Redis；key=`v2|zh-Hans|p1|baseUrl|model|归一化原文`，忽略大小写/标点/空白），部分/最终命中直接复用（0 请求）；句末先做中文直通与缓存/规范化文本复用检查，再取消未完成部分请求做最终翻译；保留上一句中英对照作为上下文；超时 15 秒，失败时保留原文并展示错误原因；噪声/失败临时行通过 `subtitle-result {discard:true}` 清理。中文/粤语按字符占比判定为直通，不调用翻译接口。真正的 LLM KV cache 由 LM Studio/llama.cpp 服务端管理，OpenAI 接口不可直接控制；应用层结果缓存等价消除重复翻译请求。
 - 识别引擎选择：`auto`（默认，中/英/日/韩/粤走 SenseVoice，其余语言回退 Whisper）、`realtime`（强制 SenseVoice）、`accurate`（强制 Whisper）；某个引擎加载失败时启动采集会自动回退到另一个就绪引擎。
 - 1.2.0 验证（本机 Windows 10 x64，开发测试）：真实 `test_wavs_zh.wav`（5.6s）首个部分字幕约 1.25s 出现，稳定前缀与流式译文约 2–3.5s 增量上屏，句末最终结果约 0.6s 内覆盖修正；`test_wavs_en.wav`（7.15s）部分字幕约 1.7s 出现、流式译文逐 token 上屏、最终 Whisper 回退与流式翻译均通过；打包版 `win-unpacked` / 单文件便携 exe 探针验证结果见 [`docs/wiki/releases/v1.2.0.md`](docs/wiki/releases/v1.2.0.md)。
 - 1.1.x 的历史功能与验证结论保留在 [`docs/wiki/releases/v1.1.3.md`](docs/wiki/releases/v1.1.3.md)；1.2.0 已构建 Windows x64、Linux x64 与 macOS x64 / arm64 发布包，实时字幕仅在 Windows 启用（多平台构建与验证记录见 [`docs/wiki/04-testing-and-release.md`](docs/wiki/04-testing-and-release.md)）。
 - 1.2.2 验证（本机 LM Studio + `hy-mt2-1.8b` + 真实 SenseVoice）：7.15s 英文样例翻译请求由约 10 次降至 7 次、单请求首内容 25–46ms / 总耗时 37–125ms；注入 1000ms 流式卡顿后 `translate partial supersede` 正常替换旧请求且旧译文未回写覆盖；日文样例 5 次请求；音乐/语音集成 7 项回归通过；1.2.2 便携 exe 干净 profile 探针 exit=0、双引擎 ready；详见 [`docs/wiki/releases/v1.2.2.md`](docs/wiki/releases/v1.2.2.md) 与 [`docs/wiki/05-iteration-log.md`](docs/wiki/05-iteration-log.md)。
+- 1.2.4 验证（本机 LM Studio + `hy-mt2-1.8b` + 真实 SenseVoice）：单测 29/29（新增 11 条缓存 store 测试）；Electron 45 内置 Node 24 验证 SQLite 重启命中与 `ioredis` 可加载；真实 `ioredis` 不可达时首次查询 127ms 内回退本地 SQLite；重启新引擎实例重播同一英文 wav 翻译请求 0 次、2 条 SQLite 命中；清空缓存移除 2 条；1.2.4 便携 exe 干净 profile 探针 exit=0、`version=1.2.4`、双引擎 ready、默认 `cacheBackend=sqlite`/空 Redis、字幕弹窗新增缓存控件及清空按钮正常；详见 [`docs/wiki/releases/v1.2.4.md`](docs/wiki/releases/v1.2.4.md) 与 [`docs/wiki/05-iteration-log.md`](docs/wiki/05-iteration-log.md)。
 - 1.2.3 验证（本机 LM Studio + `hy-mt2-1.8b` + 真实 SenseVoice）：单测 18/18；7.15s 英文样例翻译请求 7→2 次、最终译文无半句错译（`部落首领召唤了那个男孩。` / `并给了他50枚金币。`），第二句在静音 256ms / 句长 2848ms 时提前收句；日文样例请求 5→3 次、首句静音 224ms / 句长 1920ms 提前收句；同一会话播放两遍英文 wav，首轮 2 次请求、次轮第一句命中 `translate final cache hit`（0 请求）；音乐/语音集成 7 项 PASS；1.2.3 便携 exe 干净 profile 探针 exit=0、`version=1.2.3`、双引擎 ready、默认配置干净；详见 [`docs/wiki/releases/v1.2.3.md`](docs/wiki/releases/v1.2.3.md) 与 [`docs/wiki/05-iteration-log.md`](docs/wiki/05-iteration-log.md)。
 
 ## 开源协议与致谢

@@ -714,6 +714,8 @@ ipcMain.handle('subtitle:set-config', (_event, patch) => {
   return state.settings.subtitles
 })
 ipcMain.handle('subtitle:test', (_event, config) => subtitleEngine.testTranslation(config))
+ipcMain.handle('subtitle:cache-stats', () => subtitleEngine.getCacheStats())
+ipcMain.handle('subtitle:cache-clear', () => subtitleEngine.clearTranslationCache())
 ipcMain.handle('subtitle:start', async () => {
   try {
     const status = await subtitleEngine.beginCapture()

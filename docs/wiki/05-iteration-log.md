@@ -13,6 +13,54 @@
 | 1.2.1 | 2026-12-18 | 纯音乐只显示“音乐”不翻译 | SenseVoice `event` 透传、BGM + 短/噪声文本分类、音乐预览、渲染层音乐行复用、Whisper 分类兜底 | 音乐分类单测 5/5；真实模型 + Whisper 集成 7 项 PASS；便携探针 | Windows 本地测试包（`release-1.2.1/`）；源码已推送 GitHub `main`，未发 Release；见 [releases/v1.2.1.md](releases/v1.2.1.md) |
 | 1.2.2 | 2026-12-18 | 本机 LM Studio + `hy-mt2-1.8b` 翻译调度/延迟/稳定性优化 | 部分翻译门控（≥2 英文词 / ≥3 CJK 单位）、已出内容后 abort 旧流并发最新前缀、句末复用、事件去重、噪声 discard、`enable_thinking:false` | 单测 13/13；真实 hy-mt2 英/日 e2e；1000ms 注入卡顿 supersede；音乐集成 7 项回归；便携探针 | 已发布 GitHub Release `v1.2.2`（Windows 本地测试包）；源码在 `main`；见 [releases/v1.2.2.md](releases/v1.2.2.md) |
 | 1.2.3 | 2026-12-18 | 减少半句错译、提前收句、相同内容不二次翻译 | 完整分句部分翻译（末尾自动句号不作分句边界）、假句号滞留修复、提前收句（≥224ms 静音）、VAD 280/280、512 条 LRU 翻译结果缓存 | 单测 18/18；真实 hy-mt2 英文请求 7→2、日文 5→3；两轮缓存 e2e 命中；音乐集成 7/7；便携探针 | Windows 本地测试包（`release-1.2.3/`）；源码随文档提交推送 `main`，未发 Release；见 [releases/v1.2.3.md](releases/v1.2.3.md) |
+| 1.2.4 | 2026-12-18 | 类 Redis 持久化 KV 翻译缓存（重启仍命中、跨采集会话复用） | 新增 `translation-cache-store.js`：内存 LRU 512 + SQLite 持久化（`node:sqlite`，WAL/TTL/LRU/损坏保留/回退）+ 可选 Redis（ioredis，失败退避回退本地）；key v2；字幕设置缓存模式/Redis/状态/清空；IPC 统计与清空 | 单测 29/29；Electron 45 内置 Node 重启命中；真实 SenseVoice+hy-mt2 重启后 0 请求/2 条 sqlite 命中；真实 ioredis 失败 127ms 回退；便携探针含缓存 UI/清空按钮 | Windows 本地测试包（`release-1.2.4/`）；源码随文档提交推送 `main`，未发 Release；见 [releases/v1.2.4.md](releases/v1.2.4.md) |
+
+## 1.2.4 详细记录（2026-12-18）
+
+### 问题与调研
+
+- 用户澄清：要的是“类似 Redis 的 KV 缓存”——持久化、重启应用后仍命中、跨采集会话复用，而不是 LLM 服务端 KV cache；并指定参考 `https://github.com/dlsandy/Transub-Player`，同时调研 GitHub 现有方案。
+- `dlsandy/Transub-Player` 调研：仓库未声明许可证（GitHub license API 404），不可复制代码；全仓无 Redis/SQLite，缓存是按媒体路径 SHA1 前 12 位分目录的磁盘文件（后缀 `.cache.json`，内容实际为 `Start\tText\tZh` TSV）；打开媒体时按“开始时间|原文”读回内存，保存用临时文件 + `File.Move` 原子替换，写入前校验目标文字。局限：只在同一媒体内复用、不能跨视频/频道/直播共享，无 TTL/容量上限/LRU/并发与损坏恢复，key 不含模型/提示词版本。仅借鉴持久化/原子写/语种校验思路，不采用其方案。
+- GitHub 相关工作：`ardadursun1/real-time-translator`（MIT，内存 + SQLite WAL 异步落盘 + RapidFuzz≥90% 模糊匹配、2500 条 LRU）；`DarlingGoose/LST`（MIT，IndexedDB 按 service+video+model+target 存、LRU、校验目标文字）；`rockbenben/subtitle-translator`（MIT，逐行 IndexedDB/CLI JSON 缓存、断点续译）；`yubinkim444/llm-cache-proxy`（MIT，本地 SQLite 缓存 OpenAI 响应、TTL、命中 header）；`zilliztech/GPTCache`（语义缓存过重且字幕误命中风险）；LiteLLM/Redis 缓存多为网关层共享。结论：直接做实时字幕 Redis 缓存的成熟项目很少；最贴合本桌面端的是内嵌本地持久化 KV + 可选 Redis，不做 HTTP 代理层、不做模糊/语义匹配。
+- 运行时实测：Electron 45.8.0 内置 Node 24.24.0、SQLite 3.54.1，`node:sqlite` 可直接加载（`DatabaseSync/StatementSync/Session/constants/backup`），零原生依赖；系统 Node v22.23.2 也可用但打印 ExperimentalWarning。
+
+### 落地改动
+
+| 文件 | 改动 |
+| --- | --- |
+| `translation-cache-store.js`（新增） | 导出 `DEFAULT_MEMORY_LIMIT=512`、`DEFAULT_SQLITE_MAX_ENTRIES=50000`、`DEFAULT_TTL_MS=30天`、`DEFAULT_MAX_BYTES=50MB`、`REDIS_PREFIX='tvatlas:tr:v1:'`、`REDIS_TIMEOUT_MS=180`、`REDIS_RETRY_MS=30000`、`createTranslationCache`、`createSqliteStore`、`createRedisStore`、`createTranslationCacheManager`；SQLite 表 `translation_cache(key PK, source_norm, source_text, translation, model, base_url, target_lang, prompt_version, created_at, last_hit_at, hit_count)` + `last_hit_at` 索引；WAL / `synchronous=NORMAL` / `busy_timeout=3000`；每 64 次写入维护（TTL、按 `last_hit_at` 留最近、超 50MB 按最旧 10% 裁剪 + `wal_checkpoint(TRUNCATE)`）；打开前检测文件头，非 SQLite 头则连同 `-wal`/`-shm` 改名为 `.corrupt-<ts>` 再重建；`node:sqlite` 不可用回退内存；Redis 懒加载 ioredis，`lazyConnect`、`connectTimeout:800`、`maxRetriesPerRequest:0`、`retryStrategy:()=>null`、命令 180ms 超时，失败 30 秒内跳过；manager lookup memory→Redis→SQLite，Redis 模式写入 Redis + 本地 SQLite，`clear()` 清三层并 `VACUUM`+截断 WAL，`stats()` 返回后端/有效后端/条目/文件字节/Redis 状态/命中统计 |
+| `subtitle.js` | 引入 `translation-cache-store.js`；新增 `TRANSLATION_TARGET_LANG='zh-Hans'`、`TRANSLATION_PROMPT_VERSION=1`；默认配置新增 `cacheBackend:'sqlite'`、`redisUrl:''` 并校验（仅 `redis:`/`rediss:`，不写日志）；`translationCacheKey` 升为 `v2|zh-Hans|p1|baseUrl(去尾斜杠)|model|normalizeComparableSource(text)`；新增 `translationCacheMeta`；删除本地内存 LRU 实现改用 manager；`maybeStartPartialTranslation` 改异步查缓存并带 `partialCacheSeq`/`finalRequested` 过期校验；`finalizeUtteranceText` 改同步 wrapper + `finalizeUtteranceTextAsync`，新增 `finalTranslationStarted` 防重；命中日志带 `layer=...`；`stop()` 关闭 store；引擎导出 `getCacheStats`/`clearTranslationCache`；`resetSession` 不清缓存 |
+| `main.js`、`preload.js` | 新增 IPC `subtitle:cache-stats` / `subtitle:cache-clear`，preload 暴露 `subtitleCacheStats()` / `subtitleClearCache()` |
+| `renderer/index.html`、`styles.css`、`app.js` | 字幕设置弹窗新增“翻译缓存”模式选择（`sqlite` / `memory` / `redis`）、Redis 地址输入、缓存状态文本、“清空翻译缓存”按钮；`fillSubtitleModal` 回填、`saveSubtitleSettings` 保存新字段、`formatSubtitleCacheStats` / `refreshSubtitleCacheState` / `clearSubtitleCache`；清空结果通过 `subTestResult` 展示 |
+| `package.json`、`package-lock.json` | 新增依赖 `ioredis@^6.2.0`；版本 1.2.4；三平台 `artifactName` 改 `TV-Atlas-1.2.4-*`；`build.files` 加入 `translation-cache-store.js` |
+| `tests/translation-cache-store.test.js`（新增） | 11 条单测：v2 key 维度、SQLite 持久化/重开/`source_norm` 防碰撞、manager 模拟重启、memory 不落盘、sqlite 不可用回退、TTL/LRU/maxBytes、损坏文件及 sidecar 恢复、clear、Redis fake 命中/清空、Redis 失败回退、ioredis 加载 |
+| `.gitignore`、`HANDOFF.md`、`README.md`、`THIRD_PARTY_NOTICES.md`、`docs/wiki/**` | 忽略 `release-1.2.4/`；同步版本、缓存说明、调研选型、演进、测试发布、迭代记录、`releases/v1.2.4.md`；第三方组件表补 `ioredis`（MIT） |
+
+### 关键取舍
+
+1. **为什么默认 SQLite 而不是直接上 Redis**：用户桌面单机场景不应被迫部署外部服务；SQLite 满足“持久化、重启仍命中、跨采集会话复用”的“类 Redis KV”需求；Redis 作为可选共享后端，并写本地 SQLite 兜底，Redis 挂了不影响翻译。
+2. **为什么选 `node:sqlite`**：Electron 45 内置，无需原生编译/rebuild，避免 `better-sqlite3` 等随 Electron ABI 和跨平台打包带来额外负担；虽标记 Experimental，但实测 Electron 45.8.0 读写/重开/损坏恢复均正常。
+3. **缓存 key 升 v2 + `source_norm`**：相比 1.2.3 的 `v1|baseUrl|model|text`，加入 `targetLang` 与 `promptVersion`，防止换模型/改提示词/改目标语言后误用旧译文；SQLite 额外保存 `source_norm` 并在读取时二次校验，防止归一化碰撞或 key 冲突误命中。
+4. **容量与数据安全边界**：默认 30 天 / 50,000 条 / 50MB；只缓存成功非空译文；不缓存失败/取消；损坏文件及 sidecar 不删除而是改名保留；`clear()` 才显式删除条目并 `VACUUM` + `wal_checkpoint(TRUNCATE)` 收缩文件；设置中提供“仅内存”模式供不想字幕落盘的用户选择。
+5. **异步缓存不会造成旧结果回写**：部分翻译查缓存 await 期间若文本已更新/已收句/已 discard，通过 `partialCacheSeq`、`finalRequested`、`finalDone`、`discarded`、会话 epoch 校验丢弃；最终翻译用 `finalTranslationStarted` 防止并发重复发起。
+6. **不做模糊/语义匹配**：实时字幕相近台词语义可能不同，模糊匹配容易误命中；保持归一化精确匹配（忽略大小写/空白/标点）并校验 `source_norm`。
+7. **缓存命中与 LLM KV cache 的区分**：文档继续明确服务端 KV 由 LM Studio/llama.cpp 管理；应用层结果缓存（内存+SQLite/Redis）覆盖完全相同的分句/整句二次出现，两者互补；`promptVersion` 使提示词变更时缓存整体隔离。
+8. **隐私提示**：`translation-cache.sqlite` 会保存识别原文与译文；UI 缓存状态展示磁盘条目数与体积，允许一键清空或切仅内存；日志不输出 Redis URL 与 API Key。
+
+### 验证摘要
+
+- 单测：`node --test tests/music-classification.test.js tests/translation-scheduling.test.js tests/translation-cache-store.test.js` → **29/29 PASS**（原 18 条 + 新增 11 条）。
+- Electron 45.8.0（Node 24.24.0）运行时：SQLite 写入→关闭→重开命中 `layer=sqlite`；`ioredis` 可加载。
+- 真实 `ioredis` 不可达回退（Electron Node，连接 `127.0.0.1:6399`）：首次 miss 127ms，`store=true` 且 SQLite 条目 1，`redis.connected=false`；`clear` 后文件 69,856 → 49,152 bytes。
+- 真实 SenseVoice + 本机 LM Studio `hy-mt2-1.8b` e2e（`e2e-cache-124.js`，英文 7.15s）：首轮 2 次翻译请求，SQLite 2 条；关闭后新引擎实例重播同一 wav **0 请求**、`hits.sqlite=2`、两句均 `layer=sqlite` 命中且译文一致；`clearTranslationCache()` 返回 `{sqliteRemoved:2, redisRemoved:0}`，清空后条目 0。
+- 便携 exe 干净 profile 探针：exit=0；`version=1.2.4`；双引擎 ready；默认 `cacheBackend=sqlite` / `redisUrl=""`；字幕弹窗缓存选项/Redis 输入/状态/清空按钮正常，状态文本正确；再次探针通过 IPC 与点击按钮清空成功并显示“已清空翻译缓存”；证据 `release-1.2.4/verify/win-1.2.4-portable-probe.{png,log}`。
+
+### 产物与遗留
+
+- Windows x64：`release-1.2.4/TV-Atlas-1.2.4-win-x64.exe`，418,778,011 bytes，SHA-256 `84C2B8E50104BAD53C5EA9CB5F90570772EA29697021CB017B5B6F3E73155A0E`。
+- 1.2.3 及更早旧产物（`release-1.2.3/`、`release-1.2.2/`、`release-1.2.1/`、`release-1.2.0/`、`dist/`、`release-dist/`）未改动。
+- 未决：1.2.4 是否创建 GitHub Release 并上传本地测试包、是否构建 Linux/macOS 1.2.4（字幕仍仅 Windows）；1.2.3 同样未发 Release。
+- 后续可评估：缓存命中详情面板/按频道清理、可选 Redis 认证/TLS 配置说明、SQLite 缓存加密或自动清理开关、命中率趋势统计。
 
 ## 1.2.3 详细记录（2026-12-18）
 

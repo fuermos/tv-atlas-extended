@@ -847,3 +847,4 @@ body.web #closeBtn { display: none; }
 .sub-btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; font-weight: 700; }
 .sub-btn.primary:hover { filter: brightness(1.1); }
 .sub-btn:disabled { opacity: 0.55; cursor: default; }
+.sub-cache-clear { align-self: flex-start; margin-top: 2px; }

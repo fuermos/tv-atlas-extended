@@ -35,6 +35,8 @@
     subtitleBaseUrl: $('subtitleBaseUrl'), subtitleModel: $('subtitleModel'),
     subtitleApiKey: $('subtitleApiKey'), subtitleLanguage: $('subtitleLanguage'),
     subtitleShowOriginal: $('subtitleShowOriginal'), subtitleEngineState: $('subtitleEngineState'),
+    subtitleCacheBackend: $('subtitleCacheBackend'), subtitleRedisUrl: $('subtitleRedisUrl'),
+    subtitleCacheState: $('subtitleCacheState'), subtitleCacheClearBtn: $('subtitleCacheClearBtn'),
     subtitleTestResult: $('subtitleTestResult'), subtitleTestBtn: $('subtitleTestBtn'),
     subtitleCancelBtn: $('subtitleCancelBtn'), subtitleSaveBtn: $('subtitleSaveBtn'),
     videoPlayer: $('videoPlayer'), youtubeFrame: $('youtubeFrame'),
@@ -1629,10 +1631,80 @@
       el.subtitleEngine.value = hasEngine ? engine : 'auto'
     }
     el.subtitleShowOriginal.checked = subtitleConfig.showOriginal !== false
+    if (el.subtitleCacheBackend) {
+      const backend = subtitleConfig.cacheBackend || 'sqlite'
+      const hasBackend = Array.from(el.subtitleCacheBackend.options).some(option => option.value === backend)
+      el.subtitleCacheBackend.value = hasBackend ? backend : 'sqlite'
+    }
+    if (el.subtitleRedisUrl) el.subtitleRedisUrl.value = subtitleConfig.redisUrl || ''
     el.subtitleTestResult.hidden = true
     el.subtitleTestResult.textContent = ''
     el.subtitleTestResult.className = 'sub-test-result'
+    refreshSubtitleCacheState()
     updateSubtitleUI()
+  }
+
+  function formatSubtitleCacheStats(stats) {
+    if (!stats || typeof stats !== 'object') return '缓存状态不可用'
+    const names = { sqlite: 'SQLite 本地持久化', memory: '仅内存', redis: 'Redis 共享' }
+    const backend = stats.backend || 'sqlite'
+    const effective = stats.effective || backend
+    let label = names[backend] || backend
+    if (effective !== backend) label += `（当前回退：${names[effective] || effective}）`
+    const hits = stats.hits || {}
+    const parts = [`内存 ${stats.memoryEntries || 0} 条`]
+    if (stats.sqlite) {
+      const mb = Math.max(0, Number(stats.sqlite.fileBytes || 0)) / 1024 / 1024
+      parts.push(`磁盘 ${stats.sqlite.entries || 0} 条 · ${mb.toFixed(2)} MB`)
+    }
+    if (backend === 'redis') {
+      if (stats.redis && stats.redis.connected) parts.push('Redis 已连接')
+      else {
+        const detail = stats.redis && stats.redis.error ? '：' + String(stats.redis.error).slice(0, 80) : ''
+        parts.push('Redis 未连接（回退本地）' + detail)
+      }
+    }
+    const totalHits = Number(hits.memory || 0) + Number(hits.sqlite || 0) + Number(hits.redis || 0)
+    let hitText = `内存 ${hits.memory || 0} / 磁盘 ${hits.sqlite || 0}`
+    if (hits.redis) hitText += ` / Redis ${hits.redis}`
+    parts.push(`命中 ${totalHits}（${hitText}）· 未命中 ${stats.misses || 0}`)
+    return `${label} · ${parts.join(' · ')}`
+  }
+
+  async function refreshSubtitleCacheState() {
+    if (!el.subtitleCacheState || typeof TA.subtitleCacheStats !== 'function') return
+    el.subtitleCacheState.textContent = '读取中…'
+    el.subtitleCacheState.className = 'sub-engine-state'
+    try {
+      const stats = await TA.subtitleCacheStats()
+      el.subtitleCacheState.textContent = formatSubtitleCacheStats(stats)
+      el.subtitleCacheState.className = 'sub-engine-state'
+    } catch (error) {
+      el.subtitleCacheState.textContent = '缓存状态读取失败：' + subtitleErrorText(error)
+      el.subtitleCacheState.className = 'sub-engine-state error'
+    }
+  }
+
+  async function clearSubtitleCache() {
+    if (typeof TA.subtitleClearCache !== 'function') return
+    const button = el.subtitleCacheClearBtn
+    if (button) button.disabled = true
+    try {
+      const result = await TA.subtitleClearCache()
+      el.subtitleTestResult.hidden = false
+      el.subtitleTestResult.className = 'sub-test-result ok'
+      const parts = []
+      if (result && result.sqliteRemoved) parts.push(`磁盘 ${result.sqliteRemoved} 条`)
+      if (result && result.redisRemoved) parts.push(`Redis ${result.redisRemoved} 条`)
+      el.subtitleTestResult.textContent = '已清空翻译缓存' + (parts.length ? `（${parts.join('，')}）` : '')
+      await refreshSubtitleCacheState()
+    } catch (error) {
+      el.subtitleTestResult.hidden = false
+      el.subtitleTestResult.className = 'sub-test-result error'
+      el.subtitleTestResult.textContent = '清空缓存失败：' + subtitleErrorText(error)
+    } finally {
+      if (button) button.disabled = false
+    }
   }
 
   function openSubtitleSettings() {
@@ -1659,7 +1731,9 @@
       apiKey: el.subtitleApiKey.value.trim(),
       sourceLanguage: el.subtitleLanguage.value,
       engine: el.subtitleEngine ? el.subtitleEngine.value : 'auto',
-      showOriginal: el.subtitleShowOriginal.checked
+      showOriginal: el.subtitleShowOriginal.checked,
+      cacheBackend: el.subtitleCacheBackend ? el.subtitleCacheBackend.value : 'sqlite',
+      redisUrl: el.subtitleRedisUrl ? el.subtitleRedisUrl.value.trim() : ''
     }
     try {
       const saved = await TA.subtitleSetConfig(patch)
@@ -2160,6 +2234,7 @@
     el.subtitleCancelBtn.addEventListener('click', closeSubtitleSettings)
     el.subtitleSaveBtn.addEventListener('click', saveSubtitleSettings)
     el.subtitleTestBtn.addEventListener('click', testSubtitleSettings)
+    if (el.subtitleCacheClearBtn) el.subtitleCacheClearBtn.addEventListener('click', clearSubtitleCache)
     el.subtitleModal.addEventListener('mousedown', event => {
       if (event.target === el.subtitleModal) closeSubtitleSettings()
     })

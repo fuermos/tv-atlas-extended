@@ -1,7 +1,7 @@
 {
   "name": "tv-atlas-win",
   "productName": "TV Atlas",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "Explore live TV from around the world on a rotatable globe — desktop/web port of dincercelik.tv-atlas, with low-latency Windows Chinese subtitles",
   "author": "TV Atlas port",
   "main": "main.js",
@@ -34,6 +34,7 @@
       "preload.js",
       "login-preload.js",
       "subtitle.js",
+      "translation-cache-store.js",
       "subtitle-whisper-worker.js",
       "subtitle-sensevoice-worker.js",
       "package.json",
@@ -95,7 +96,7 @@
       ]
     },
     "portable": {
-      "artifactName": "TV-Atlas-1.2.3-win-x64.exe",
+      "artifactName": "TV-Atlas-1.2.4-win-x64.exe",
       "requestExecutionLevel": "user",
       "useZip": true
     },
@@ -114,7 +115,7 @@
       ]
     },
     "appImage": {
-      "artifactName": "TV-Atlas-1.2.3-linux-x64.AppImage",
+      "artifactName": "TV-Atlas-1.2.4-linux-x64.AppImage",
       "compression": "gzip"
     },
     "mac": {
@@ -129,11 +130,12 @@
           ]
         }
       ],
-      "artifactName": "TV-Atlas-1.2.3-mac-${arch}.zip"
+      "artifactName": "TV-Atlas-1.2.4-mac-${arch}.zip"
     }
   },
   "dependencies": {
     "@huggingface/transformers": "3.4.2",
+    "ioredis": "^6.2.0",
     "sherpa-onnx-node": "^2.0.4"
   }
 }

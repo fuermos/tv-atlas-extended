@@ -12,7 +12,8 @@
 │      ├─ 配置 sanitize / IPC 事件 / 日志 dataDir/subtitle.log       │
 │      ├─ 16 kHz PCM 32ms 能量 VAD / 会话与历史上下文                 │
 │      ├─ 双引擎调度：SenseVoice（实时） / Whisper（准确回退）        │
-│      ├─ 流式翻译：OpenAI 兼容 /chat/completions (stream:true) + LRU 缓存 │
+│      ├─ 流式翻译：OpenAI 兼容 /chat/completions (stream:true)        │
+│      ├─ 翻译缓存：内存 LRU 512 → SQLite（node:sqlite）/ 可选 Redis   │
 │      └─ 子进程管理：child_process.fork × 2（独立进程隔离 DLL）      │
 └───────────┬──────────────────────────────────┬─────────────────────┘
             │ IPC (preload.js / window.TA)      │ fork + advanced IPC
@@ -31,7 +32,7 @@
 
 Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与渲染层的地球仪/频道/播放功能，不包含桌面端的 YouTube 登录窗口和实时字幕。
 
-## 2. 实时字幕数据流（1.2.3）
+## 2. 实时字幕数据流（1.2.4）
 
 1. **音频采集（渲染层）**
    - `getDisplayMedia({ video: true, audio: true })`，主进程 `setDisplayMediaRequestHandler` 在 Windows 上返回系统 `loopback` 音频源。
@@ -55,7 +56,14 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
    - **完整分句部分翻译（1.2.3）**：`previewTranslationSource` 先调用 `extractCompleteClauseSource` 从稳定前缀提取已经闭合的分句（分隔符 `, ， 、 ; ； : ： . ! ? 。 ！ ？ …`；英文标点要求后接空白/引号/结尾，CJK/全角直接成立，忽略数字小数点）作为部分翻译原文。**位于整段 `committedText` 末尾的句末标点不作为分句边界**（SenseVoice 会给每个 partial 自动补句号，避免翻译未说完的半句）；内部已闭合分句（如 `Hello everyone,`）正常送译；没有标点的长句仅在 ≥12 英文/数字词或 ≥24 CJK 单位时兜底整段预览翻译；其余情况等待句末最终翻译。
    - **部分翻译门控（1.2.2）**：英文首次至少 2 词（或 ≥8 字符），非 ASCII 文本中 CJK/假名/谚文至少 4 个单位；后续稳定前缀仅在新增 ≥2 个英文/数字词或 ≥3 个 CJK 单位时才重译（标点/空白/单个词增量跳过）；未达门槛时保留上次已翻译前缀，等待累计增长。中文/粤语直通路径不受门控影响。
    - **流式卡顿替换（1.2.2）**：旧部分请求在途且已有可见译文（`partialTranslation` 非空）、新稳定前缀达到门槛且旧请求已启动 ≥120ms 时，立即 `abort` 旧请求并发起最新前缀请求；旧回调通过 `AbortSignal` + controller 身份校验，避免晚到译文回写覆盖新译文。同一前缀失败后会记录 `partialFailedSource`，前缀增长前不重复刷失败请求。
-   - **翻译结果 LRU 缓存（1.2.3）**：引擎内 `createTranslationCache(512)`，key 为 `v1|baseUrl(去尾斜杠)|model|normalizeComparableSource(text)`（忽略大小写/空白/标点，不含 API Key 与上一句上下文）。`maybeStartPartialTranslation` 先查缓存，命中则中止旧在途请求、立即回填 `partialTranslation/partialDone` 并发送 `subtitle-translation`（日志 `translate partial cache hit`）；`finalizeUtteranceText` 在中文直通后先查最终缓存（日志 `translate final cache hit`），未命中再走 `canReusePartialTranslation` 与最终请求；部分/最终成功结果均写入缓存。缓存不随 `resetSession` 清空，进程内跨采集会话有效，按 baseUrl/model 自然隔离。
+   - **持久化翻译结果缓存（1.2.4；取代 1.2.3 纯内存 512 条 LRU）**：独立模块 `translation-cache-store.js` 提供三层存储，`createTranslationCacheManager` 统一调度：
+     - **内存 LRU 512 条**（前端热缓存，命中返回 `layer=memory`）。
+     - **SQLite 持久化 KV（默认）**：Electron 45 内置 Node 24 的 `node:sqlite`（零原生依赖、无需 rebuild），文件 `<dataDir>/translation-cache.sqlite`；`PRAGMA journal_mode=WAL`、`synchronous=NORMAL`、`busy_timeout=3000`；表 `translation_cache(key PK, source_norm, source_text, translation, model, base_url, target_lang, prompt_version, created_at, last_hit_at, hit_count)` + `last_hit_at` 索引。默认上限 TTL 30 天、最多 50,000 条、文件+WAL+SHM 共 50MB；写入时 `ON CONFLICT(key) DO UPDATE`，每 64 次写入执行 maintenance（删除过期、按 `last_hit_at` 保留最近条目、超体积时按最旧 10% 批次裁剪并 `wal_checkpoint(TRUNCATE)`）；打开时也会维护一次。只保存成功非空译文；读取时校验 `source_norm` 防止归一化碰撞错误命中；损坏库（头部不是 SQLite）及 `-wal`/`-shm` 改名为 `.corrupt-<时间戳>` 保留，不自动删除并重建空库；`node:sqlite` 不可用（或 dataDir 不可写）时自动回退纯内存并在 stats 中报告 `effective=memory`。
+     - **可选 Redis 后端**：`cacheBackend=redis` + `redisUrl`（仅允许 `redis:` / `rediss:`，存入 `state.json`、不写日志）；懒加载 `ioredis@6.2.0`，`lazyConnect`、连接超时 800ms、单次命令超时 180ms；key=`tvatlas:tr:v1:` + sha256(缓存 key)，值直接存译文字符串并带 `EX` TTL（默认 30 天）；查询先 memory 再 Redis 再本地 SQLite；写入同时写 Redis 与本地 SQLite 作为断线兜底；Redis 失败后 30 秒内跳过 Redis，直接使用内存+SQLite；`clear()` 用 SCAN+DEL 删除本前缀 keys。
+     - **缓存 key 与失效**：`v2|zh-Hans|p1|baseUrl(去尾斜杠)|model|normalizeComparableSource(text)`（`TRANSLATION_TARGET_LANG='zh-Hans'`、`TRANSLATION_PROMPT_VERSION=1`；改提示词/目标语言时递增版本）；接口地址、模型、目标语言、提示词版本任一变化自然隔离；忽略大小写/空白/标点，不含 API Key 与上一句上下文以最大化重复命中率。
+     - **异步查询与生命周期**：`maybeStartPartialTranslation` 与 `finalizeUtteranceTextAsync` 异步查缓存，并带 `finalRequested` / `partialCacheSeq` / 会话 epoch 等校验，丢弃或切换会话后旧查询不会回写；最终翻译用 `finalTranslationStarted` 防重复启动；`resetSession` 不清缓存；`stop()` 关闭 SQLite/Redis 连接；`clearTranslationCache()` 清空三层并重置统计，SQLite 执行 `VACUUM` + `wal_checkpoint(TRUNCATE)` 收缩文件。缓存命中分别记录 `translate partial cache hit ... layer=...` / `translate final cache hit ... layer=...`。
+     - 隐私边界：SQLite 文件含识别原文与译文；设置里提供“清空翻译缓存”与“仅内存（不落盘）”切换。`node:sqlite` 在开发用 Node 22/24 会输出 ExperimentalWarning，属正常现象；缓存仅在 Electron 主进程访问，无跨进程写竞争。
+   - **关于真正的 LLM KV cache**：由 LM Studio/llama.cpp 服务端管理，OpenAI 兼容接口不能直接控制；系统提示词与上下文格式保持固定前缀便于服务端自行复用；应用层结果缓存（内存+SQLite/Redis）等价实现“同样内容不二次请求翻译”，两者互补。
    - **句末最终翻译（1.2.2/1.2.3）**：最终解码时先检查中文直通与最终缓存，再用 `canReusePartialTranslation` 比较规范化文本（忽略大小写/空白/标点）；若已完成的稳定前缀（`partialDone=true`）与最终文本一致则直接复用译文并更新 `previousPair`，否则取消未完成的部分翻译并发起最终翻译。说明：真正的 LLM KV cache 由 LM Studio/llama.cpp 服务端管理，OpenAI 兼容接口不能直接控制；系统提示词保持稳定前缀便于服务端复用，应用层结果缓存等价实现相同内容不二次请求。
    - 兼容不回 SSE 的 OpenAI 兼容实现（若响应 `application/json` 则直接取 `message.content`）。
    - **噪声行清理（1.2.2）**：SenseVoice/Whisper 最终判为噪声、语音过短、请求失败或队列溢出的句子由 `discardUtterance` 中止翻译并发送 `subtitle-result {id, discard:true, final:false}`，渲染层按 id 移除临时字幕行，避免残留 `翻译中…`。
@@ -73,6 +81,8 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 | `subtitleState()` | `subtitle:state` | 获取引擎状态 |
 | `subtitleGetConfig()` / `subtitleSetConfig(config)` | `subtitle:get-config` / `subtitle:set-config` | 读取/保存字幕配置；保存后 `sanitize`、保存状态并 `resetSession` |
 | `subtitleTest(config)` | `subtitle:test` | 测试翻译接口连通性（非流式） |
+| `subtitleCacheStats()` | `subtitle:cache-stats` | 读取缓存后端、有效后端、条目/文件大小、Redis 状态、命中/未命中统计（1.2.4） |
+| `subtitleClearCache()` | `subtitle:cache-clear` | 清空内存、SQLite、Redis 本前缀缓存并重置统计（1.2.4） |
 | `subtitleStartCapture()` / `subtitleStopCapture()` | `subtitle:start` / `subtitle:stop` | 开始/结束字幕会话 |
 | `subtitleAudio(buffer)` | `subtitle:audio` | 发送 Int16 PCM |
 
@@ -87,11 +97,13 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 
 ### 配置项（`DEFAULT_SUBTITLE_CONFIG`）
 
-`{ baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '', model: 'qwen3-4b-instruct-2507', sourceLanguage: 'auto', showOriginal: true, engine: 'auto' }`
+`{ baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '', model: 'qwen3-4b-instruct-2507', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', cacheBackend: 'sqlite', redisUrl: '' }`
 
 - `engine`: `auto` | `realtime` | `accurate`，1.2.0 新增。
 - `sourceLanguage`: 支持 `auto` 与 20+ 语言代码（1.2.0 增加 `yue` 粤语）。
-- `sanitizeSubtitleConfig` 校验协议（http/https）、长度、语言代码、引擎枚举，防止非法配置。
+- `cacheBackend`: `sqlite`（默认，本地持久化）| `memory`（仅内存不落盘）| `redis`（共享 Redis，失败回退内存+SQLite），1.2.4 新增。
+- `redisUrl`: 可空；非空时必须为 `redis:` 或 `rediss:` 地址，仅 Redis 模式使用，不写日志，1.2.4 新增。
+- `sanitizeSubtitleConfig` 校验协议（http/https）、长度、语言代码、引擎枚举、缓存后端的枚举与 Redis URL 协议，防止非法配置；旧 `state.json` 缺省字段自动补齐为 `sqlite` / 空字符串。
 
 ## 4. 为什么两个 ASR 引擎用独立子进程
 
@@ -110,4 +122,5 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
   - `subtitle-sensevoice-worker.js`、`subtitle-whisper-worker.js`、`node_modules/**` 解包到 `resources/app.asar.unpacked/`；
   - `sensevoice/models/sense-voice/**`、`whisper/models/**` 放入 `resources/` 作为 `extraResources`；
   - 主进程在 packaged 模式下用 `app.asar.unpacked` 下的 worker 路径 fork 子进程，子进程自然从其同级 `node_modules` 解析原生依赖。
-- 日志：`%APPDATA%\TV Atlas\subtitle.log`（追加写，超过 1 MB 清空重写），记录引擎加载耗时、每句音频长度、部分/最终解码耗时、翻译耗时与首 token 延迟；1.2.3 新增 `sense early finalize chars=... silence=...ms total=...ms`、`translate partial cache hit ...`、`translate final cache hit ...` 等日志。
+- 日志：`%APPDATA%\TV Atlas\subtitle.log`（追加写，超过 1 MB 清空重写），记录引擎加载耗时、每句音频长度、部分/最终解码耗时、翻译耗时与首 token 延迟；1.2.3 新增 `sense early finalize chars=... silence=...ms total=...ms`、`translate partial cache hit ...`、`translate final cache hit ...` 等日志；1.2.4 缓存命中日志带 `layer=memory|sqlite|redis`，SQLite 初始化/降级/损坏恢复也会写日志（不含 Redis URL）。
+- 缓存文件：`%APPDATA%\TV Atlas\translation-cache.sqlite` 及 `-wal`/`-shm`，损坏恢复时旁侧保留 `.corrupt-<时间戳>` 备份；仅 Windows 字幕启用时使用。

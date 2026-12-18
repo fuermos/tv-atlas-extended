@@ -81,6 +81,21 @@
   5. 单测新增 5 条（总 18/18）；真实 SenseVoice + hy-mt2 英文 e2e 请求 7→2、日文 5→3，英文无半句错译；两轮缓存 e2e 首句命中 `translate final cache hit`；音乐/语音 7 项回归 PASS；Windows 1.2.3 便携包干净探针通过，旧产物保留。
 - 产物：`release-1.2.3/TV-Atlas-1.2.3-win-x64.exe`，本地 Windows 测试构建，源码在 GitHub `main`（未发 Release）；细节见 [releases/v1.2.3.md](releases/v1.2.3.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
+## 阶段八：1.2.4 — 持久化类 Redis KV 翻译缓存（当前本地测试构建）
+
+- 动因：用户澄清要的是“类似 Redis 的 KV 缓存”（持久化、重启后仍命中、跨采集会话复用），而不是 LLM 服务端 KV cache；并要求先看 `dlsandy/Transub-Player` 与 GitHub 现有方案再实施。
+- 调研与取舍：
+  - Transub-Player 仓库未声明许可证（不能复制代码），实现是按媒体路径哈希的磁盘 TSV 缓存，只在同一媒体内复用；借鉴其持久化与目标语种校验思路，但因其隔离粒度太细且无 TTL/容量/模型维度，不采用文件方案。
+  - GitHub 现有项目（real-time-translator、LST、subtitle-translator、llm-cache-proxy）验证了 SQLite WAL / IndexedDB 本地持久化 + LRU 的可行性；GPTCache 语义缓存过重且字幕有误命中风险；Redis 作为可选共享后端更合适。
+  - Electron 45 内置 Node 24.24.0 与 SQLite 3.54.1，`node:sqlite` 零原生依赖可直接加载，避免 better-sqlite3 等原生模块 rebuild 与多平台打包成本。
+  - 选型：默认 SQLite 本地 KV + 512 条内存 LRU；Redis 作为可选共享后端（失败 30 秒退避并回退本地 SQLite 兜底）；key 升 v2 加入目标语言与提示词版本；默认 TTL 30 天 / 5 万条 / 50MB；损坏库改名 `.corrupt-<ts>` 保留不删。
+- 实施：
+  1. 新增 `translation-cache-store.js`：`createTranslationCache`、`createSqliteStore`、`createRedisStore`、`createTranslationCacheManager`；SQLite 表/索引/维护/LRU/TTL/体积裁剪、损坏恢复、`node:sqlite` 不可用回退内存；Redis 懒加载 `ioredis@6.2.0`、180ms 超时、30s 退避；`clear` 清三层并 `VACUUM`+截断 WAL；`stats` 返回条目/文件大小/Redis 状态/命中统计。
+  2. `subtitle.js` 接入 manager：缓存 key v2、`cacheBackend`/`redisUrl` 配置与校验、异步部分/最终翻译查缓存并做会话/epoch 防过期、`finalTranslationStarted` 防重、`resetSession` 不清缓存、`stop()` 关闭 store。
+  3. `main.js` / `preload.js` 新增 `subtitle:cache-stats` / `subtitle:cache-clear`；字幕设置新增缓存模式、Redis 地址、缓存状态与清空按钮。
+  4. 单测新增 11 条（总 29/29）；Electron 45 内置 Node 验证重启命中与 ioredis 加载；真实 SenseVoice + `hy-mt2-1.8b` e2e：首轮 2 请求、重启新实例同音频 0 请求且 2 条 SQLite 命中、清空移除 2 条；真实 ioredis 连接关闭端口 127ms 回退本地；Windows 1.2.4 便携包干净探针通过，旧产物保留。
+- 产物：`release-1.2.4/TV-Atlas-1.2.4-win-x64.exe`，本地 Windows 测试构建，源码在 GitHub `main`（未发 Release）；细节见 [releases/v1.2.4.md](releases/v1.2.4.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+
 ## 后续路线
 
 | 优先级 | 方向 | 说明 |
@@ -88,16 +103,16 @@
 | 中 | 字幕延迟进一步优化 | 可调研原生流式 Zipformer/Paraformer 或部分解码并行化；按日志实测优化 VAD 与节流参数；探索稳定前缀滞后时的尾部复用策略 |
 | 中 | 更强模型可选档 | 调研 Rumble-2-Flash / FireRedASR2-CTC 作为句末修正或准确档（需先确认 sherpa-onnx-node 绑定支持）；翻译可试 Hy-MT2-7B 以质量优先；完整分句翻译已在 1.2.3 实现 |
 | 中 | 本地翻译模型选项 | 支持 llama.cpp / LM Studio 本地小模型，免外部翻译接口（参考 LiveTranslate）；1.2.2/1.2.3 已针对本机 LM Studio + hy-mt2 优化调度 |
-| 中 | 发布与多平台 | 1.2.2 已发布 GitHub Release；1.2.3 验收后决定是否创建 Release 并上传本地测试包，按需补齐 Linux/macOS 构建（字幕仍仅 Windows） |
+| 中 | 发布与多平台 | 1.2.2 已发布 GitHub Release；1.2.3/1.2.4 验收后决定是否创建 Release 并上传本地测试包，按需补齐 Linux/macOS 构建（字幕仍仅 Windows） |
 | 中 | 多平台字幕 | Linux（PipeWire/PulseAudio monitor）与 macOS（ScreenCaptureKit/BlackHole）音频采集与模型分发 |
 | 低 | HLS 预播放缓存 | 仅针对自有 HLS 播放器的可选延迟 1–2s 预翻译模式 |
-| 低 | 翻译缓存增强 | 1.2.3 已有 512 条进程内 LRU；可选评估持久化缓存（需考虑字幕内容落盘隐私）与缓存命中率统计 |
+| 低 | 翻译缓存增强 | 1.2.4 已完成 SQLite 默认 + 内存 LRU + 可选 Redis、命中统计与清空；后续可评估按频道/媒体维度清理、命中详情面板、缓存导出/迁移（语义/模糊匹配暂不采用以免误命中） |
 | 低 | 字幕导出 / 双语切换 | SRT 导出、仅中文/仅原文模式、字号/位置可调 |
 
-> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）与 1.2.3（完整分句 + 提前收句 + 翻译缓存）均为 Windows x64 本地测试构建，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）与 1.2.4（类 Redis 持久化 KV 翻译缓存）均为 Windows x64 本地测试构建，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
 ## 版本兼容与数据
 
 - 1.1.3 及更早的产物保留在本机 `dist/`、`release-dist/`，未经用户确认不删除、不覆盖；发布新版本只用新文件名。
-- 配置文件中的旧字幕配置会被 `sanitizeSubtitleConfig` 自动补齐 `engine: 'auto'`，无需手动迁移。
+- 配置文件中的旧字幕配置会被 `sanitizeSubtitleConfig` 自动补齐 `engine: 'auto'`、1.2.4 新增 `cacheBackend: 'sqlite'` 与 `redisUrl: ''`，无需手动迁移；旧版无持久化缓存文件，首次启动 1.2.4 自动创建 `translation-cache.sqlite`（或选“仅内存”不落盘）。
 - 两个模型均不提交 Git；构建前运行 `npm run model:fetch`。

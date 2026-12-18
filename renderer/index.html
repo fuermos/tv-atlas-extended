@@ -182,7 +182,24 @@
             <input id="subtitleShowOriginal" type="checkbox">
             <span>显示原文（双语字幕）</span>
           </label>
-          <div class="sub-hint">SenseVoice 与 Whisper 随应用启动和退出；默认用 SenseVoice 做增量实时识别（中 / 英 / 日 / 韩 / 粤），其他语言自动回退 Whisper。识别的是系统正在播放的声音，建议单独播放 TV Atlas。翻译接口兼容 Qwen4、LM Studio、Ollama 等 OpenAI 格式流式服务。快捷键 Ctrl+Shift+C 开关字幕。</div>
+          <label class="sub-field">
+            <span class="sub-label">翻译缓存</span>
+            <select id="subtitleCacheBackend" class="sub-input">
+              <option value="sqlite">SQLite 本地持久化（推荐：重启后仍可命中）</option>
+              <option value="memory">仅内存（不落盘，退出即清空）</option>
+              <option value="redis">Redis 共享（失败自动回退本地）</option>
+            </select>
+          </label>
+          <label class="sub-field">
+            <span class="sub-label">Redis 地址（可选，仅 Redis 模式）</span>
+            <input id="subtitleRedisUrl" class="sub-input" type="text" spellcheck="false" autocomplete="off" placeholder="redis://127.0.0.1:6379/0">
+          </label>
+          <div class="sub-field">
+            <span class="sub-label">缓存状态</span>
+            <span id="subtitleCacheState" class="sub-engine-state">—</span>
+            <button id="subtitleCacheClearBtn" class="sub-btn sub-cache-clear" type="button">清空翻译缓存</button>
+          </div>
+          <div class="sub-hint">SenseVoice 与 Whisper 随应用启动和退出；默认用 SenseVoice 做增量实时识别（中 / 英 / 日 / 韩 / 粤），其他语言自动回退 Whisper。识别的是系统正在播放的声音，建议单独播放 TV Atlas。翻译接口兼容 Qwen4、LM Studio、Ollama 等 OpenAI 格式流式服务。快捷键 Ctrl+Shift+C 开关字幕。翻译缓存默认保存到本地 SQLite（30 天 / 5 万条 / 50MB 上限）；Redis 模式会同时写入本地作为断线回退。</div>
           <div class="sub-test-result" id="subtitleTestResult" hidden></div>
         </div>
         <div class="sub-dialog-actions">

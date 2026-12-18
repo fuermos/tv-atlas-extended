@@ -62,7 +62,7 @@
 
 前缀解码结果随时间逐步增长（例如中文从“开饭时间”→“开饭时间早上9点至”），证明 LocalAgreement 可行。
 
-## 4. 实时字幕方案与关键参数（1.2.0 → 1.2.3）
+## 4. 实时字幕方案与关键参数（1.2.0 → 1.2.4）
 
 ### 4.1 双引擎
 
@@ -88,21 +88,44 @@
 - **完整分句（1.2.3）**：部分翻译只发送稳定前缀中已闭合的分句（逗号/分号/冒号/句内句末标点）；位于整段末尾的句末标点（SenseVoice 自动补的句号）不作为分句边界；无标点长句 ≥12 英文/数字词或 ≥24 CJK 单位才兜底整段预览；短半句不送译，等待句末最终翻译。
 - **门控与 supersede（1.2.2）**：英文首发 ≥2 词（或 ≥8 字符），CJK 首发 ≥4 单位；后续增量 ≥2 英文/数字词或 ≥3 CJK 单位才重译；旧部分请求已有可见译文且启动 ≥120ms、新前缀达标时 abort 旧流并发最新前缀，旧回调做 controller 身份校验；同一失败前缀记录 `partialFailedSource` 防止重试风暴。
 - **句末与复用（1.2.2/1.2.3）**：句末最终解码取消在途部分请求，先中文直通、最终缓存、规范化文本复用 `canReusePartialTranslation`，再发最终整句翻译；保留上一句 `{source, translation}` 作为上下文（不进缓存 key），新会话/配置变更时清空上下文。
-- **翻译结果 LRU 缓存（1.2.3）**：引擎内 512 条 LRU，key=`baseUrl|model|归一化原文`（忽略大小写/标点/空白）；部分/最终成功译文写入，命中直接复用（0 上游请求、立即回填流式事件）；不缓存失败/取消，不随 `resetSession` 清空，按 baseUrl/model 自然隔离。
+- **持久化翻译结果缓存（1.2.4）**：独立 `translation-cache-store.js`——内存 LRU 512 + SQLite 持久化 KV（默认，Electron 45 内置 `node:sqlite`，`<dataDir>/translation-cache.sqlite`，WAL，TTL 30 天 / 50,000 条 / 50MB，按 `last_hit_at` LRU 清理） + 可选 Redis（`ioredis`，key=`tvatlas:tr:v1:`+sha256(缓存 key)，`EX` TTL，失败 30 秒内跳过并回退本地）；查询顺序 memory → Redis（仅 Redis 模式）→ SQLite；写入同时落本地（Redis 模式也写本地兜底）；key=`v2|zh-Hans|p1|baseUrl(去尾斜杠)|model|normalizeComparableSource(text)`，并校验 `source_norm`；只缓存成功非空译文，不缓存失败/取消；不随 `resetSession` 清空，模型/接口/目标语言/提示词版本变化自然换 key；损坏库及 `-wal`/`-shm` 改名 `.corrupt-<ts>` 保留；设置页可切换 `sqlite` / `memory` / `redis`、查看统计并清空缓存。部分/最终命中直接复用（0 上游请求、日志带 `layer=sqlite|memory|redis`）；key 不含上一句上下文，`temperature=0` 下同句译文通常稳定。
 - 中文直通：字符占比满足 `cjk >= 2 && kana == 0 && cjk >= latin` 且语言为 zh/yue/未知时，不调用翻译接口。
 
-### 4.4 翻译 KV 缓存调研与取舍（1.2.3）
+### 4.4 翻译 KV 缓存调研与取舍（1.2.3 → 1.2.4）
 
-需求：“增加翻译 KV 缓存，同样内容不二次翻译，是否可行”——结论：**可行，但需区分服务端 KV cache 与应用层结果缓存**。
+需求演进：1.2.3 先实现“同样内容不二次翻译”的进程内结果 LRU；1.2.4 用户进一步澄清想要 **“类似 Redis 的 KV 缓存”**——持久化、重启应用后仍命中、跨采集会话复用，而不是 LLM 服务端 KV cache；并指定参考 `dlsandy/Transub-Player`，同时调研 GitHub 现有方案。
 
-| 方案 | 原理 | 可控性 | 本项目取舍 |
+调研对象与结论：
+
+| 项目/方案 | 做法 | 协议/限制 | 借鉴与结论 |
 | --- | --- | --- | --- |
-| LLM 服务端 KV cache（llama.cpp / LM Studio） | 复用相同前缀 token 的注意力 KV，减少 prefill 计算 | OpenAI 兼容接口无直接开关/清空字段；由服务端按 prompt 前缀自动管理 | 系统提示词与上下文格式保持固定前缀，便于服务端命中；不承诺具体加速幅度 |
-| 应用层翻译结果 LRU（已实现） | 按 `baseUrl+model+归一化原文` 缓存完整译文 | 完全可控，命中直接 0 请求 | **采用**：512 条、进程内、跨采集会话；忽略大小写/标点/空白，满足台词重复/回看/循环场景 |
-| 磁盘持久化翻译缓存 | 跨重启复用译文 | 可控，但字幕原文落盘有隐私与失效管理成本 | 暂缓；如后续需要可作为可选项，默认关闭 |
+| [dlsandy/Transub-Player](https://github.com/dlsandy/Transub-Player) | 按媒体路径 SHA1 前 12 位分目录，`目标语言.cache.json` 实际存 `Start\\tText\\tZh` TSV；打开媒体读回内存，临时文件 + File.Move 原子替换；写前校验目标文字 | GitHub 未声明许可证（license API 404），不可复制代码 | 只借鉴“持久化 + 原子写入 + 目标语种校验”思路；其按媒体隔离无法跨视频/频道复用，且无 TTL/上限/并发与模型维度，不采用文件方案 |
+| [ardadursun1/real-time-translator](https://github.com/ardadursun1/real-time-translator) | 内存缓存 + SQLite WAL 异步落盘 + RapidFuzz ≥90% 模糊匹配、2500 条 LRU、`data/cache.db` | MIT | 验证“内存 + SQLite WAL”在实时字幕场景可行；未采用模糊匹配，避免译文串句误命中 |
+| [DarlingGoose/LST](https://github.com/DarlingGoose/LST) | IndexedDB 按 service+video+model+target+文本存储，LRU，写/读前校验目标文字 | MIT | key 包含模型与目标语言、写入前校验维度值得借鉴，已纳入 v2 key 与 `source_norm` 校验 |
+| [rockbenben/subtitle-translator](https://github.com/rockbenben/subtitle-translator) | 逐行 IndexedDB / CLI JSON 缓存，支持断点续译 | MIT | 批量字幕离线场景；实时字幕无“逐行任务表”，不直接采用 |
+| [yubinkim444/llm-cache-proxy](https://github.com/yubinkim444/llm-cache-proxy) | localhost 代理单 SQLite 缓存 OpenAI/Anthropic 响应，支持 TTL、`X-LLM-Cache: HIT\\|MISS`、bypass/extra-key header | MIT | 证明本地 SQLite 缓存 LLM 响应可行；额外 HTTP 代理层会增加部署与故障点，直接在主进程内嵌 store 更简单 |
+| [zilliztech/GPTCache](https://github.com/zilliztech/GPTCache) | 向量/语义相似缓存 | Apache-2.0；依赖 embedding 与向量库 | 过重，且实时字幕语义相似可能把不同台词错误合并，不采用 |
+| Redis / LiteLLM 缓存 | 服务端共享 KV/响应缓存，多实例复用，TTL/LRU 由 Redis 管理 | 需额外部署 Redis | 作为 **可选共享后端** 支持（`cacheBackend=redis`）；默认不强制外部 Redis，不可用时自动回退本地 |
 
-- 取舍：缓存 key 不带上一句上下文，换取重复内容最高命中率；`temperature=0` 下同一句译文基本稳定，代价是不同上下文中的代词/语气可能有细微差异。
-- 不能混淆：应用层结果缓存消除的是“完全相同的整句/分句再次请求”，不等同于减少单次长 prompt 的 KV 计算；两者互补。
+候选方案对比：
+
+| 方案 | 原理 | 可控性/失效 | 本项目取舍 |
+| --- | --- | --- | --- |
+| LLM 服务端 KV cache（llama.cpp / LM Studio） | 复用相同前缀 token 的注意力 KV，减少 prefill | OpenAI 兼容接口无直接开关/清空字段；服务端自动管理 | 保持固定系统提示词前缀便于服务端复用；不承诺具体加速 |
+| 内存 LRU（1.2.3 已有） | 按 `baseUrl+model+归一化原文` 缓存在进程内，512 条 | 完全可控，命中 0 请求；重启丢失 | **保留为 L1 热缓存** |
+| SQLite 持久化 KV（1.2.4 默认） | `node:sqlite` 单文件数据库，WAL、事务 upsert，TTL/条数/体积 LRU | 跨重启、跨采集会话；可清空/改仅内存；损坏改名保留；Electron 45 内置零原生依赖 | **采用为默认后端**：数据不出本机，满足“类似 Redis 的 KV”重启仍命中 |
+| 可选 Redis 后端（1.2.4） | `ioredis`，key 加前缀与哈希，值为译文字符串 + `EX` TTL | 多设备/多实例可共享；需 Redis 服务；失败自动回退本地 | **采用为可选后端**：`cacheBackend=redis` + `redisUrl`，同时写本地 SQLite 兜底 |
+| 按媒体文件缓存（Transub-Player 风格） | 每个媒体一个缓存文件 | 不能跨视频/频道复用；文件分散难管理 | 不采用 |
+| 语义/模糊匹配缓存 | embedding 或字符串相似度 | 有把不同台词误合并风险，依赖重 | 不采用；只做归一化文本精确匹配 + `source_norm` 防碰撞 |
+
+关键设计取舍（1.2.4）：
+
+- **为什么用 `node:sqlite` 而不是 better-sqlite3/LevelDB**：Electron 45 实测内置 Node 24.24.0 + SQLite 3.54.1，`node:sqlite` 可直接 `require`，无需原生模块 rebuild，不增加打包体积；统一打包 Win/Linux/macOS 时也少一个原生依赖。开发用 Node 22/24 会出现 ExperimentalWarning，可忽略。
+- **key 维度升级为 v2**：加入 `targetLang` 与 `promptVersion`，从 1.2.3 的 `v1|baseUrl|model|text` 升为 `v2|zh-Hans|p1|baseUrl|model|text`；模型/接口/提示词/目标语言任一变化不会误用旧译文；同时存 `source_norm` 并在命中时二次校验，防“归一化后相同但原文不同”或哈希碰撞式误命中。
+- **边界与清理**：默认 30 天 TTL / 50,000 条 / 50MB；每 64 次写入维护一次（打开时也维护）；按 `last_hit_at` 优先保留最近命中；超体积时按最旧 10% 批量删除并 `wal_checkpoint(TRUNCATE)`；`clear` 使用 `VACUUM` + `wal_checkpoint(TRUNCATE)` 回收文件空间。损坏文件不删除而是改名保留，符合数据安全约定。
+- **为什么不默认强制 Redis**：桌面单机用户不应被迫部署 Redis；默认 SQLite 已满足重启命中与跨会话复用；Redis 仅作为共享/多设备扩展，并配 180ms 命令超时、30 秒失败退避和本地 SQLite 兜底。
+- **隐私**：字幕原文与译文落盘属于字幕内容持久化；提供“仅内存”模式和“清空翻译缓存”按钮；文档明确 `translation-cache.sqlite` 位置，不在日志打印 `redisUrl`/API Key。
+- **不能混淆**：应用层结果缓存消除的是“完全相同的整句/分句再次请求”，不等同于减少单次长 prompt 的 KV 计算；两者互补。
 
 ### 4.5 暂缓的方案
 
@@ -113,12 +136,14 @@
 | HLS 延迟播放预缓存 | 只对自有 HLS 播放器有效；YouTube iframe 与系统回环不可预读，留待未来可选功能 |
 | Windows 11 LiveCaptions 集成 | 构建机 Windows 10 不可用；跨版本兼容性差 |
 | 桌面端 Linux/macOS 字幕 | 采集与模型分发需另做，当前实时字幕仍仅 Windows |
+| 语义/模糊翻译缓存 | 字幕台词相近但语义不同的情况可能误命中，且需要 embedding/向量库；1.2.4 先用归一化精确匹配 + `source_norm` 校验 |
+| 按媒体文件缓存（Transub-Player 风格） | 不能跨视频/频道/直播复用，文件分散；也不便统一 TTL/容量/清理 |
 
 ## 5. 已知限制
 
 - 部分解码对短前缀可能产生短暂误识别（例如首 1 秒显示“はい。”之类），随后被更长的部分结果覆盖；最终结果由句末解码保证。
 - 完整分句模式在无标点连续长句上不发送部分译文，只等句末或 3.4s 切句最终翻译；这是为减少半句错译的主动取舍，短句用户感知的预览译文会少于 1.2.2。
-- 翻译缓存仅进程内 LRU（512 条），重启应用清空；只缓存成功结果，不缓存失败/取消请求；同一句在不同上下文共用译文。
+- 翻译缓存（1.2.4）：默认 SQLite 本地持久化，`translation-cache.sqlite` 含识别原文与译文，默认保留 30 天 / 最多 50,000 条 / 50MB；重启后仍可命中；可在设置里清空或切换“仅内存”；只缓存成功结果，不缓存失败/取消请求；同一句在不同上下文共用译文；Redis 模式首次连接失败会先等待最多约 800ms 连接超时/180ms 命令超时，之后 30 秒内直接走本地回退，不反复阻塞翻译。
 - 早期收句需静音 ≥224ms，说话人极短气口（<224ms）不会触发提前收句；超过该值的自然停顿可能被当作句末（与 280ms 静音收句一致）。
 - 英文部分/最终译文的语义可能滞后于最新原文，最终译文会覆盖；慢速翻译服务下最终结果延迟取决于最终请求耗时，但不再被已取消的旧部分流阻塞。
 - 3.4 秒句长上限会在长句中间切分（保留 160ms 重叠）；对连续长句可能牺牲少量跨句上下文。
