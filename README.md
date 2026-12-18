@@ -8,7 +8,8 @@
 
 - **多平台桌面端**：同一套 Electron 代码支持 Windows、Linux、macOS 构建；无边框窗口、系统托盘、全局媒体键、深浅色主题与窗口状态记忆。
 - **Docker Web 版**：`node:20-slim` 镜像，一条 `docker compose up -d --build` 即可在浏览器访问；与桌面端共享频道抓取/缓存核心 `server/core.js`。
-- **实时简体中文字幕（1.2.0，Windows 桌面版）**
+- **实时简体中文字幕（1.2.1，Windows 桌面版）**
+  - **纯音乐提示（1.2.1）**：检测到无有效人声的纯音乐时，字幕只显示“音乐”，不调用翻译接口；带背景音乐的人声仍正常识别并翻译；连续纯音乐合并为一条字幕。
   - 播放小窗标题栏新增「字幕」按钮与字幕设置（⚙），快捷键 `Ctrl+Shift+C` 开关；字幕改为**滚动双语字幕带**，保留最近 3 条、最新一条高亮，英文长句也更容易跟上。
   - **低延迟双引擎**：默认 `自动` 模式使用 SenseVoiceSmall int8（`sherpa-onnx-node`，中 / 英 / 日 / 韩 / 粤）做增量识别；其他语言或手动选择「高准确 · Whisper」时回退到 Whisper base ONNX（q8）整句识别。
   - **流式增量管线**：能量 VAD 每约 0.36–0.42 秒发送当前语音前缀做部分解码，连续两次假设取最长公共前缀（LocalAgreement）作为稳定前缀并立即送入流式翻译；句末做最终解码覆盖修正。翻译请求 `stream:true`，SSE token 增量上屏，新稳定前缀/句末优先，旧请求自动取消；中文/粤语原文直接跳过翻译接口。
@@ -65,7 +66,7 @@ npm install
 
 ```powershell
 npm run dist
-# 生成 dist\TV-Atlas-1.2.0-win-x64.exe（便携单文件）
+# 生成 dist\TV-Atlas-1.2.1-win-x64.exe（便携单文件）
 ```
 
 构建配置会把 `subtitle-whisper-worker.js`、`subtitle-sensevoice-worker.js` 与 `node_modules` 解包到 `resources/app.asar.unpacked`，并把 `whisper/models` 与 `sensevoice/models/sense-voice` 分别放入 `resources/whisper/models`、`resources/sensevoice/models/sense-voice`。`dist/`、`test-shots/`、`whisper/models/` 与 `sensevoice/models/` 均不提交到仓库。
@@ -78,6 +79,8 @@ npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux
 ```
 
 当前实时字幕仅在 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 桌面端与 Web 版不显示字幕按钮。Linux / macOS 包沿用统一 `extraResources` 配置，仍附带 Whisper 与 SenseVoice 模型文件，便于后续跨平台字幕复用，但 1.2.0 不会在非 Windows 平台启动字幕引擎。
+
+当前源码版本为 1.2.1（Windows 本地测试构建在 `release-1.2.1/TV-Atlas-1.2.1-win-x64.exe`，尚未上传 Release；1.2.0 四平台发布包与 1.1.3 历史包保持不变）：
 
 1.2.0 发布包（未签名，四平台）：
 

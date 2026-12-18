@@ -31,7 +31,7 @@
 
 Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与渲染层的地球仪/频道/播放功能，不包含桌面端的 YouTube 登录窗口和实时字幕。
 
-## 2. 实时字幕数据流（1.2.0）
+## 2. 实时字幕数据流（1.2.1）
 
 1. **音频采集（渲染层）**
    - `getDisplayMedia({ video: true, audio: true })`，主进程 `setDisplayMediaRequestHandler` 在 Windows 上返回系统 `loopback` 音频源。
@@ -42,7 +42,9 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
    - 准确模式（Whisper）：`preRollFrames=7`、`silenceEndMs=600`、`maxUtteranceMs=5200`，沿用 1.1.3 的整句切分。
 3. **增量识别（SenseVoice 子进程）**
    - 一句开始后，累计语音 ≥ `minPartialMs=420ms` 且距上次请求 ≥ `partialIntervalMs=360ms` 时，把当前整句前缀（含预卷）发给子进程做 `partial` 解码。
-   - 解码返回文本与语言标签（`<|zh|>`、`<|en|>` 等）按顺序串行处理；同一句只保留一个在途请求，若前一请求占用则等下一帧再触发。
+   - 解码返回文本、语言标签（`<|zh|>`、`<|en|>` 等）与 SenseVoice 事件标签（`event`，如 `<|Speech|>` / `<|BGM|>`）；按顺序串行处理，同一句只保留一个在途请求，若前一请求占用则等下一帧再触发。
+   - **纯音乐识别（1.2.1）**：`event === BGM` 且文本为空 / 噪声 / 极短碎片（如 `The.`、`我.`、`。`）时判定为纯音乐，不送入翻译；连续两次部分命中可提前显示“音乐”预览并停止该句后续部分解码，句末最终解码仍会兜底（若恢复出完整人声则按正常语音处理）。`event` 为 BGM 但带完整人声句子时仍正常识别翻译，避免把“带背景音乐的人声”误判为纯音乐。
+   - Whisper 准确档：Whisper 转写后用 SenseVoice 子进程对同一段 PCM 做事件/短文本分类；纯音乐同样只输出“音乐”且不触发翻译。
    - **LocalAgreement**：把当前部分假设与上一次假设取最长公共前缀，英文按单词边界截断，得到只增不减的 `committedText`（稳定前缀）。两个相邻假设一致的部分才送入翻译，降低识别抖动。
    - 句末静音/超长触发 `partial:false` 最终解码；最终文本覆盖显示并触发最终翻译。
    - 中文/粤语：部分文本若已是中文，直接作为译文预览/最终译文，不调用翻译接口。
@@ -73,9 +75,9 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 | 事件 | 载荷 | 说明 |
 | --- | --- | --- |
 | `subtitle-status` | `{available, loading, ready, error, active, engine, model, worker, language, engines}` | 任一引擎加载/失败/启动/停止时广播 |
-| `subtitle-original` | `{id, original, stableOriginal, language, final, ts}` | 部分或最终原文（带行 id） |
-| `subtitle-translation` | `{id, translation, translated, done, error, ts}` | 流式增量译文 |
-| `subtitle-result` | `{id, original, translation, translated, error, language, final, ts}` | 一句最终结果 |
+| `subtitle-original` | `{id, original, stableOriginal, language, final, music?, ts}` | 部分或最终原文（带行 id）；纯音乐预览带 `music: true` |
+| `subtitle-translation` | `{id, translation, translated, done, error, music?, ts}` | 流式增量译文 |
+| `subtitle-result` | `{id, original, translation, translated, error, language, final, music?, ts}` | 一句最终结果；纯音乐结果 `music: true`、原文/译文均为“音乐” |
 
 ### 配置项（`DEFAULT_SUBTITLE_CONFIG`）
 

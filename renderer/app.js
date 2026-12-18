@@ -1210,13 +1210,44 @@
         error: '',
         pending: false,
         final: false,
-        language: ''
+        language: '',
+        music: false
       }
       subtitleLines.push(line)
       while (subtitleLines.length > 3) subtitleLines.shift()
     }
     if (!providedId) subtitleActiveLineId = id
     return line
+  }
+
+  function applyMusicLine(line, final) {
+    line.music = true
+    line.original = '音乐'
+    line.translation = '音乐'
+    line.translated = true
+    line.error = ''
+    line.pending = false
+    line.final = Boolean(final)
+    line.language = ''
+  }
+
+  function musicLineFor(payload) {
+    const last = subtitleLines[subtitleLines.length - 1]
+    if (last && last.music) {
+      subtitleActiveLineId = last.id
+      return last
+    }
+    return ensureSubtitleLine(payload)
+  }
+
+  function clearMusicStateIfNeeded(line) {
+    if (!line || !line.music) return
+    line.music = false
+    line.translation = ''
+    line.translated = false
+    line.error = ''
+    line.pending = true
+    line.final = false
   }
 
   function renderSubtitleLines() {
@@ -1232,7 +1263,7 @@
     }
     for (const line of lines) {
       const wrap = document.createElement('div')
-      wrap.className = 'subtitle-line' + (line.id === subtitleActiveLineId || lines.length === 1 ? ' active' : '')
+      wrap.className = 'subtitle-line' + (line.id === subtitleActiveLineId || lines.length === 1 ? ' active' : '') + (line.music ? ' music' : '')
       const duplicateTranslation = Boolean(line.translation && line.original &&
         line.translation.trim() === line.original.trim())
       if (showOriginal && line.original && !duplicateTranslation) {
@@ -1487,7 +1518,15 @@
     if (typeof TA.onSubtitleOriginal === 'function') {
       TA.onSubtitleOriginal(payload => {
         if (!subtitleActive) return
+        if (payload && payload.music === true) {
+          const line = musicLineFor(payload)
+          applyMusicLine(line, Boolean(payload.final))
+          subtitleActiveLineId = line.id
+          updateSubtitleUI()
+          return
+        }
         const line = ensureSubtitleLine(payload)
+        clearMusicStateIfNeeded(line)
         line.original = String((payload && payload.original) || '')
         line.language = String((payload && payload.language) || line.language || '')
         if (!line.translation) line.pending = true
@@ -1500,7 +1539,22 @@
     if (typeof TA.onSubtitleTranslation === 'function') {
       TA.onSubtitleTranslation(payload => {
         if (!subtitleActive) return
+        if (payload && payload.music === true) {
+          const line = musicLineFor(payload)
+          applyMusicLine(line, Boolean(payload.final))
+          subtitleActiveLineId = line.id
+          updateSubtitleUI()
+          return
+        }
         const line = ensureSubtitleLine(payload)
+        if (line.music) {
+          line.music = false
+          line.original = ''
+          line.translation = ''
+          line.translated = false
+          line.error = ''
+          line.final = false
+        }
         const text = String((payload && payload.translation) || '')
         if (text) line.translation = text
         line.translated = Boolean(payload && payload.translated === true)
@@ -1513,7 +1567,23 @@
     if (typeof TA.onSubtitleResult === 'function') {
       TA.onSubtitleResult(payload => {
         if (!subtitleActive) return
+        if (payload && payload.music === true) {
+          const line = musicLineFor(payload)
+          applyMusicLine(line, true)
+          subtitleActiveLineId = line.id
+          updateSubtitleUI()
+          return
+        }
         const line = ensureSubtitleLine(payload)
+        if (line.music) {
+          line.music = false
+          line.original = ''
+          line.translation = ''
+          line.translated = false
+          line.error = ''
+          line.pending = false
+          line.final = false
+        }
         line.original = String((payload && payload.original) || line.original || '')
         line.translation = String((payload && payload.translation) || (payload && payload.original) || line.translation || '')
         line.translated = Boolean(payload && payload.translated === true)

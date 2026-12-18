@@ -19,6 +19,7 @@ const WHISPER_MODEL_ID = 'onnx-community/whisper-base'
 const SENSE_MODEL_ID = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17'
 const SENSE_LANGUAGES = new Set(['auto', 'zh', 'en', 'ja', 'ko', 'yue'])
 const TAIL_OVERLAP_FRAMES = 5 // ~160 ms overlap when a long utterance is cut by length
+const MUSIC_LABEL = '音乐'
 
 const REALTIME_VAD = {
   preRollFrames: 4,
@@ -106,6 +107,45 @@ function isNoiseTranscript(text) {
   if (/^[\[\(（【♪].*[\]\)）】♪]$/.test(value)) return true
   if (/^(music|applause|laughter|silence|inaudible|blank audio|no audio|subtitles? by|amara\.org|thank you for watching|thanks for watching|please subscribe|subscribe to my channel)[.!♪\s]*$/i.test(value)) return true
   return false
+}
+
+function normalizeSenseEvent(raw) {
+  const value = String(raw || '').trim().toLowerCase()
+  if (!value) return ''
+  const tagged = value.match(/<\|([^|]+)\|>/)
+  return (tagged ? tagged[1] : value.replace(/[<|>]/g, '')).trim().toLowerCase()
+}
+
+function isExplicitMusicTranscript(text) {
+  const value = String(text || '').trim()
+  if (!value) return false
+  if (/^[♪♫🎵🎶\s]+$/.test(value)) return true
+  const inner = value
+    .replace(/^[\s\[\(（【<《♪♫🎵🎶]+/, '')
+    .replace(/[\s\]\)）】>》♪♫🎵🎶]+$/, '')
+    .trim()
+  const compact = inner.replace(/[\s.!。！？,，~～\-–—]+/g, '').toLowerCase()
+  return /^(music|bgm|instrumental|instruments|puremusic|backgroundmusic|音乐|纯音乐|纯音樂|背景音乐|背景音樂)$/.test(compact)
+}
+
+function isShortBgmHallucination(text) {
+  const compact = String(text || '').replace(/[\s\p{P}\p{S}]+/gu, '')
+  if (!compact) return true
+  const cjk = (compact.match(/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || []).length
+  const rest = compact.length - cjk
+  return cjk <= 1 && rest <= 3
+}
+
+// SenseVoice 的 event 标签对“带背景音乐的人声”同样会返回 BGM，所以只有
+// BGM + 空文本/噪声/极短碎片（如 “The.” “我.” “。”）才视为纯音乐；
+// 带 BGM 的完整人声句子继续走正常识别与翻译。
+function isMusicResult(result, durationMs) {
+  if (durationMs > 0 && durationMs < 320) return false
+  const text = cleanTranscript(result && result.text)
+  if (isExplicitMusicTranscript(text)) return true
+  if (normalizeSenseEvent(result && result.event) !== 'bgm') return false
+  if (isNoiseTranscript(text)) return true
+  return isShortBgmHallucination(text)
 }
 
 function cleanTranslation(raw) {
@@ -778,7 +818,11 @@ function createSubtitleEngine(options) {
       partialInFlight: false,
       finalRequested: false,
       finalDone: false,
-      finalText: ''
+      finalText: '',
+      durationMs: 0,
+      musicPreview: false,
+      musicMode: false,
+      musicHits: 0
     }
     utterances.set(utt.id, utt)
     return utt
@@ -811,6 +855,49 @@ function createSubtitleEngine(options) {
       ts: Date.now()
     }, extra || {})
     emit('subtitle-translation', payload)
+  }
+
+  function emitMusicPreview(utt) {
+    if (!active || utt.epoch !== sessionId || utt.finalDone || utt.finalRequested) return
+    if (utt.musicPreview) return
+    abortPartialTranslation(utt)
+    utt.musicPreview = true
+    utt.musicMode = true
+    log(`music preview after ${utt.musicHits || 0} partial hits`)
+    emit('subtitle-original', {
+      id: utt.id,
+      original: MUSIC_LABEL,
+      stableOriginal: MUSIC_LABEL,
+      language: '',
+      final: false,
+      music: true,
+      ts: Date.now()
+    })
+  }
+
+  function finishMusicUtterance(utt) {
+    if (!active || utt.epoch !== sessionId || utt.finalDone) return
+    utt.finalDone = true
+    utt.finalRequested = true
+    if (utt.translateController) {
+      try { utt.translateController.abort() } catch (abortError) { /* ignore */ }
+      utt.translateController = null
+    }
+    utt.translationInFlight = false
+    previousPair = null
+    log(`music detected duration=${Math.round(utt.durationMs || 0)}ms id=${utt.id}`)
+    emit('subtitle-result', {
+      id: utt.id,
+      original: MUSIC_LABEL,
+      translation: MUSIC_LABEL,
+      translated: true,
+      error: '',
+      language: '',
+      final: true,
+      music: true,
+      ts: Date.now()
+    })
+    utterances.delete(utt.id)
   }
 
   function isChinesePassThrough(text, language, config) {
@@ -860,7 +947,7 @@ function createSubtitleEngine(options) {
 
 function maybeStartPartialTranslation(utt) {
     if (!active || utt.epoch !== sessionId || utt.finalRequested || utt.finalDone) return
-    if (utt.translationInFlight) return
+    if (utt.translationInFlight || utt.musicMode) return
     const source = utt.committedText
     if (!isUsefulPreviewSource(source)) return
     if (source === utt.translatingSource && (utt.partialDone || utt.partialTranslation)) return
@@ -974,9 +1061,17 @@ function maybeStartPartialTranslation(utt) {
     })
   }
 
-  function handleSensePartial(utt, result) {
+  function handleSensePartial(utt, result, durationMs) {
     utt.partialInFlight = false
     if (!active || utt.epoch !== sessionId || utt.finalRequested || utt.finalDone) return
+    if (isMusicResult(result, durationMs)) {
+      if (!utt.committedText && !utt.musicPreview) {
+        utt.musicHits = (utt.musicHits || 0) + 1
+        if (utt.musicHits >= 2) emitMusicPreview(utt)
+      }
+      return
+    }
+    utt.musicHits = 0
     const text = cleanTranscript(result.text)
     if (isNoiseTranscript(text) || text.length < 2) return
     let language = String(result.language || utt.language || '').toLowerCase()
@@ -1010,6 +1105,10 @@ function maybeStartPartialTranslation(utt) {
     if (!active || utt.epoch !== sessionId || utt.finalDone) return
     if (result.error) {
       log('sense final failed: ' + result.error)
+      if (utt.musicPreview || utt.musicMode) {
+        finishMusicUtterance(utt)
+        return
+      }
       if (!isNoiseTranscript(utt.committedText)) {
         const fallbackLanguage = utt.language || sessionLanguage || ''
         emitOriginal(utt, utt.committedText, true)
@@ -1020,8 +1119,23 @@ function maybeStartPartialTranslation(utt) {
       return
     }
     let text = cleanTranscript(result.text)
+    if (isMusicResult(result, utt.durationMs)) {
+      const committedUseful = utt.committedText &&
+        utt.committedText.length >= 2 &&
+        !isNoiseTranscript(utt.committedText) &&
+        !isShortBgmHallucination(utt.committedText)
+      if (!committedUseful) {
+        finishMusicUtterance(utt)
+        return
+      }
+      text = utt.committedText
+    }
     if (isNoiseTranscript(text)) text = utt.committedText
     if (isNoiseTranscript(text)) {
+      if (utt.musicPreview) {
+        finishMusicUtterance(utt)
+        return
+      }
       utterances.delete(utt.id)
       return
     }
@@ -1033,7 +1147,7 @@ function maybeStartPartialTranslation(utt) {
       utt.displayedText = text
       emitOriginal(utt, text, true)
     }
-    log(`sense final decode=${result.decodeMs || 0}ms chars=${text.length} lang=${language || 'auto'}`)
+    log(`sense final decode=${result.decodeMs || 0}ms chars=${text.length} lang=${language || 'auto'}${utt.musicPreview ? ' (recovered speech)' : ''}`)
     finalizeUtteranceText(utt, text, language)
   }
 
@@ -1051,7 +1165,24 @@ function maybeStartPartialTranslation(utt) {
           if (language === 'auto' && sessionLanguage) language = sessionLanguage
           const result = await requestSlot(slots.whisper, 'transcribe', { pcm: item.pcm, language }, 30000)
           if (!active || utt.epoch !== sessionId) continue
+          const durationMs = item.durationMs || utt.durationMs || 0
+          let senseResult = null
+          if (slots.sensevoice.ready && slots.sensevoice.worker) {
+            try {
+              senseResult = await requestSlot(slots.sensevoice, 'decode', { pcm: item.pcm, partial: false }, 15000)
+            } catch (error) {
+              senseResult = null
+            }
+          }
+          if (!active || utt.epoch !== sessionId) continue
           const text = cleanTranscript(result.text)
+          const music = senseResult
+            ? isMusicResult(senseResult, durationMs)
+            : isExplicitMusicTranscript(text)
+          if (music) {
+            finishMusicUtterance(utt)
+            continue
+          }
           if (isNoiseTranscript(text)) {
             if (text) log('skip noise transcript: ' + text.slice(0, 80))
             utterances.delete(utt.id)
@@ -1082,6 +1213,7 @@ function maybeStartPartialTranslation(utt) {
     const utt = state.utterance
     const speechMs = state.speechMs
     const totalMs = state.totalMs
+    if (utt) utt.durationMs = totalMs
     const vs = currentVadSettings()
     state.speaking = false
     state.frames = []
@@ -1104,7 +1236,9 @@ function maybeStartPartialTranslation(utt) {
         .catch(error => {
           if (active && utt.epoch === sessionId) {
             log('sense final request failed: ' + ((error && error.message) || error))
-            if (!isNoiseTranscript(utt.committedText)) {
+            if (utt.musicPreview || utt.musicMode) {
+              finishMusicUtterance(utt)
+            } else if (!isNoiseTranscript(utt.committedText)) {
               finalizeUtteranceText(utt, utt.committedText, utt.language || sessionLanguage || '')
             } else {
               utterances.delete(utt.id)
@@ -1112,7 +1246,7 @@ function maybeStartPartialTranslation(utt) {
           }
         })
     } else {
-      whisperQueue.push({ utt, pcm })
+      whisperQueue.push({ utt, pcm, durationMs: totalMs })
       while (whisperQueue.length > MAX_QUEUE) whisperQueue.shift()
       pumpWhisperQueue()
     }
@@ -1120,7 +1254,7 @@ function maybeStartPartialTranslation(utt) {
 
   function maybeRequestPartial(state) {
     const utt = state.utterance
-    if (!utt || utt.engine !== 'sensevoice' || utt.finalRequested || utt.finalDone || utt.partialInFlight) return
+    if (!utt || utt.engine !== 'sensevoice' || utt.finalRequested || utt.finalDone || utt.partialInFlight || utt.musicMode) return
     const slot = slots.sensevoice
     if (!slot.ready || slot.pending.size > 0) return
     if (state.totalMs < REALTIME_VAD.minPartialMs) return
@@ -1129,8 +1263,9 @@ function maybeStartPartialTranslation(utt) {
     utt.lastPartialAt = now
     utt.partialInFlight = true
     const pcm = concatFrames(state.frames)
+    const durationMs = state.totalMs
     requestSlot(slot, 'decode', { pcm, partial: true }, 15000)
-      .then(result => handleSensePartial(utt, result))
+      .then(result => handleSensePartial(utt, result, durationMs))
       .catch(error => {
         if (utt.partialInFlight) utt.partialInFlight = false
         if (active && utt.epoch === sessionId) log('sense partial failed: ' + ((error && error.message) || error))
@@ -1291,5 +1426,9 @@ module.exports = {
   DEFAULT_SUBTITLE_CONFIG,
   ENGINE_LABELS,
   SENSE_MODEL_ID,
-  WHISPER_MODEL_ID
+  WHISPER_MODEL_ID,
+  MUSIC_LABEL,
+  isMusicResult,
+  isExplicitMusicTranscript,
+  normalizeSenseEvent
 }

@@ -22,7 +22,7 @@
 - 局限：端到端延迟约 2–8 秒；单句覆盖，没有上下文滚动。
 - 发布：GitHub / 内网 Gitea `v1.1.3`，含 Windows x64、Linux x64、macOS x64、macOS arm64 四个附件。
 
-## 阶段四：1.2.0 — 低延迟实时字幕（当前）
+## 阶段四：1.2.0 — 低延迟实时字幕
 
 - 动因：用户反馈字幕延迟明显，并提出“预播放缓存字幕”的想法；调研后判断 YouTube iframe/系统回环无法预读未来音频，需从识别与翻译链路本身降延迟。
 - 实施：
@@ -35,17 +35,31 @@
   7. 文档体系：README、THIRD_PARTY_NOTICES、`licenses/`、`docs/wiki/`、`HANDOFF.md`。
 - 发布范围：Windows x64 便携单文件 + Linux x64 AppImage + macOS x64 / arm64 zip（四平台 1.2.0）；实时字幕仍仅 Windows，Linux/macOS 为不启用字幕的完整桌面端，包内仍附带模型资源以便后续复用。
 
+## 阶段五：1.2.1 — 纯音乐识别（当前）
+
+- 动因：用户试用 1.2.0 后提出“纯音乐时字幕提示是音乐就行，不用翻译”；此前能量 VAD 会把持续音乐当作语音送入 ASR，模型对器乐常幻觉出 `The.` / `我.` / `。` 等短文本并触发翻译。
+- 调研与取舍：
+  - 实测 SenseVoiceSmall 返回 `event` 字段；纯器乐片段（合成音乐与 SoundHelix 真实器乐）稳定为 `<|BGM|>` + 极短/噪声文本。
+  - 但“人声 + 背景音乐”同样返回 `<|BGM|>`，因此不能仅凭 BGM 事件判定纯音乐；最终规则为 `BGM + 空/噪声/极短碎片`，完整句子继续走正常识别与翻译。
+  - 未新增 Silero VAD/音乐分类模型，避免增加包体与子进程复杂度；用现有 SenseVoice 事件完成分类，Whisper 准确档通过同一 SenseVoice 子进程辅助判断。
+- 实施：
+  1. SenseVoice worker 透传 `event` 字段。
+  2. `subtitle.js` 增加 `isMusicResult` 判定、连续两次部分命中后的“音乐”预览、最终“音乐”结果（不调用翻译、不更新上下文），带 BGM 人声仍正常翻译。
+  3. 渲染层 `music` 行状态：连续音乐复用同一条字幕行；音乐预览若被真实语音覆盖则自动清理。
+  4. 新增 5 条分类单元测试与真实模型/Whisper 集成验证；构建 Windows 1.2.1 便携包到独立目录 `release-1.2.1/`，保留 1.2.0 全部产物。
+
 ## 后续路线
 
 | 优先级 | 方向 | 说明 |
 | --- | --- | --- |
 | 中 | 字幕延迟进一步优化 | 可调研原生流式 Zipformer/Paraformer 或部分解码并行化；按日志实测优化 VAD 与节流参数 |
+| 中 | 更强模型可选档 | 调研 Rumble-2-Flash / FireRedASR2-CTC 作为句末修正或准确档（需先确认 sherpa-onnx-node 绑定支持）；翻译可试 Hy-MT2-1.8B |
 | 中 | 本地翻译模型选项 | 支持 llama.cpp / LM Studio 本地小模型，免外部翻译接口（参考 LiveTranslate） |
 | 中 | 多平台字幕 | Linux（PipeWire/PulseAudio monitor）与 macOS（ScreenCaptureKit/BlackHole）音频采集与模型分发 |
 | 低 | HLS 预播放缓存 | 仅针对自有 HLS 播放器的可选延迟 1–2s 预翻译模式 |
 | 低 | 字幕导出 / 双语切换 | SRT 导出、仅中文/仅原文模式、字号/位置可调 |
 
-> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。
+> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.1 为 Windows x64 本地测试构建，见 [releases/v1.2.1.md](releases/v1.2.1.md)。
 
 ## 版本兼容与数据
 

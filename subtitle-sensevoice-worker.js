@@ -55,7 +55,7 @@ async function handleDecode(message) {
     if (!recognizer) throw new Error('SenseVoice model is not loaded')
     const int16 = message.pcm
     if (!int16 || !int16.length) {
-      post({ type: 'result', id, text: '', language: '', partial: Boolean(message.partial), empty: true })
+      post({ type: 'result', id, text: '', language: '', event: '', partial: Boolean(message.partial), empty: true })
       return
     }
     const samples = new Float32Array(int16.length)
@@ -71,6 +71,7 @@ async function handleDecode(message) {
       id,
       text: result && typeof result.text === 'string' ? result.text : '',
       language: normalizeLanguage(result && result.lang),
+      event: result && typeof result.event === 'string' ? result.event : '',
       partial: Boolean(message.partial),
       decodeMs: Date.now() - startedAt
     })
@@ -79,6 +80,8 @@ async function handleDecode(message) {
       type: 'result',
       id,
       text: '',
+      language: '',
+      event: '',
       partial: Boolean(message.partial),
       error: String((error && error.message) || error)
     })

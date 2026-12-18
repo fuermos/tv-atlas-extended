@@ -26,6 +26,17 @@
 | 英文 7.15s wav（accurate / Whisper） | 两引擎就绪；Whisper 整句转写 + 流式翻译成功；整句耗时长于 SenseVoice（符合准确档定位） |
 | 双引擎并发加载 | 改为独立子进程后均 ready，无 `The operating system cannot run %1` 冲突 |
 
+### 1.2.1 纯音乐识别测试结果（2026-12-18）
+
+- 单元测试：`node --test tests/music-classification.test.js`，5/5 通过。
+- 真实模型集成（SenseVoice + Whisper + 模拟翻译 HTTP 服务）：
+  - 合成纯音乐 3.4s：2 次部分命中后出“音乐”预览；最终 `music=true`、原文/译文=`音乐`、翻译请求 0。
+  - SoundHelix 真实器乐 12s 切片探测：3 个 3.4s 片段均为 `event=<|BGM|>` + `The.`，均判定为音乐。
+  - 中文/英文 `test_wavs` 3.4s：非音乐；中文直通 0 翻译请求，英文正常触发 1 次 mock 翻译。
+  - 中文语音 + 25% 背景音乐：非音乐，仍正确识别 `开饭时间早上9点。`。
+  - Whisper 准确档纯音乐：`music=true`、原文/译文=`音乐`、翻译请求 0；Whisper 英文语音仍触发翻译。
+- 打包验证：`release-1.2.1/win-unpacked` 与便携 exe `TV-Atlas-1.2.1-win-x64.exe` 干净配置探针均 exit=0，`version=1.2.1`，双引擎 ready，默认配置干净；证据在 `release-1.2.1/verify/`。
+
 ## 2. Electron 启动探针
 
 1.1.3 已有的调试环境变量在 1.2.0 继续可用：
@@ -47,15 +58,17 @@
 ## 3. 打包检查
 
 ```powershell
-# Windows
+# Windows（当前 package.json 版本 1.2.1）
 npm run dist
-# 产物：dist\TV-Atlas-1.2.0-win-x64.exe
+# 产物：dist\TV-Atlas-1.2.1-win-x64.exe
+# 保留旧版时可指定独立输出目录：
+npx electron-builder --win portable --x64 --config.directories.output=release-1.2.1
 ```
 
 - `extraResources`：`sensevoice/models/sense-voice` → `resources/sensevoice/models/sense-voice`；`whisper/models` → `resources/whisper/models`。
 - `asarUnpack`：两个 worker 脚本 + `node_modules/**`（含 `sherpa-onnx-node`、`sherpa-onnx-win-x64`、`onnxruntime-node`）。
-- 检查 `win-unpacked/resources` 下模型与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）。
-- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产**不要删除或覆盖**。
+- 检查 `win-unpacked/resources` 下模型与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 便携 exe 为 418,617,743 bytes。
+- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产**不要删除或覆盖**；1.2.1 输出到 `release-1.2.1/`（已加入 `.gitignore`）。
 
 ### Linux / macOS 交叉构建（2026-12-18 实际流程）
 

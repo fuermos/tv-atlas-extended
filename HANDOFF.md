@@ -1,15 +1,33 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-18（v1.2.0 发布后请以最新提交为准）
+最后更新：2026-12-18（1.2.1 纯音乐识别本地 Windows 测试构建完成，待验收后决定是否发布）
 
 ## 1. 项目与仓库
 
 - 项目目录：`D:\code\omarchy\tv-atlas-win`（Electron 桌面端 + 共享 Web 宿主，上游 `dincercelik/omarchy-tv-atlas`，MIT）。
 - 公开发布：<https://github.com/fuermos/tv-atlas-extended>（镜像：内网 Gitea，地址与凭据不写入公开文档）。
-- 发布标签：`v1.1.3`（历史多平台）、`v1.2.0`（低延迟实时字幕 + 四平台桌面包：Windows x64、Linux x64、macOS x64、macOS arm64）。
-- 版本策略：旧版本产物与 1.1.3 四个平台包保留在 `dist/`、`release-dist/` 与 GitHub 旧 Release，**不要删除或覆盖**；新版本使用新文件名与新输出目录。
+- 发布标签：`v1.1.3`（历史多平台）、`v1.2.0`（低延迟实时字幕 + 四平台桌面包：Windows x64、Linux x64、macOS x64、macOS arm64）；**1.2.1**（纯音乐识别）当前仅完成本地 Windows x64 测试构建，尚未提交/发布到 GitHub / Gitea。
+- 版本策略：旧版本产物与 1.1.3 四个平台包、1.2.0 四个平台包保留在 `dist/`、`release-dist/`、`release-1.2.0/` 与旧 Release，**不要删除或覆盖**；新版本使用新文件名与新输出目录（1.2.1 输出到 `release-1.2.1/`，已加入 `.gitignore`）。
 
-## 2. 当前版本（1.2.0）做了什么
+## 2. 版本记录
+
+### 1.2.1（2026-12-18，Windows 本地测试构建）
+
+- 需求：纯音乐时字幕只提示“音乐”，不翻译；继续优化 1.2.0 字幕体验。
+- 实现：
+  - `subtitle-sensevoice-worker.js` 结果新增 `event` 字段（原始 SenseVoice 事件标签）。
+  - `subtitle.js` 新增 `MUSIC_LABEL='音乐'`、`normalizeSenseEvent`、`isExplicitMusicTranscript`、`isShortBgmHallucination`、`isMusicResult`（已导出便于测试）。
+  - 判定：SenseVoice `event=<|BGM|>` 且清文本为空/噪声/极短碎片（如 `The.`、`我.`、`。`）才算纯音乐；实测 `人声+BGM` 也返回 BGM，因此完整人声句子（如 `开饭时间早上9点至下午5点。`）继续正常识别与翻译。
+  - 连续 2 次部分命中纯音乐 → 发 `subtitle-original`（`music:true, final:false`）显示“音乐”预览并暂停该句后续部分解码；句末 `subtitle-result`（`music:true`，原文/译文均为“音乐”，`translated:true`）兜底；不调用翻译、不更新 `previousPair`、不污染 `sessionLanguage`。
+  - Whisper 准确档：转写后调用 SenseVoice 子进程对同一段 PCM 做事件/短文本分类；纯音乐同样输出“音乐”且不翻译。
+  - `renderer/app.js`：字幕行新增 `music` 状态；连续纯音乐复用最后一条音乐字幕行；音乐预览被真实语音覆盖时清理旧状态。
+  - 单测 `tests/music-classification.test.js`（5/5 通过）。
+- 验证：
+  - 真实模型集成（SenseVoice/Whisper + 模拟翻译 HTTP）：合成纯音乐 3.4s 有预览 + 最终“音乐”、0 翻译请求；SoundHelix 真实器乐 12s 三个 3.4s 片均判为音乐；中/英文 `test_wavs` 正常；中文+25% 背景音乐仍识别为中文语音；Whisper 纯音乐→“音乐”0 请求、Whisper 英文语音正常翻译。
+  - 打包版 `release-1.2.1/win-unpacked` 与便携 exe 干净配置探针：exit=0、`version=1.2.1`、双引擎 ready、默认配置干净；证据 `release-1.2.1/verify/win-1.2.1-portable-probe.{png,log}`。
+- 产物：`release-1.2.1/TV-Atlas-1.2.1-win-x64.exe`，418,617,743 bytes，SHA-256 `1DFEF1118D52C9CC8CF25E5A44A80077F4646961EDEFD1CDA849BA7B6EC164F4`；1.2.0 旧产物未改动。
+
+### 1.2.0（2026-12-18，已发布）
 
 - `subtitle.js` 重构为双引擎字幕引擎：
   - `auto`（默认）/ `realtime` / `accurate` 模式；SenseVoice 实时前缀 + LocalAgreement + 句末最终解码；Whisper 整句回退。
@@ -29,7 +47,8 @@
 3. **中文直通**：SenseVoice 已返回中文原文时直接作为大字译文，不调用翻译接口；部分文本满足 `isMostlyChinese` 时实时更新大字显示。
 4. **LocalAgreement 边界**：ASCII 文本若公共前缀末尾字母后仍有字母/数字/连字符，退回到上一个空格，避免送半词。
 5. **模型许可**：SenseVoice 代码 MIT，但权重为 FunASR Model Open Source License Agreement v1.1（须注明来源并保留模型名）；`licenses/` 与模型目录 `MODEL_LICENSE.txt` 随包附带。
-6. **构建输出**：1.2.0 输出目录为 `release-1.2.0/`（已加入 `.gitignore`），四平台产物均在该目录（Windows exe + Linux AppImage + macOS x64/arm64 zip），避免覆盖 `dist/` 和 `release-dist/` 里带有用户原配置的 1.1.3 产物。
+6. **构建输出**：1.2.0 输出目录为 `release-1.2.0/`（已加入 `.gitignore`），四平台产物均在该目录（Windows exe + Linux AppImage + macOS x64/arm64 zip），避免覆盖 `dist/` 和 `release-dist/` 里带有用户原配置的 1.1.3 产物；1.2.1 输出目录为 `release-1.2.1/`，仅构建 Windows x64 便携包，不覆盖 1.2.0。
+7. **纯音乐判定不能只看 BGM 事件**：SenseVoice 对带背景音乐的人声也会返回 `<|BGM|>`；必须结合短/噪声文本阈值，否则会把正常节目（尤其配乐新闻/访谈）全部标成“音乐”。
 
 ## 4. 本地开发/构建/测试
 
@@ -41,12 +60,21 @@ npm start                  # 开发模式
 npm run dist               # 默认输出 dist\TV-Atlas-1.2.0-win-x64.exe
 ```
 
-本次 Windows 发布实际构建命令（输出到独立目录，保留旧产物）：
+本次 1.2.0 发布实际构建命令（输出到独立目录，保留旧产物）：
 
 ```powershell
 $env:ELECTRON_MIRROR='https://npmmirror.com/mirrors/electron/'
 $env:ELECTRON_BUILDER_BINARIES_MIRROR='https://npmmirror.com/mirrors/electron-builder-binaries/'
 npx electron-builder --win portable --x64 --config.directories.output=release-1.2.0
+```
+
+1.2.1 本地测试构建命令：
+
+```powershell
+$env:ELECTRON_MIRROR='https://npmmirror.com/mirrors/electron/'
+$env:ELECTRON_BUILDER_BINARIES_MIRROR='https://npmmirror.com/mirrors/electron-builder-binaries/'
+npx electron-builder --win portable --x64 --config.directories.output=release-1.2.1
+node --test tests/music-classification.test.js
 ```
 
 Linux / macOS 交叉构建命令（Linux 主机 Docker `node:20-slim`，挂载工程到 `/proj`；需先准备 `whisper/models` 与 `sensevoice/models/sense-voice`）：
@@ -101,6 +129,9 @@ $env:TV_ATLAS_QUIT_AFTER_SHOT='1'
 
 ## 5. 已知限制与下一步
 
+- 1.2.1 纯音乐边界：主要覆盖 BGM + 空/噪声/极短文本；极少数音乐若被模型幻觉出完整长句可能仍按语音处理；带 BGM 的极短人声回复（≤1 个 CJK 或 ≤3 个拉丁字母，如 `OK.`）可能被当作“音乐”。后续如需更稳可评估 Silero VAD/专用音乐分类器（会增加模型与子进程）。
+- 1.2.1 仅本地构建了 Windows 版，尚未推送 GitHub/Gitea、未发 Release；用户验收后再决定是否提交/发布，以及是否补 Linux/macOS 包。
+- 模型升级调研结论（尚未实施）：当前 `sherpa-onnx-node@2.0.4` 未暴露 Qwen3-ASR / Rumble-2-Flash / FireRedASR2-CTC 配置，直接替换需升级或补绑定；翻译可先试 Hy-MT2-1.8B Q4_K_M（约 1.1GB），识别准确档可评估 Rumble-2-Flash int8（618MB）或 FireRedASR2-CTC（740MB）做句末修正。
 - 部分解码短前缀可能短暂误识别，最终结果会修正；长句 3.4s 切分（160ms 重叠）。
 - 实时字幕仅 Windows；Linux/macOS 1.2.0 桌面包已构建并发布，但不启用字幕引擎。若后续要做跨平台字幕，需分别处理音频采集（PipeWire/PulseAudio monitor、ScreenCaptureKit/BlackHole）、目标平台 `onnxruntime-node`/`sherpa-onnx` 二进制打包与 `subtitleAvailable` 平台判断。
 - 可继续优化方向：部分解码节流、原生流式模型对比、本地 llama.cpp 翻译选项、HLS 预延迟缓存、字幕导出。
