@@ -1,6 +1,6 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-18（1.2.5 已完成：尽早草稿预览 + 句末投机翻译，Windows 本地测试构建与探针通过）
+最后更新：2026-12-18（1.2.6 已完成：内置短语包 + 术语表 + 短句近似/重复音合并匹配，Windows 本地测试构建与探针通过）
 
 ## 0. 每轮迭代约定（必须执行）
 
@@ -8,6 +8,37 @@
 - 每轮结束必须同步更新：`HANDOFF.md`、`README.md`、`docs/wiki/` 对应架构/演进/测试文档、新增 `docs/wiki/releases/v<版本>.md`，并在 `docs/wiki/05-iteration-log.md` 追加一条本轮迭代记录（目标、改动、测试、产物、遗留）。
 - 旧版本产物与旧 Release 不覆盖、不删除；新版本使用新的 `release-x.y.z/` 目录与新的 artifactName。
 - 文档与提交中不得出现个人 API Key、内网翻译地址、Gitea 凭据或带个人配置的 `state.json`。
+
+### 本轮迭代：1.2.6（内置短语包 / 术语表 / 短句近似匹配，翻译链路本地优先）— 已完成
+
+- 需求：用户在 1.2.5 之后问“能不能通过现有开源的一些翻译字典技术提高翻译效率”。调研结论（详细表格见 `docs/wiki/02-technology-options.md` 第 6 节）：
+  - **采用**：自制精确短语包（只读内置 JSONL + 用户可放 `<dataDir>/dictionary/*.jsonl`）、术语表 Glossaries 占位符保护、短句规范化近似匹配（TM 思路的最小化实现）、短语包构建/校验工具。
+  - **借鉴但不集成代码**：OmegaT（GPLv3）翻译记忆、Translate Toolkit（GPL）PO/TMX 格式思路。
+  - **不作为运行时方案**：CC-CEDICT（CC BY-SA 3.0）、JMdict（CC BY-SA 4.0）逐词查表——直译词序不可用，且打包需署名/同方式共享；Apertium（GPL）、Moses/Argos（LGPL/模型各异）会替换现有流式链路，成本高收益低。
+  - **不做**：语义/模糊向量缓存（误命中风险）、按媒体文件缓存（Transub-Player 风格）、打包任何有版权字幕语料。
+- 实现：
+  1. `translation-dictionary.js`：`normalizeDictionarySource`（NFKC + 小写 + 去空白/标点）、`collapseRepeats`（只折叠连续重复的假名/谚文字符，规避 ASR 叠字）、`editDistance`/`similarity`、`parsePackJsonl`、`createTranslationDictionary({dataDir,getConfig,log,builtinPackPath,builtinGlossaryPath,userDictionaryDir})` → `lookup/protect/stats/reload/resetStats`。
+  2. 查找顺序：`lang|normalized` 精确 → 全表唯一源（ASR 语言判错也命中）→ 多候选按 `lang`/`any` 收敛，仍歧义直接 miss → **重复音折叠后再精确匹配**（`시청해해주셔서…` → `시청해주셔서…`）→ 短句近似（规范化后 ≤24 字符、长度差 ≤2、候选上限 240、相似度 ≥0.94）；长句永不做模糊。
+  3. 术语表：`protect(text)` 按词条长度降序替换为 `⟦G1⟧…`，翻译返回后 `restore` 还原（容忍大小写与空格变体），命中计入 `hits.glossary`。
+  4. 序列：**短语包/术语表 → 现有 KV 缓存 → LLM 流式翻译**；partial（草稿/分句）、speculative、final 三处均先查字典，命中即本地返回，不再发请求；命中写日志 `translate partial|final dictionary hit layer=exact|fuzzy chars=… matched="…"`。
+  5. 内置包 `dictionary/phrases.jsonl`：155 条自写高频口语/播报套话（ja 61 / ko 51 / en 43），文件头声明 MIT 自整理、不含版权字幕语料；`package.json build.files` 加入 `translation-dictionary.js` 与 `dictionary/**/*`，确保随 asar 打包。
+  6. `tools/build-dictionary-pack.js`：`--in <tsv|jsonl> --out <jsonl>` 构建（去重/校验/按语言统计/写头注释）、`--check <jsonl>` 校验（重复/非法行/语言分布，异常 exit 1）。
+  7. 设置 UI：字幕设置弹窗新增“内置短语包 / 术语表（命中即本地返回，不调用翻译模型）”复选框（`dictionaryEnabled`，默认开）；缓存状态追加“短语包 N 条 · 命中 X（精确 A / 近似 B）· 术语 N 条”。
+  8. 版本升 1.2.6，产物输出到 `release-1.2.6/`，1.2.0–1.2.5 目录与文件一律保留。
+- 验证：
+  - 单测 **46/46 PASS**（新增 `tests/translation-dictionary.test.js` 12 条 + 调度测试 1 条字典开关；覆盖归一化、编辑距离、内置包命中、语言判错唯一命中、跨语言歧义跳过、折叠重复音命中、短句近似/长句禁用、用户包覆盖内置、关闭开关、术语占位符保护与还原、非法行计数、命中统计）。
+  - 短语包校验：`entries=155 duplicates=0 invalid=0`，`{ja:61, ko:51, en:43}`。
+  - 真实 SenseVoice + LM Studio `hy-mt2-1.8b` e2e（`%TEMP%\tv-translate-bench\e2e-125.js`，100ms 切片）：
+    - 日文 `dict_ja.wav`：**requests=0**，三句全部 `translate final dictionary hit layer=exact`，最终结果 1340 / 3767 / 6978ms（1.2.5 同音频首条译文 4485ms），译文 `你好` / `谢谢大家` / `感谢收看`。
+    - 韩语 `dict_ko.wav`：首条译文 1273ms（草稿命中 `안녕하세요`）、最终 1500 / 3436 / 6878ms，**requests=1**（仅一个被丢弃的前缀请求），第三句 ASR 输出 `시청해 해주 셔서 감사 합니다.` 经折叠重复音命中 `시청해 주셔서 감사합니다` → `感谢收看`。
+    - 波动提示：韩语另一轮 ASR 把第三句截成 `시청해 해주 감사.`（与包内文本差异过大）→ 走 LLM，2 次请求、译文仍可读。精确命中率受 ASR 稳定性限制，属预期。
+  - 便携 exe / win-unpacked 干净 profile 探针：exit=0；`version=1.2.6`；SenseVoice + Whisper 双引擎 ready；`previewMode=early`、`cacheBackend=sqlite`、`dictionaryEnabled=true`；`cacheStats.dictionary` = `phrases:155, glossary:0, fuzzyCandidates:154, lastError:""`（说明 asar 内短语包加载成功）；弹窗内复选框存在且默认勾选，标签“内置短语包 / 术语表（命中即本地返回，不调用翻译模型）”；截图 `release-1.2.6/verify/win-1.2.6-portable-probe.png`、`win-1.2.6-unpacked-probe.png` 与同名 `.log`。
+- 产物：`release-1.2.6/TV-Atlas-1.2.6-win-x64.exe`，418,788,471 bytes，SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`。
+- 遗留：
+  - 内置包目前只覆盖“寒暄/开场/结束/致谢”类套话，正式新闻长句仍走 LLM；扩充需人工整理，禁止抓字幕。
+  - 术语表默认无内置文件，需用户自行放 `dictionary/glossary.jsonl` 或 `<dataDir>/dictionary/*glossary*.jsonl`。
+  - 近似阈值 0.94 对 1 字差异的 14 字以内短句会漏（`13/14=0.929`）；当前用重复音折叠补这一类，未下调阈值以免长句误命中。
+  - 未发 GitHub Release/tag，未构建 Linux/macOS 1.2.6（1.2.0 多平台包保持现状）。
 
 ### 本轮迭代：1.2.5（无标点语言延迟优化：尽早草稿预览 / 句末投机翻译，Windows 本地测试构建）— 已完成
 

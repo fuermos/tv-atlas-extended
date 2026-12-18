@@ -101,6 +101,18 @@
 - 1.2.5 起探针额外检查默认 `previewMode=early`，`#subtitlePreviewMode` 存在且选项为 `early` / `clause`；
 - 单文件便携 exe 与 `win-unpacked` 均能 fork 子进程加载两个模型。
 
+### 1.2.6 短语包 / 术语表测试结果（2026-12-18）
+
+- 单元测试：`node --test tests/music-classification.test.js tests/translation-scheduling.test.js tests/translation-cache-store.test.js tests/translation-dictionary.test.js` → **46/46 PASS**。
+  - `tests/translation-dictionary.test.js`（12 条）：归一化、编辑距离/相似度、内置包加载与命中、ASR 语言判错仍唯一命中、跨语言歧义跳过、重复音折叠命中、短句近似命中、长句禁用近似、用户包覆盖内置、`dictionaryEnabled:false` 全关闭、术语占位符保护与还原（含大小写/空格变体）、非法行计数与命中统计。
+  - `tests/translation-scheduling.test.js`：`DEFAULT_SUBTITLE_CONFIG.dictionaryEnabled === true`、可显式关闭、旧配置缺省为 true。
+- 短语包校验：`node tools/build-dictionary-pack.js --check dictionary/phrases.jsonl` → `entries=155 duplicates=0 invalid=0`，`by language {ja:61, ko:51, en:43}`。
+- 真实 SenseVoice + LM Studio `hy-mt2-1.8b` e2e（`%TEMP%\tv-translate-bench\e2e-125.js`，100ms 切片，代理记录请求）：
+  - 日文 `dict_ja.wav`（Edge-TTS ja-JP-NanamiNeural，“こんにちは。ありがとうございました。ご視聴ありがとうございました。”）：`requests=0`，三句均 `translate final dictionary hit layer=exact`，最终结果 1340 / 3767 / 6978ms，译文 你好 / 谢谢大家 / 感谢收看。
+  - 韩语 `dict_ko.wav`（Edge-TTS ko-KR-SunHiNeural）：首条译文 1273ms（`translate partial dictionary hit mode=draft layer=exact matched="안녕하세요"`），最终 1500 / 3436 / 6878ms，`requests=1`（一个被最终结果取代的前缀请求）；第三句 ASR 输出 `시청해 해주 셔서 감사 합니다.` 经重复音折叠命中 `시청해 주셔서 감사합니다` → 感谢收看。
+  - 波动：另一轮韩语 ASR 把第三句截短为 `시청해 해주 감사.`，与包内文本差异过大未命中，走 LLM（2 次请求，译文“观看并感谢您。”），说明精确命中率受 ASR 稳定性限制。
+- 打包与探针：`release-1.2.6/TV-Atlas-1.2.6-win-x64.exe`（418,788,471 bytes，SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`）与 `release-1.2.6/win-unpacked/TV Atlas.exe` 均干净 profile 探针 exit=0：`version=1.2.6`、SenseVoice + Whisper 双引擎 ready、`previewMode=early`、`cacheBackend=sqlite`、`dictionaryEnabled=true`、`cacheStats.dictionary = {phrases:155, glossary:0, fuzzyCandidates:154, lastError:""}`、弹窗复选框默认勾选、标签文本正确；证据 `release-1.2.6/verify/win-1.2.6-portable-probe.png(.log)` 与 `win-1.2.6-unpacked-probe.png(.log)`。
+- 探针注意：portable exe 首次解压耗时较长，截图/日志在进程退出后才落盘；`Select-Object -First N` 会提前终止管道导致 e2e 日志被截断，记录日志请直接重定向到文件。
 ## 3. 打包检查
 
 ```powershell
@@ -168,6 +180,7 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 7. 更新 `HANDOFF.md`、`README.md` 与 `docs/wiki/releases/v1.2.0.md` 的最终发布记录。
 8. 已发布记录（2026-12-18）：`v1.2.2` Release id `487399501`，Windows 资产 id `899365663`（`state=uploaded`，418,619,203 bytes）；1.2.1、1.2.3 与 1.2.4 仍为本地测试构建，1.2.3/1.2.4 Release 待用户验收后决定；1.2.4 尚未创建 tag / Release，未构建 Linux / macOS 1.2.4。
 9. 推送注意：本机 `github.com:443` HTTPS 被重置、`api.github.com:443` 与 SSH 22 可用；可用 API 创建临时 repo deploy key 后 `git push ssh://git@github.com/fuermos/tv-atlas-extended.git main:main`，推送后删除临时 key。上传大文件继续用 `uploads.github.com` + `curl --limit-rate 8M -H "Expect:" --http1.1 -4`。
+10. 1.2.5 / 1.2.6 已按同一流程推送 `main`；1.2.3 起的本地测试构建默认不创建 tag/Release，需用户确认后再发。
 
 ## 5. 已知限制与回滚
 

@@ -96,7 +96,7 @@
   4. 单测新增 11 条（总 29/29）；Electron 45 内置 Node 验证重启命中与 ioredis 加载；真实 SenseVoice + `hy-mt2-1.8b` e2e：首轮 2 请求、重启新实例同音频 0 请求且 2 条 SQLite 命中、清空移除 2 条；真实 ioredis 连接关闭端口 127ms 回退本地；Windows 1.2.4 便携包干净探针通过，旧产物保留。
 - 产物：`release-1.2.4/TV-Atlas-1.2.4-win-x64.exe`，本地 Windows 测试构建，源码在 GitHub `main`（未发 Release）；细节见 [releases/v1.2.4.md](releases/v1.2.4.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
-## 阶段九：1.2.5 — 无标点语言尽早草稿预览与句末投机翻译（当前本地测试构建）
+## 阶段九：1.2.5 — 无标点语言尽早草稿预览与句末投机翻译
 
 - 动因：用户反馈 1.2.4 韩语/日语字幕翻译仍有明显延迟；真实日志 23 个 utterance 中 12 个触达 3.4s 上限、`translate partial ok` 0 次，无标点连续语音无法触发 1.2.3 的“完整分句”预览，首条译文 3.5–4s 才出现。
 - 调研与取舍：
@@ -106,6 +106,19 @@
   - 设置新增“预览翻译”下拉（尽早预览 / 完整分句），旧配置缺省自动归 `early`。
 - 验证：单测 33/33（新增 4 条预览门控/投机复用/previewMode/参数测试）；音乐/语音集成 7/7；真实 SenseVoice + `hy-mt2-1.8b` e2e：日文首条译文 4485→1690ms（-62%）、最终 4383/7054ms、4 请求（2 draft + 2 speculative 全复用）；韩语首条 4000→1374ms（-66%）、最终 4071/7787/7834ms、6 请求（2 draft + 2 speculative 未复用 + 2 最终），最终译文与 1.2.4 一致；`clause` 与英文回归正常；Windows 1.2.5 便携包干净探针通过（`version=1.2.5`、默认 `previewMode=early`、双引擎 ready），旧产物保留。
 - 产物：`release-1.2.5/TV-Atlas-1.2.5-win-x64.exe`，本地 Windows 测试构建，源码在 GitHub `main`（未发 Release）；细节见 [releases/v1.2.5.md](releases/v1.2.5.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+
+## 阶段十：1.2.6 — 内置短语包与术语表（翻译链路本地优先，当前本地测试构建）
+
+- 动因：1.2.5 把首条译文压到 1.3–1.7s 后，瓶颈转移到“每句都要等模型”。用户提出“能不能通过现有开源的一些翻译字典技术提高翻译效率”，目标是让高频短句不再经过 LLM。
+- 调研与取舍：
+  - **精确短语包**（自建 JSONL，只读内置 + 用户可扩展）：命中即本地返回，零请求；与用户翻译 KV 缓存分离，清缓存不会丢内置包。
+  - **术语表 + 占位符保护**：把专有名词替换成 `⟦G1⟧` 再翻译，返回后还原，避免模型改写人名/台名。
+  - **短句规范化 + 近似匹配**：NFKC/小写/去标点后比较；仅 ≤24 字符、长度差 ≤2、相似度 ≥0.94 才命中，长句永不做模糊，避免整句误配。
+  - **重复音折叠**：真实韩语 e2e 中 ASR 输出 `시청해해주셔서 감사합니다`（多一个“해”），相似度 0.9375 < 0.94 未能命中；改为先折叠连续重复的假名/谚文字符再精确匹配，成功命中且不影响拉丁词。
+  - **否决项**：CC-CEDICT / JMdict 逐词查表（直译词序不可用，且 CC BY-SA 需署名与同方式共享）、OmegaT/Translate Toolkit 代码集成（GPL）、语义向量缓存（误命中）、按媒体文件缓存。
+- 查找顺序：短语包（精确 → 唯一源 → 折叠重复音 → 短句近似）→ KV 缓存 → LLM 流式翻译；partial/speculative/final 三处均先查表。
+- 验证：单测 46/46；短语包 155 条（ja 61 / ko 51 / en 43）、0 重复 0 非法；真实 SenseVoice + `hy-mt2-1.8b`：日文样例 **0 次请求**、三句全部本地命中，最终 1340/3767/6978ms；韩语样例首条译文 1273ms、仅 1 次被丢弃请求，第三句经折叠命中；Windows 1.2.6 便携包与 unpacked 干净 profile 探针通过（`phrases=155`、复选框默认勾选）。
+- 产物：`release-1.2.6/TV-Atlas-1.2.6-win-x64.exe`（418,788,471 bytes，SHA-256 `0AC03649…D77E9`），旧产物全部保留；细节见 [releases/v1.2.6.md](releases/v1.2.6.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
 ## 后续路线
 
@@ -117,10 +130,10 @@
 | 中 | 发布与多平台 | 1.2.2 已发布 GitHub Release；1.2.3/1.2.4 验收后决定是否创建 Release 并上传本地测试包，按需补齐 Linux/macOS 构建（字幕仍仅 Windows） |
 | 中 | 多平台字幕 | Linux（PipeWire/PulseAudio monitor）与 macOS（ScreenCaptureKit/BlackHole）音频采集与模型分发 |
 | 低 | HLS 预播放缓存 | 仅针对自有 HLS 播放器的可选延迟 1–2s 预翻译模式 |
-| 低 | 翻译缓存增强 | 1.2.4 已完成 SQLite 默认 + 内存 LRU + 可选 Redis、命中统计与清空；后续可评估打包累计短语包/常用语预热、按频道/媒体维度清理、缓存导出/迁移（语义/模糊匹配暂不采用以免误命中） |
+| 低 | 翻译缓存增强 | 1.2.4 完成 SQLite 默认 + 内存 LRU + 可选 Redis、命中统计与清空；1.2.6 完成内置短语包 + 术语表 + 短句近似匹配；后续可评估命中统计导出、短语包在线更新、按频道维度清理（语义向量匹配暂不采用以免误命中） |
 | 低 | 字幕导出 / 双语切换 | SRT 导出、仅中文/仅原文模式、字号/位置可调 |
 
-> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）、1.2.4（类 Redis 持久化 KV 翻译缓存）与 1.2.5（草稿预览 + 句末投机翻译）均为 Windows x64 本地测试构建，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md)、[releases/v1.2.5.md](releases/v1.2.5.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）、1.2.4（类 Redis 持久化 KV 翻译缓存）、1.2.5（草稿预览 + 句末投机翻译）与 1.2.6（内置短语包 + 术语表）均为 Windows x64 本地测试构建，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md)、[releases/v1.2.5.md](releases/v1.2.5.md)、[releases/v1.2.6.md](releases/v1.2.6.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
 ## 版本兼容与数据
 

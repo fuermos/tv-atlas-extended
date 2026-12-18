@@ -15,7 +15,57 @@
 | 1.2.3 | 2026-12-18 | 减少半句错译、提前收句、相同内容不二次翻译 | 完整分句部分翻译（末尾自动句号不作分句边界）、假句号滞留修复、提前收句（≥224ms 静音）、VAD 280/280、512 条 LRU 翻译结果缓存 | 单测 18/18；真实 hy-mt2 英文请求 7→2、日文 5→3；两轮缓存 e2e 命中；音乐集成 7/7；便携探针 | Windows 本地测试包（`release-1.2.3/`）；源码随文档提交推送 `main`，未发 Release；见 [releases/v1.2.3.md](releases/v1.2.3.md) |
 | 1.2.4 | 2026-12-18 | 类 Redis 持久化 KV 翻译缓存（重启仍命中、跨采集会话复用） | 新增 `translation-cache-store.js`：内存 LRU 512 + SQLite 持久化（`node:sqlite`，WAL/TTL/LRU/损坏保留/回退）+ 可选 Redis（ioredis，失败退避回退本地）；key v2；字幕设置缓存模式/Redis/状态/清空；IPC 统计与清空 | 单测 29/29；Electron 45 内置 Node 重启命中；真实 SenseVoice+hy-mt2 重启后 0 请求/2 条 sqlite 命中；真实 ioredis 失败 127ms 回退；便携探针含缓存 UI/清空按钮 | Windows 本地测试包（`release-1.2.4/`）；源码随文档提交推送 `main`，未发 Release；见 [releases/v1.2.4.md](releases/v1.2.4.md) |
 | 1.2.5 | 2026-12-18 | 无标点语言字幕翻译延迟优化 | `previewMode=early` 尽早草稿预览（闭合分句优先，CJK ≥4 单位无标点前缀每 utterance 最多一次草稿，英文不早草稿）；提前收句门槛 224→256ms、保留 3400ms 上限；句末投机翻译与复用/取消清理；设置“预览翻译”下拉 | 单测 33/33；音乐/语音集成 7/7；真实 SenseVoice+hy-mt2 日文首译文 4485→1690ms、韩语 4000→1374ms，最终译文与 1.2.4 一致；`clause`/英文回归；便携探针 `version=1.2.5`、默认 `early` | Windows 本地测试包（`release-1.2.5/`）；源码随文档提交推送 `main`，未发 Release；见 [releases/v1.2.5.md](releases/v1.2.5.md) |
+| 1.2.6 | 2026-12-18 | 用开源翻译字典/记忆库思路提升翻译效率（高频短语不再调用模型） | 新增 `translation-dictionary.js`（归一化精确 → 唯一源 → 重复音折叠 → ≤24 字符短句近似 ≥0.94）、术语表 `⟦Gn⟧` 占位符保护、内置 `dictionary/phrases.jsonl`（155 条自写套话 ja/ko/en）、`tools/build-dictionary-pack.js` 构建/校验、设置开关 `dictionaryEnabled`、缓存状态显示短语包命中 | 单测 46/46；短语包 155 条 0 重复 0 非法；真实 SenseVoice+hy-mt2 日文样例 0 请求全本地命中（1340/3767/6978ms）、韩语首译文 1273ms 且仅 1 次被丢弃请求；便携与 unpacked 探针 `phrases=155`、复选框默认勾选 | Windows 本地测试包（`release-1.2.6/`，418,788,471 bytes）；源码随文档提交推送 `main`，未发 Release；见 [releases/v1.2.6.md](releases/v1.2.6.md) |
 
+## 1.2.6 详细记录（2026-12-18）
+
+### 问题与排查
+
+- 1.2.5 之后用户提出：“能不能通过现有开源的一些翻译字典技术提高翻译效率”，并希望把累计的翻译数据/常用语打包进应用。
+- 现状：每句都是“等 ASR → 查 KV 缓存 → 等模型”，寒暄、开场白、结束语等高频短句每次都要走一次 LLM，虽有缓存但首次播放、切台、清缓存后仍要等。
+- 目标顺序：**精确短语包 → 短句规范化/近似 → 现有 KV 缓存 → LLM**，并保留开关与可量化统计。
+
+### 技术调研与许可结论
+
+| 候选 | 许可 | 结论 |
+| --- | --- | --- |
+| 自建短语包（JSONL） | MIT（自写） | 采用，随 asar 打包 155 条 |
+| 术语表 + 占位符保护 | — | 采用（`⟦G1⟧` 保护 + 还原） |
+| OmegaT / Translate Toolkit（TM） | GPLv3 / GPL | 只借鉴“记忆 + 相似度”思路，不集成代码 |
+| CC-CEDICT / JMdict | CC BY-SA 3.0 / 4.0 | 不采用（逐词直译不可用；打包需署名与同方式共享） |
+| Apertium / Moses / Argos / LibreTranslate | GPL / LGPL / AGPL | 不采用（替换链路成本高、质量与流式性不如现有 LLM） |
+| 语义向量缓存 | 视实现 | 不采用（误命中风险，用户已否决） |
+
+### 落地改动
+
+| 文件 | 改动 |
+| --- | --- |
+| `translation-dictionary.js`（新增） | `normalizeDictionarySource`、`collapseRepeats`（仅假名/谚文）、`editDistance`/`similarity`、`parsePackJsonl`、`createTranslationDictionary`（`lookup/protect/stats/reload/resetStats`）；查找层级：`lang|norm` 精确 → 唯一源 → 多候选按 lang/any 收敛（歧义即 miss）→ 重复音折叠后精确 → ≤24 字符近似（长度差 ≤2、候选 ≤240、≥0.94）；常量 `MAX_PACK_ENTRIES=20000`、`MAX_SOURCE_CHARS=160`、`MAX_TRANSLATION_CHARS=240`；术语表按词条长度降序替换占位符并支持大小写/空格变体还原 |
+| `dictionary/phrases.jsonl`（新增） | 155 条自写高频口语/播报套话（ja 61 / ko 51 / en 43），文件头声明 MIT 自整理、不含版权字幕语料 |
+| `tools/build-dictionary-pack.js`（新增） | `--in <tsv|jsonl> --out <jsonl>` 构建（去重、校验、语言统计、写头注释）；`--check <jsonl>` 校验并以 exit 1 报异常 |
+| `subtitle.js` | 引入字典模块；`DEFAULT_SUBTITLE_CONFIG.dictionaryEnabled=true` 与 sanitize；新增 `translateStreamPrepared`（术语保护 → 请求 → 还原，日志 `glossary protect terms=N chars=M`）替换 partial/speculative/final 三处调用；partial 在草稿门控后、缓存查询前查字典（命中 emit `provisional`，日志 `mode=draft|clause layer=exact|fuzzy`）；final 在中文直通后、KV 缓存前查字典（`translate final dictionary hit`）；`getCacheStats()` 合并 `dictionary.stats()`，新增 `getDictionaryStats()` |
+| `renderer/index.html`、`renderer/app.js` | 字幕设置新增 `#subtitleDictionaryEnabled` 复选框（“内置短语包 / 术语表（命中即本地返回，不调用翻译模型）”，默认勾选）；配置初值/回填/保存；缓存状态文本追加“短语包 N 条 · 命中 X（精确 A / 近似 B）· 术语 N 条” |
+| `tests/translation-dictionary.test.js`（新增）、`tests/translation-scheduling.test.js` | 12 条字典测试 + 1 条开关默认值测试 |
+| `package.json`、`package-lock.json`、`.gitignore` | 版本升 1.2.6、三平台 artifactName 更新；`build.files` 加入 `translation-dictionary.js` 与 `dictionary/**/*`；`.gitignore` 加 `release-1.2.6/` |
+| `HANDOFF.md`、`README.md`、`docs/wiki/**` | 同步架构/选型/演进/测试发布/迭代记录，新增 `docs/wiki/releases/v1.2.6.md` |
+
+### 关键取舍
+
+1. **为什么不下调近似阈值**：真实韩语 e2e 中 ASR 多识别一个“해”，15/16 = 0.9375，刚好低于 0.94；降到 0.93 会让 14 字句的 1 字差异（13/14 = 0.929）也命中，误配风险上升。改用“重复假名/谚文折叠后再精确”这条更窄的规则，既不放宽阈值也补住了 ASR 叠字。
+2. **为什么长句永不做模糊**：长句只差一个字也可能语义相反（否定、数量、人名），且候选扫描成本高；模糊只保留给 ≤24 字符短句。
+3. **为什么内置包与用户缓存分离**：短语包是只读资源（随包发布 + 用户目录扩展），清空翻译缓存不应丢内置内容；用户包同 key 覆盖内置，便于自行修正译文。
+4. **为什么不用 CC-CEDICT / JMdict 逐词翻译**：日中、韩中直译词序与助词处理不可用；许可为 CC BY-SA，需要署名与同方式共享，收益不足以承担合规成本。
+
+### 验证摘要
+
+- 单测 46/46；短语包校验 `entries=155 duplicates=0 invalid=0`（ja 61 / ko 51 / en 43）。
+- 真实 SenseVoice + `hy-mt2-1.8b`：日文样例 `requests=0`、三句全部本地命中、最终 1340/3767/6978ms；韩语样例首译文 1273ms、`requests=1`（被取代的前缀）、第三句经折叠命中。
+- 便携 exe 与 unpacked 干净 profile 探针 exit=0：`version=1.2.6`、双引擎 ready、`phrases=155`、`glossary=0`、`lastError=""`、复选框默认勾选。
+
+### 产物与遗留
+
+- `release-1.2.6/TV-Atlas-1.2.6-win-x64.exe`：418,788,471 bytes，SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`；1.2.0–1.2.5 目录与产物全部保留。
+- 遗留：内置包覆盖有限；术语表需用户自备文件；ASR 识别形态波动会漏命中；未创建 tag/Release，未构建 Linux/macOS 1.2.6。
 ## 1.2.5 详细记录（2026-12-18）
 
 ### 问题与排查

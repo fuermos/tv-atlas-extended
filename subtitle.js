@@ -15,6 +15,7 @@ const {
   createTranslationCache,
   createTranslationCacheManager
 } = require('./translation-cache-store.js')
+const { createTranslationDictionary } = require('./translation-dictionary.js')
 
 const SAMPLE_RATE = 16000
 const FRAME_MS = 32
@@ -63,7 +64,8 @@ const DEFAULT_SUBTITLE_CONFIG = {
   engine: 'auto',
   cacheBackend: 'sqlite',
   redisUrl: '',
-  previewMode: 'early'
+  previewMode: 'early',
+  dictionaryEnabled: true
 }
 
 const ENGINE_LABELS = {
@@ -121,8 +123,24 @@ function sanitizeSubtitleConfig(input, base) {
   const previewMode = requestedPreview === 'early' || requestedPreview === 'clause'
     ? requestedPreview
     : (fallback.previewMode === 'clause' ? 'clause' : 'early')
+  // 1.2.6: bundled phrase pack + optional user glossary. Enabled by default;
+  // legacy state.json without the field stays enabled.
+  const dictionaryEnabled = source.dictionaryEnabled !== undefined
+    ? source.dictionaryEnabled !== false
+    : fallback.dictionaryEnabled !== false
 
-  return { baseUrl, apiKey, model, sourceLanguage, showOriginal, engine, cacheBackend, redisUrl, previewMode }
+  return {
+    baseUrl,
+    apiKey,
+    model,
+    sourceLanguage,
+    showOriginal,
+    engine,
+    cacheBackend,
+    redisUrl,
+    previewMode,
+    dictionaryEnabled
+  }
 }
 
 function isMostlyChinese(text) {
@@ -678,6 +696,29 @@ function createSubtitleEngine(options) {
     getConfig: () => sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG),
     log
   })
+  const translationDictionary = createTranslationDictionary({
+    dataDir,
+    getConfig: () => sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG),
+    log
+  })
+
+  // Glossary terms are replaced with placeholders before the request and
+  // restored in streamed deltas and the final result, so names/terms survive
+  // the LLM untouched. Without glossary entries this is a pass-through.
+  function translateStreamPrepared(source, config, previousPair, timeoutMs, options) {
+    const handlers = options || {}
+    const prepared = translationDictionary.protect(source)
+    if (!prepared.replaced) {
+      return translateStreamWithQwen(source, config, previousPair, timeoutMs, handlers)
+    }
+    log(`glossary protect terms=${prepared.replaced} chars=${source.length}`)
+    return translateStreamWithQwen(prepared.text, config, previousPair, timeoutMs, {
+      signal: handlers.signal,
+      onDelta: typeof handlers.onDelta === 'function'
+        ? accumulated => handlers.onDelta(prepared.restore(accumulated))
+        : undefined
+    }).then(result => prepared.restore(result))
+  }
 
   const readyWaiters = new Set()
 
@@ -1239,6 +1280,22 @@ function createSubtitleEngine(options) {
     const candidate = String(utt.lastHypothesis || utt.committedText || '').trim()
     if (!candidate || !isUsefulPreviewSource(candidate)) return
     if (isChinesePassThrough(candidate, utt.language, config)) return
+    // Known short phrases do not need a speculative API request.
+    const specDictHit = translationDictionary.lookup(candidate, { lang: utt.language })
+    if (specDictHit) {
+      utt.speculative = {
+        source: candidate,
+        translation: specDictHit.translation,
+        done: true,
+        error: '',
+        controller: null,
+        startedAt: Date.now(),
+        aborted: false,
+        layer: specDictHit.layer,
+        promise: Promise.resolve(specDictHit.translation)
+      }
+      return
+    }
     if (utt.partialDone && utt.partialTranslation &&
         canReuseSpeculativeTranslation(utt.translatingSource, candidate, utt.partialTranslation)) {
       utt.speculative = {
@@ -1265,7 +1322,7 @@ function createSubtitleEngine(options) {
       aborted: false,
       promise: null
     }
-    spec.promise = translateStreamWithQwen(candidate, config, previousPair, 15000, { signal: controller.signal })
+    spec.promise = translateStreamPrepared(candidate, config, previousPair, 15000, { signal: controller.signal })
       .then(translation => {
         if (spec.aborted) return ''
         spec.translation = translation
@@ -1315,6 +1372,28 @@ function createSubtitleEngine(options) {
     // speech). Once a draft has started, further unpunctuated draft updates
     // wait for the final translation (a closed clause still upgrades).
     if (isDraft && utt.partialDraft && utt.translatingSource && utt.translatingSource !== source) return
+
+    // 1.2.6: bundled phrase pack + user glossary answer short known lines
+    // locally, skipping both the KV cache lookup and the API request.
+    const dictHit = translationDictionary.lookup(source, { lang: utt.language })
+    if (dictHit) {
+      if (utt.translationInFlight) abortPartialTranslation(utt)
+      const alreadySame = utt.translatingSource === source && utt.partialDone &&
+        utt.partialTranslation === dictHit.translation && utt.partialDraft === isDraft
+      utt.translatingSource = source
+      utt.partialTranslation = dictHit.translation
+      utt.partialDone = true
+      utt.partialDraft = isDraft
+      utt.partialFailedSource = ''
+      utt.partialTranslateStartedAt = Date.now()
+      if (!alreadySame) {
+        log(`translate partial dictionary hit mode=${isDraft ? 'draft' : 'clause'} layer=${dictHit.layer} chars=${source.length} matched="${String(dictHit.matched || '').slice(0, 40)}"`)
+      }
+      if (dictHit.translation !== utt.lastEmittedTranslation) {
+        emitTranslation(utt, dictHit.translation, { translated: false, done: false, provisional: Boolean(isDraft) })
+      }
+      return
+    }
 
     const cacheKey = translationCacheKey(config, source)
     const lookupSeq = (utt.partialCacheSeq || 0) + 1
@@ -1378,7 +1457,7 @@ function createSubtitleEngine(options) {
     let firstAt = 0
     let lastEmitAt = 0
 
-    translateStreamWithQwen(source, config, previousPair, 15000, {
+    translateStreamPrepared(source, config, previousPair, 15000, {
       signal: controller.signal,
       onDelta: accumulated => {
         if (controller.signal.aborted || !active || utt.epoch !== sessionId || utt.finalRequested || utt.finalDone) return
@@ -1447,6 +1526,15 @@ function createSubtitleEngine(options) {
 
     // Same source seen before (repeat line, looped video, or a finished
     // partial clause): reuse cached translation without another API request.
+    // 1.2.6: first try the offline phrase pack/glossary, then the KV cache.
+    const dictHit = translationDictionary.lookup(text, { lang: language })
+    if (dictHit) {
+      previousPair = { source: text, translation: dictHit.translation }
+      lastSource = text
+      log(`translate final dictionary hit layer=${dictHit.layer} chars=${text.length} matched="${String(dictHit.matched || '').slice(0, 40)}"`)
+      finishUtteranceResult(utt, text, dictHit.translation, true, '')
+      return
+    }
     const finalCacheKey = translationCacheKey(config, text)
     let cachedEntry = null
     try {
@@ -1508,7 +1596,7 @@ function createSubtitleEngine(options) {
     let firstAt = 0
     let lastEmitAt = 0
 
-    translateStreamWithQwen(text, config, previousPair, 15000, {
+    translateStreamPrepared(text, config, previousPair, 15000, {
       signal: controller.signal,
       onDelta: accumulated => {
         if (controller.signal.aborted || !active || utt.epoch !== sessionId || utt.finalDone) return
@@ -1924,7 +2012,11 @@ function createSubtitleEngine(options) {
     pushAudio,
     resetSession,
     testTranslation,
-    getCacheStats: () => translationCacheStore.stats(),
+    getCacheStats: () => ({
+      ...translationCacheStore.stats(),
+      dictionary: translationDictionary.stats()
+    }),
+    getDictionaryStats: () => translationDictionary.stats(),
     clearTranslationCache: () => translationCacheStore.clear()
   }
 }

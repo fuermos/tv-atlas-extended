@@ -223,6 +223,15 @@ test('previewMode defaults to early for legacy config and sanitizes invalid valu
   assert.equal(sanitizeSubtitleConfig({ model: 'hy-mt2-1.8b' }, legacy).previewMode, 'early')
 })
 
+test('dictionaryEnabled defaults to true and can be turned off', () => {
+  assert.equal(DEFAULT_SUBTITLE_CONFIG.dictionaryEnabled, true)
+  assert.equal(sanitizeSubtitleConfig({}, DEFAULT_SUBTITLE_CONFIG).dictionaryEnabled, true)
+  assert.equal(sanitizeSubtitleConfig({ dictionaryEnabled: false }, DEFAULT_SUBTITLE_CONFIG).dictionaryEnabled, false)
+  const legacy = Object.assign({}, DEFAULT_SUBTITLE_CONFIG)
+  delete legacy.dictionaryEnabled
+  assert.equal(sanitizeSubtitleConfig({ model: 'hy-mt2-1.8b' }, legacy).dictionaryEnabled, true)
+})
+
 test('realtime VAD keeps the 3400ms safety cap and 280ms silence endpoint', () => {
   assert.equal(REALTIME_VAD.maxUtteranceMs, 3400)
   assert.equal(REALTIME_VAD.silenceEndMs, 280)

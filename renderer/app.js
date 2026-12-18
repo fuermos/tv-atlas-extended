@@ -36,6 +36,7 @@
     subtitleApiKey: $('subtitleApiKey'), subtitleLanguage: $('subtitleLanguage'),
     subtitleShowOriginal: $('subtitleShowOriginal'), subtitleEngineState: $('subtitleEngineState'),
     subtitlePreviewMode: $('subtitlePreviewMode'),
+    subtitleDictionaryEnabled: $('subtitleDictionaryEnabled'),
     subtitleCacheBackend: $('subtitleCacheBackend'), subtitleRedisUrl: $('subtitleRedisUrl'),
     subtitleCacheState: $('subtitleCacheState'), subtitleCacheClearBtn: $('subtitleCacheClearBtn'),
     subtitleTestResult: $('subtitleTestResult'), subtitleTestBtn: $('subtitleTestBtn'),
@@ -1155,7 +1156,7 @@
   let subtitleActiveLineId = ''
   let subtitleLineSeq = 0
   let subtitleEngine = { available: false, loading: true, ready: false, error: '', active: false, engine: '', model: '' }
-  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early' }
+  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early', dictionaryEnabled: true }
 
   function canUseSubtitles() {
     return typeof TA.subtitleStartCapture === 'function' &&
@@ -1636,6 +1637,7 @@
       const hasMode = Array.from(el.subtitlePreviewMode.options).some(option => option.value === previewMode)
       el.subtitlePreviewMode.value = hasMode ? previewMode : 'early'
     }
+    if (el.subtitleDictionaryEnabled) el.subtitleDictionaryEnabled.checked = subtitleConfig.dictionaryEnabled !== false
     el.subtitleShowOriginal.checked = subtitleConfig.showOriginal !== false
     if (el.subtitleCacheBackend) {
       const backend = subtitleConfig.cacheBackend || 'sqlite'
@@ -1674,6 +1676,20 @@
     let hitText = `内存 ${hits.memory || 0} / 磁盘 ${hits.sqlite || 0}`
     if (hits.redis) hitText += ` / Redis ${hits.redis}`
     parts.push(`命中 ${totalHits}（${hitText}）· 未命中 ${stats.misses || 0}`)
+    const dict = stats.dictionary
+    if (dict && typeof dict === 'object') {
+      if (dict.enabled === false) {
+        parts.push('短语包已关闭')
+      } else {
+        const dictHits = dict.hits || {}
+        const dictTotal = Number(dictHits.exact || 0) + Number(dictHits.fuzzy || 0)
+        let dictText = `短语包 ${dict.phrases || 0} 条 · 命中 ${dictTotal}（精确 ${dictHits.exact || 0}`
+        if (dictHits.fuzzy) dictText += ` / 近似 ${dictHits.fuzzy}`
+        dictText += '）'
+        if (dict.glossary) dictText += ` · 术语 ${dict.glossary} 条`
+        parts.push(dictText)
+      }
+    }
     return `${label} · ${parts.join(' · ')}`
   }
 
@@ -1739,6 +1755,7 @@
       engine: el.subtitleEngine ? el.subtitleEngine.value : 'auto',
       showOriginal: el.subtitleShowOriginal.checked,
       previewMode: el.subtitlePreviewMode ? el.subtitlePreviewMode.value : 'early',
+      dictionaryEnabled: el.subtitleDictionaryEnabled ? el.subtitleDictionaryEnabled.checked : true,
       cacheBackend: el.subtitleCacheBackend ? el.subtitleCacheBackend.value : 'sqlite',
       redisUrl: el.subtitleRedisUrl ? el.subtitleRedisUrl.value.trim() : ''
     }

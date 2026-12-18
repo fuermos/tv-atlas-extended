@@ -32,7 +32,7 @@
 
 Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与渲染层的地球仪/频道/播放功能，不包含桌面端的 YouTube 登录窗口和实时字幕。
 
-## 2. 实时字幕数据流（1.2.5）
+## 2. 实时字幕数据流（1.2.6）
 
 1. **音频采集（渲染层）**
    - `getDisplayMedia({ video: true, audio: true })`，主进程 `setDisplayMediaRequestHandler` 在 Windows 上返回系统 `loopback` 音频源。
@@ -53,7 +53,8 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 4. **流式翻译（主进程 → OpenAI 兼容接口）**
    - 请求 `/chat/completions`：`stream:true`、`temperature:0`、`max_tokens:140`、`chat_template_kwargs:{enable_thinking:false}`，系统提示要求“只翻译当前内容、不脑补后半句、只输出简体中文”，并携带上一句原文/译文作为上下文。
    - SSE 逐行解析 `data:`，`choices[0].delta.content` 累加后清洗（去代码块/前缀/包裹引号），节流 ~60ms 发送增量译文事件；`lastEmittedTranslation` 避免流式回调与 Promise 完成时重复发送相同译文。
-   - **尽早草稿预览（1.2.5）**：`previewMode`（默认 `early` / 可选 `clause`）。`previewTranslationSourceFor(text, config)` 先调用 `previewTranslationSource` 取闭合分句（有闭合分句时始终优先且 `draft:false`）；`early` 模式下若没有闭合分句、且稳定前缀 `isUsefulEarlyDraftSource`（CJK/假名/谚文单位 ≥4），返回 `{source: 稳定前缀, draft: true}` 发一次草稿预览译文；英文等拉丁文本不做早期草稿。每个 utterance **最多一个早期草稿**（`partialDraft` 标记），避免长句期间反复重译闪烁；闭合分句仍可正常升级覆盖。部分翻译事件 payload 增加 `provisional`，日志 `translate partial ok mode=draft|clause`；草稿译文同样写入持久化缓存。`clause` 模式保持 1.2.4 的完整分句行为。
+   - **短语包 / 术语表本地优先（1.2.6）**：在查 KV 缓存与调用模型之前，`translation-dictionary.js` 先做本地查找：`normalizeDictionarySource`（NFKC + 小写 + 去空白标点）后依次尝试 `lang|norm` 精确、全表唯一源、折叠重复假名/谚文后的精确匹配、≤24 字符短句近似（相似度 ≥0.94）；命中即直接产出译文（日志 `translate partial|final dictionary hit layer=exact|fuzzy`），不发请求。术语表命中先用 `⟦G1⟧` 占位保护再交给模型，返回后 `restore` 还原。内置包随 asar 打包（`dictionary/phrases.jsonl`），用户包放 `<dataDir>/dictionary/*.jsonl`，用户包同 key 覆盖内置；设置项 `dictionaryEnabled` 可整体关闭。`subtitleCacheStats()` 返回 `dictionary.{phrases,glossary,fuzzyCandidates,hits,misses,lastError}`。
+- **尽早草稿预览（1.2.5）**：`previewMode`（默认 `early` / 可选 `clause`）。`previewTranslationSourceFor(text, config)` 先调用 `previewTranslationSource` 取闭合分句（有闭合分句时始终优先且 `draft:false`）；`early` 模式下若没有闭合分句、且稳定前缀 `isUsefulEarlyDraftSource`（CJK/假名/谚文单位 ≥4），返回 `{source: 稳定前缀, draft: true}` 发一次草稿预览译文；英文等拉丁文本不做早期草稿。每个 utterance **最多一个早期草稿**（`partialDraft` 标记），避免长句期间反复重译闪烁；闭合分句仍可正常升级覆盖。部分翻译事件 payload 增加 `provisional`，日志 `translate partial ok mode=draft|clause`；草稿译文同样写入持久化缓存。`clause` 模式保持 1.2.4 的完整分句行为。
    - **完整分句部分翻译（1.2.3）**：`previewTranslationSource` 先调用 `extractCompleteClauseSource` 从稳定前缀提取已经闭合的分句（分隔符 `, ， 、 ; ； : ： . ! ? 。 ！ ？ …`；英文标点要求后接空白/引号/结尾，CJK/全角直接成立，忽略数字小数点）作为部分翻译原文。**位于整段 `committedText` 末尾的句末标点不作为分句边界**（SenseVoice 会给每个 partial 自动补句号，避免翻译未说完的半句）；内部已闭合分句（如 `Hello everyone,`）正常送译；没有标点的长句仅在 ≥12 英文/数字词或 ≥24 CJK 单位时兜底整段预览翻译；其余情况等待句末最终翻译。
    - **部分翻译门控（1.2.2）**：英文首次至少 2 词（或 ≥8 字符），非 ASCII 文本中 CJK/假名/谚文至少 4 个单位；后续稳定前缀仅在新增 ≥2 个英文/数字词或 ≥3 个 CJK 单位时才重译（标点/空白/单个词增量跳过）；未达门槛时保留上次已翻译前缀，等待累计增长。中文/粤语直通路径不受门控影响。
    - **流式卡顿替换（1.2.2）**：旧部分请求在途且已有可见译文（`partialTranslation` 非空）、新稳定前缀达到门槛且旧请求已启动 ≥120ms 时，立即 `abort` 旧请求并发起最新前缀请求；旧回调通过 `AbortSignal` + controller 身份校验，避免晚到译文回写覆盖新译文。同一前缀失败后会记录 `partialFailedSource`，前缀增长前不重复刷失败请求。
@@ -98,14 +99,15 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 
 ### 配置项（`DEFAULT_SUBTITLE_CONFIG`）
 
-`{ baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '', model: 'qwen3-4b-instruct-2507', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early', cacheBackend: 'sqlite', redisUrl: '' }`
+`{ baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '', model: 'qwen3-4b-instruct-2507', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early', dictionaryEnabled: true, cacheBackend: 'sqlite', redisUrl: '' }`
 
 - `engine`: `auto` | `realtime` | `accurate`，1.2.0 新增。
 - `sourceLanguage`: 支持 `auto` 与 20+ 语言代码（1.2.0 增加 `yue` 粤语）。
 - `previewMode`: `early`（默认，尽早草稿预览：闭合分句优先，无标点 CJK 稳定前缀 ≥4 字发一次草稿）| `clause`（仅完整分句，1.2.4 行为），1.2.5 新增；旧配置缺省补 `early`，非法值回退 `early`。
 - `cacheBackend`: `sqlite`（默认，本地持久化）| `memory`（仅内存不落盘）| `redis`（共享 Redis，失败回退内存+SQLite），1.2.4 新增。
 - `redisUrl`: 可空；非空时必须为 `redis:` 或 `rediss:` 地址，仅 Redis 模式使用，不写日志，1.2.4 新增。
-- `sanitizeSubtitleConfig` 校验协议（http/https）、长度、语言代码、引擎枚举、预览模式枚举、缓存后端的枚举与 Redis URL 协议，防止非法配置；旧 `state.json` 缺省字段自动补齐为 `previewMode: 'early'`、`cacheBackend: 'sqlite'` / 空字符串。
+- `dictionaryEnabled`: 默认 `true`；关闭后不查短语包/术语表，直接走 KV 缓存与 LLM，1.2.6 新增；旧配置缺省补 `true`。
+- `sanitizeSubtitleConfig` 校验协议（http/https）、长度、语言代码、引擎枚举、预览模式枚举、缓存后端枚举、Redis URL 协议与 `dictionaryEnabled` 布尔值，防止非法配置；旧 `state.json` 缺省字段自动补齐为 `previewMode: 'early'`、`dictionaryEnabled: true`、`cacheBackend: 'sqlite'` / 空字符串。
 
 ## 4. 为什么两个 ASR 引擎用独立子进程
 
