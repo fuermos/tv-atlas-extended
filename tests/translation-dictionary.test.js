@@ -58,6 +58,26 @@ test('bundled phrase pack answers common Japanese/Korean/English lines', () => {
   assert.equal(news && news.translation, '感谢收看')
 })
 
+test('expanded phrase pack covers greetings, broadcast and closing lines', () => {
+  const dict = createTranslationDictionary({ builtinGlossaryPath: '', userDictionaryDir: '' })
+  const stats = dict.stats()
+  assert.ok(stats.phrases >= 800, 'expanded pack should have >=800 entries, got ' + stats.phrases)
+  assert.equal(stats.invalidLines, 0)
+
+  assert.equal(dict.lookup('みなさんこんにちは。', { lang: 'ja' }).translation, '大家好')
+  assert.equal(dict.lookup('それでは始めましょう', { lang: 'ja' }).translation, '那么开始吧')
+  assert.equal(dict.lookup('수고하셨습니다', { lang: 'ko' }).translation, '辛苦了')
+  assert.equal(dict.lookup('오늘은 여기까지입니다', { lang: 'ko' }).translation, '今天就到这里')
+  assert.equal(dict.lookup('thanks for joining us', { lang: 'en' }).translation, '感谢收看')
+  assert.equal(dict.lookup('welcome back to the show', { lang: 'en' }).translation, '欢迎回到节目')
+
+  // One missing kana on a >17 char line still matches fuzzily within the threshold.
+  const fuzzy = dict.lookup('最後までご覧いただきありがとございました', { lang: 'ja' })
+  assert.ok(fuzzy)
+  assert.equal(fuzzy.layer, 'fuzzy')
+  assert.equal(fuzzy.translation, '感谢您看到最后')
+})
+
 test('a unique source still matches when the ASR language hint is wrong', () => {
   const dir = tempDir('tv-dict-lang-')
   writePack(dir, 'pack.jsonl', [JSON.stringify({ s: 'テスト用の言葉', t: '测试用语', lang: 'ja' })])

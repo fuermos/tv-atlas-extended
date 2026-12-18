@@ -113,6 +113,15 @@
   - 波动：另一轮韩语 ASR 把第三句截短为 `시청해 해주 감사.`，与包内文本差异过大未命中，走 LLM（2 次请求，译文“观看并感谢您。”），说明精确命中率受 ASR 稳定性限制。
 - 打包与探针：`release-1.2.6/TV-Atlas-1.2.6-win-x64.exe`（418,788,471 bytes，SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`）与 `release-1.2.6/win-unpacked/TV Atlas.exe` 均干净 profile 探针 exit=0：`version=1.2.6`、SenseVoice + Whisper 双引擎 ready、`previewMode=early`、`cacheBackend=sqlite`、`dictionaryEnabled=true`、`cacheStats.dictionary = {phrases:155, glossary:0, fuzzyCandidates:154, lastError:""}`、弹窗复选框默认勾选、标签文本正确；证据 `release-1.2.6/verify/win-1.2.6-portable-probe.png(.log)` 与 `win-1.2.6-unpacked-probe.png(.log)`。
 - 探针注意：portable exe 首次解压耗时较长，截图/日志在进程退出后才落盘；`Select-Object -First N` 会提前终止管道导致 e2e 日志被截断，记录日志请直接重定向到文件。
+### 1.2.7 短语包扩充测试结果（2026-12-18）
+
+- 单元测试：`node --test tests/music-classification.test.js tests/translation-scheduling.test.js tests/translation-cache-store.test.js tests/translation-dictionary.test.js` → **47/47 PASS**（新增 1 条“扩充包抽样”：6 条新增 ja/ko/en 条目精确命中 + 长句 1 字差异 `最後までご覧いただきありがとございました` 经 `layer=fuzzy` score≈0.952 命中“感谢您看到最后”）。
+- 短语包校验：`node tools/build-dictionary-pack.js --check dictionary/phrases.jsonl` → `entries=825 duplicates=0 invalid=0`，`by language {ja:327, ko:244, en:254}`；运行时 `stats` 为 `phrases=825, fuzzy=824, glossary=0, invalid=0`。
+- 真实 SenseVoice + LM Studio `hy-mt2-1.8b` e2e（`%TEMP%\tv-translate-bench\e2e-125.js`，新生成 `pack_ja.wav` / `pack_ko.wav` / `pack_en.wav`，全部取自 1.2.7 新增条目；摘要存 `release-1.2.7/verify/e2e-127-summary.txt`）：
+  - 日文 `pack_ja.wav`（“みなさんこんにちは。それでは始めましょう。今日はここまでです。”）：最终三句全部 `translate final dictionary hit layer=exact`（大家好 / 那么开始吧 / 今天就到这里），最终结果 2003 / 4618 / 6952ms；`requests=3` 均为 early 草稿预览对不稳定 ASR 前缀的调用，最终句未调用模型。
+  - 韩文 `pack_ko.wav`（“수고하셨습니다. 오늘은 여기까지입니다. 다음 시간에 만나요.”）：最终三句全部 `dictionary hit layer=exact`（辛苦了 / 今天就到这里 / 下期见；第三句 ASR 输出带问号仍命中），最终结果 1696 / 4492 / 6967ms；`requests=2` 均为草稿预览。
+  - 英文 `pack_en.wav`（4 句：“Hello everyone. Welcome back to the show. Thanks for joining us. See you in the next video.”）：最终四句全部精确命中，**`requests=0`**，最终结果 1599 / 3984 / 6153 / 8644ms。
+- 打包与探针：`release-1.2.7/TV-Atlas-1.2.7-win-x64.exe`（418,796,562 bytes，SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`）干净 profile 探针 exit=0：`version=1.2.7`、SenseVoice + Whisper 双引擎 ready、`previewMode=early`、`cacheBackend=sqlite`、`dictionaryEnabled=true`、`cacheStats.dictionary = {phrases:825, glossary:0, fuzzyCandidates:824, lastError:""}`、弹窗复选框默认勾选、设置页缓存状态显示“短语包 825 条 · 命中 0（精确 0）”；证据 `release-1.2.7/verify/win-1.2.7-portable-probe.png(.log)`。
 ## 3. 打包检查
 
 ```powershell
@@ -125,7 +134,7 @@ npx electron-builder --win portable --x64 --config.directories.output=release-1.
 
 - `extraResources`：`sensevoice/models/sense-voice` → `resources/sensevoice/models/sense-voice`；`whisper/models` → `resources/whisper/models`。
 - `asarUnpack`：两个 worker 脚本 + `node_modules/**`（含 `sherpa-onnx-node`、`sherpa-onnx-win-x64`、`onnxruntime-node`、`ioredis`）；`build.files` 包含 `translation-cache-store.js`（1.2.4 新增）。
-- 检查 `win-unpacked/resources` 下模型与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes；1.2.4 为 418,778,011 bytes；1.2.5 为 418,780,247 bytes（SHA-256 `2A43EDDE8D67DFFCE6DE9E2220FDF8D364498EC2BF1DCA1F3C94E37C21547003`）。
+- 检查 `win-unpacked/resources` 下模型与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes；1.2.4 为 418,778,011 bytes；1.2.5 为 418,780,247 bytes（SHA-256 `2A43EDDE8D67DFFCE6DE9E2220FDF8D364498EC2BF1DCA1F3C94E37C21547003`）；1.2.6 为 418,788,471 bytes（SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`）；1.2.7 为 418,796,562 bytes（SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`）。
 - 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/`、`release-1.2.2/`、`release-1.2.3/`、`release-1.2.4/` **不要删除或覆盖**；1.2.5 输出到 `release-1.2.5/`（已加入 `.gitignore`）。
 
 ### Linux / macOS 交叉构建（2026-12-18 实际流程）
@@ -178,7 +187,7 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 5. 内网 Gitea 镜像已删除（2026-12-18 释放空间），只维护 GitHub Release；历史记录中的 Gitea Release id 不再有效。
 6. 用 GitHub API 与匿名页面验证 Release 与附件状态（本次 `state=uploaded`、size 与本地一致）。
 7. 更新 `HANDOFF.md`、`README.md` 与 `docs/wiki/releases/v1.2.0.md` 的最终发布记录。
-8. 已发布记录（2026-12-18）：`v1.2.2` Release id `487399501`，Windows 资产 id `899365663`（`state=uploaded`，418,619,203 bytes）；`v1.2.6` Release id `487915766`，tag 指向 `f1482be`，Windows 资产 id `901184585`（`state=uploaded`，418,788,471 bytes，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.6/TV-Atlas-1.2.6-win-x64.exe>）；1.2.1、1.2.3、1.2.4、1.2.5 仍为本地测试构建（未创建 tag / Release）；未构建 Linux / macOS 1.2.4+。
+8. 已发布记录（2026-12-18）：`v1.2.2` Release id `487399501`，Windows 资产 id `899365663`（`state=uploaded`，418,619,203 bytes）；`v1.2.6` Release id `487915766`，tag 指向 `f1482be`，Windows 资产 id `901184585`（`state=uploaded`，418,788,471 bytes，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.6/TV-Atlas-1.2.6-win-x64.exe>）；`v1.2.7` Release 记录见下方更新；1.2.1、1.2.3、1.2.4、1.2.5 仍为本地测试构建（未创建 tag / Release）；未构建 Linux / macOS 1.2.4+。
 9. 推送注意：本机 `github.com:443` HTTPS 被重置、`api.github.com:443` 与 SSH 22 可用；可用 API 创建临时 repo deploy key 后 `git push ssh://git@github.com/fuermos/tv-atlas-extended.git main:main`，推送后删除临时 key。上传大文件继续用 `uploads.github.com` + `curl --limit-rate 8M -H "Expect:" --http1.1 -4`。
 10. 1.2.5 / 1.2.6 已按同一流程推送 `main`；1.2.3 起的本地测试构建默认不创建 tag/Release，需用户确认后再发。
 

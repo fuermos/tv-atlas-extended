@@ -6,9 +6,9 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [01-architecture.md](01-architecture.md) | 当前桌面端、Web 版整体架构；1.2.6 低延迟字幕管线、纯音乐识别、完整分句/尽早草稿预览、句末投机翻译、内存 LRU + SQLite/可选 Redis 持久化缓存、内置短语包/术语表本地优先查找与 IPC 事件 |
+| [01-architecture.md](01-architecture.md) | 当前桌面端、Web 版整体架构；1.2.7 低延迟字幕管线、纯音乐识别、完整分句/尽早草稿预览、句末投机翻译、内存 LRU + SQLite/可选 Redis 持久化缓存、内置短语包（825 条）/术语表本地优先查找与 IPC 事件 |
 | [02-technology-options.md](02-technology-options.md) | 字幕延迟问题的技术选型、GitHub 调研对比、为何采用 SenseVoice + LocalAgreement + 流式翻译，以及完整分句/提前收句/持久化 KV 缓存/草稿预览与投机翻译取舍、开源翻译字典/记忆库技术评估 |
-| [03-evolution.md](03-evolution.md) | 从 Web/Docker 到多平台桌面端、1.1.3 Whisper 字幕、1.2.0 低延迟字幕、1.2.1 纯音乐识别、1.2.2 hy-mt2 翻译调度、1.2.3 完整分句与翻译缓存、1.2.4 持久化 KV 缓存、1.2.5 草稿预览与句末投机翻译、1.2.6 内置短语包与术语表的演进路线 |
+| [03-evolution.md](03-evolution.md) | 从 Web/Docker 到多平台桌面端、1.1.3 Whisper 字幕、1.2.0 低延迟字幕、1.2.1 纯音乐识别、1.2.2 hy-mt2 翻译调度、1.2.3 完整分句与翻译缓存、1.2.4 持久化 KV 缓存、1.2.5 草稿预览与句末投机翻译、1.2.6 内置短语包与术语表、1.2.7 内置短语包扩充到 825 条的演进路线 |
 | [04-testing-and-release.md](04-testing-and-release.md) | 音频测试桩、启动探针、打包/发布检查清单、已知限制 |
 | [05-iteration-log.md](05-iteration-log.md) | 每轮迭代记录：问题排查、改动、关键取舍、验证、产物与遗留（后续迭代按模板追加） |
 | [releases/v1.1.3.md](releases/v1.1.3.md) | 1.1.3：多平台桌面端 + Windows Whisper 实时字幕 |
@@ -18,7 +18,8 @@
 | [releases/v1.2.3.md](releases/v1.2.3.md) | 1.2.3：句末提前收句、完整分句翻译、翻译结果 LRU 缓存（Windows 本地测试构建） |
 | [releases/v1.2.4.md](releases/v1.2.4.md) | 1.2.4：类 Redis 持久化 KV 翻译缓存（SQLite 默认 + 内存 LRU + 可选 Redis）、命中统计与清空（Windows 本地测试构建） |
 | [releases/v1.2.5.md](releases/v1.2.5.md) | 1.2.5：无标点语言尽早草稿预览、256ms 提前收句门槛、句末投机翻译与复用（Windows 本地测试构建） |
-| [releases/v1.2.6.md](releases/v1.2.6.md) | 1.2.6：内置短语包 + 术语表 + 短句近似/重复音折叠匹配，翻译链路本地优先（Windows 本地测试构建） |
+| [releases/v1.2.6.md](releases/v1.2.6.md) | 1.2.6：内置短语包 + 术语表 + 短句近似/重复音折叠匹配，翻译链路本地优先（已发布 GitHub Release） |
+| [releases/v1.2.7.md](releases/v1.2.7.md) | 1.2.7：内置短语包扩充到 825 条（ja 327 / ko 244 / en 254），短句近似候选上限 600（Windows，已发布 GitHub Release） |
 
 ## 项目定位与许可
 
@@ -29,7 +30,8 @@
 
 ## 当前状态（2026-12）
 
-- 最新版本：**1.2.6**（已发布 GitHub Release `v1.2.6`，Windows x64 便携单文件，在 1.2.5 基础上加入内置短语包（155 条，ja 61 / ko 51 / en 43）、术语表占位符保护、重复音折叠与短句近似匹配，翻译链路改为“短语包 → 本地 KV 缓存 → LLM”，并新增设置项“内置短语包 / 术语表”）；**1.2.5** 为无标点语言尽早草稿预览 + 句末投机翻译；**1.2.4** 为持久化类 Redis KV 翻译缓存（SQLite 默认 + 内存 LRU + 可选 Redis）；**1.2.3** 为完整分句翻译/提前收句/内存 LRU；**1.2.2** 已发布 GitHub Release `v1.2.2`；多平台发布版仍为 **1.2.0**（Windows x64 便携单文件 + Linux x64 AppImage + macOS x64 / arm64 zip）。
+- 最新版本：**1.2.7**（已发布 GitHub Release `v1.2.7`，Windows x64 便携单文件，把内置短语包从 155 条扩充到 **825 条**（ja 327 / ko 244 / en 254），短句近似候选上限 240→600，其余沿用 1.2.6 的“短语包 → 本地 KV 缓存 → LLM”链路）；**1.2.6** 为内置短语包 + 术语表 + 重复音折叠/短句近似匹配（已发布 GitHub Release `v1.2.6`）；**1.2.5** 为无标点语言尽早草稿预览 + 句末投机翻译；**1.2.4** 为持久化类 Redis KV 翻译缓存（SQLite 默认 + 内存 LRU + 可选 Redis）；**1.2.3** 为完整分句翻译/提前收句/内存 LRU；**1.2.2** 已发布 GitHub Release `v1.2.2`；多平台发布版仍为 **1.2.0**（Windows x64 便携单文件 + Linux x64 AppImage + macOS x64 / arm64 zip）。
+- 1.2.7 验证：单测 47/47（新增 1 条扩充包抽样与长句近似测试）；短语包校验 `entries=825 duplicates=0 invalid=0`（ja 327 / ko 244 / en 254）；真实 SenseVoice + `hy-mt2-1.8b` e2e 用新增条目组成的日/韩/英音频，最终句全部短语包精确命中（英文 requests=0；日 requests=3、韩 requests=2 均为草稿预览调用）；1.2.7 便携 exe 干净 profile 探针通过（`version=1.2.7`、双引擎 ready、`dictionaryEnabled=true`、`phrases=825, fuzzyCandidates=824, glossary=0`、设置页显示“短语包 825 条”）。
 - 1.2.6 验证：单测 46/46（新增 12 条字典测试 + 1 条开关默认值）；短语包校验 155 条、0 重复、0 非法；真实 SenseVoice + `hy-mt2-1.8b` e2e 日文样例 **0 次翻译请求**、三句本地命中、最终 1340/3767/6978ms，韩语样例首条译文 1273ms、仅 1 次被丢弃的请求（第三句经重复音折叠命中）；1.2.6 便携 exe 干净 profile 探针通过（`version=1.2.6`、双引擎 ready、`dictionaryEnabled=true`、`phrases=155`、复选框默认勾选）。
 - 1.2.5 验证：单测 33/33（新增 4 条预览门控/投机复用/previewMode/参数测试）；音乐/语音集成 7/7；真实 SenseVoice + `hy-mt2-1.8b` e2e 日文首条译文 4485→1690ms（-62%）、韩语 4000→1374ms（-66%），最终译文与 1.2.4 一致；`clause` 与英文回归正常；1.2.5 便携 exe 干净 profile 探针通过（`version=1.2.5`、默认 `previewMode=early`、预览下拉正常）。
 - 1.2.4 验证：单测 29/29（新增 11 条缓存 store 测试）；Electron 45 内置 Node 24 验证 SQLite 跨重启命中与 ioredis 可加载；真实 SenseVoice + `hy-mt2-1.8b` e2e 首轮 2 次请求、重启新实例同音频 0 请求且 2 条 SQLite 命中、清空移除 2 条；真实 ioredis 不可达时 127ms 回退 SQLite；1.2.4 便携 exe 干净 profile 探针通过（含缓存 UI 与清空按钮）。

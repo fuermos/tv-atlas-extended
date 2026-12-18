@@ -81,7 +81,7 @@ function dedupe(entries) {
 
 function toJsonl(entries) {
   const lines = [
-    '# TV Atlas 内置短语包（1.2.6）',
+    '# TV Atlas 内置短语包',
     '# 每行一个 JSON 对象：{"s": 原文, "t": 简体中文译文, "lang": 语言代码}',
     '# 由 tools/build-dictionary-pack.js 生成，请修改源 TSV 后重新生成。'
   ]

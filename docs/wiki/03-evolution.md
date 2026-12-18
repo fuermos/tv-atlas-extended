@@ -120,6 +120,16 @@
 - 验证：单测 46/46；短语包 155 条（ja 61 / ko 51 / en 43）、0 重复 0 非法；真实 SenseVoice + `hy-mt2-1.8b`：日文样例 **0 次请求**、三句全部本地命中，最终 1340/3767/6978ms；韩语样例首条译文 1273ms、仅 1 次被丢弃请求，第三句经折叠命中；Windows 1.2.6 便携包与 unpacked 干净 profile 探针通过（`phrases=155`、复选框默认勾选）。
 - 产物：`release-1.2.6/TV-Atlas-1.2.6-win-x64.exe`（418,788,471 bytes，SHA-256 `0AC03649…D77E9`），旧产物全部保留；已发布 GitHub Release `v1.2.6`（release id `487915766`，资产 id `901184585`）；细节见 [releases/v1.2.6.md](releases/v1.2.6.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
+## 阶段十一：1.2.7 — 内置短语包扩充到 825 条（已发布 GitHub Release v1.2.7）
+
+- 动因：1.2.6 内置短语包只有 155 条，用户要求“继续扩充”，把高频套话覆盖到更多节目场景，同时保持旧版本产物不变。
+- 改动：
+  - `dictionary/phrases.jsonl` 155 → **825 条**（新增 670：ja +266 / ko +193 / en +211；最终 ja 327 / ko 244 / en 254）；覆盖寒暄/客套/致谢/道歉/指令回应/日常问答/新闻播报套话/天气灾害/YouTube 订阅点赞与结束语/广告前后衔接/体育娱乐反应等；全部自写整理，不含版权字幕语料。
+  - `FUZZY_MAX_CANDIDATES` 240 → **600**，候选池变大后避免长句近似命中被截断；无语言提示的全表近似未命中实测 500 次约 1ms，性能可忽略。
+  - `tools/build-dictionary-pack.js` 头部注释改为通用 `# TV Atlas 内置短语包`；新增 1 条扩充包抽样 + 长句 1 字差异 `layer=fuzzy` 命中测试。
+  - 版本升 1.2.7，三平台 artifactName 更新，`.gitignore` 加 `release-1.2.7/`；1.2.0–1.2.6 产物全部保留。
+- 验证：单测 47/47；短语包校验 `entries=825 duplicates=0 invalid=0`（ja 327 / ko 244 / en 254）；真实 SenseVoice + `hy-mt2-1.8b` e2e 用新增条目组成的日/韩/英音频：**最终句全部短语包精确命中**（英文 requests=0；日 requests=3、韩 requests=2 均为 early 草稿预览调用），最终结果日文 2003/4618/6952ms、韩文 1696/4492/6967ms、英文 1599/3984/6153/8644ms；Windows 1.2.7 便携包干净 profile 探针通过（`version=1.2.7`、双引擎 ready、`phrases=825, fuzzyCandidates=824, glossary=0`、设置页显示“短语包 825 条”）。
+- 产物：`release-1.2.7/TV-Atlas-1.2.7-win-x64.exe`（418,796,562 bytes，SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`），旧产物全部保留；已发布 GitHub Release `v1.2.7`；细节见 [releases/v1.2.7.md](releases/v1.2.7.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 ## 后续路线
 
 | 优先级 | 方向 | 说明 |
@@ -130,10 +140,10 @@
 | 中 | 发布与多平台 | 1.2.2 已发布 GitHub Release；1.2.3/1.2.4 验收后决定是否创建 Release 并上传本地测试包，按需补齐 Linux/macOS 构建（字幕仍仅 Windows） |
 | 中 | 多平台字幕 | Linux（PipeWire/PulseAudio monitor）与 macOS（ScreenCaptureKit/BlackHole）音频采集与模型分发 |
 | 低 | HLS 预播放缓存 | 仅针对自有 HLS 播放器的可选延迟 1–2s 预翻译模式 |
-| 低 | 翻译缓存增强 | 1.2.4 完成 SQLite 默认 + 内存 LRU + 可选 Redis、命中统计与清空；1.2.6 完成内置短语包 + 术语表 + 短句近似匹配；后续可评估命中统计导出、短语包在线更新、按频道维度清理（语义向量匹配暂不采用以免误命中） |
+| 低 | 翻译缓存增强 | 1.2.4 完成 SQLite 默认 + 内存 LRU + 可选 Redis、命中统计与清空；1.2.6 完成内置短语包 + 术语表 + 短句近似匹配；1.2.7 内置短语包扩充到 825 条；后续可评估命中统计导出、短语包在线更新、按频道维度清理（语义向量匹配暂不采用以免误命中） |
 | 低 | 字幕导出 / 双语切换 | SRT 导出、仅中文/仅原文模式、字号/位置可调 |
 
-> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）、1.2.4（类 Redis 持久化 KV 翻译缓存）、1.2.5（草稿预览 + 句末投机翻译）为 Windows x64 本地测试构建；1.2.6（内置短语包 + 术语表）已发布 GitHub Release `v1.2.6`，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md)、[releases/v1.2.5.md](releases/v1.2.5.md)、[releases/v1.2.6.md](releases/v1.2.6.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）、1.2.4（类 Redis 持久化 KV 翻译缓存）、1.2.5（草稿预览 + 句末投机翻译）为 Windows x64 本地测试构建；1.2.6（内置短语包 + 术语表）与 1.2.7（内置短语包扩充到 825 条）已发布 GitHub Release `v1.2.6`、`v1.2.7`，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md)、[releases/v1.2.5.md](releases/v1.2.5.md)、[releases/v1.2.6.md](releases/v1.2.6.md)、[releases/v1.2.7.md](releases/v1.2.7.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
 ## 版本兼容与数据
 

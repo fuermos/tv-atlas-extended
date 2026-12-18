@@ -25,7 +25,7 @@ const MAX_PACK_ENTRIES = 20000
 const FUZZY_MAX_CHARS = 24
 const FUZZY_MIN_SIMILARITY = 0.94
 const FUZZY_MAX_LENGTH_DELTA = 2
-const FUZZY_MAX_CANDIDATES = 240
+const FUZZY_MAX_CANDIDATES = 600
 const PLACEHOLDER_PATTERN = /⟦\s*G(\d+)\s*⟧/gi
 // ASR often duplicates a syllable in fast speech ("시청해해주셔서"). Collapsing
 // runs of the same Hangul/kana character recovers the intended line without

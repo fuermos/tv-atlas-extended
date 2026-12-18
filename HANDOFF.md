@@ -1,6 +1,6 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-18（1.2.6 已完成并发布 GitHub Release v1.2.6：内置短语包 + 术语表 + 短句近似/重复音合并匹配，Windows 便携包探针通过）
+最后更新：2026-12-18（1.2.7 已完成并发布 GitHub Release v1.2.7：内置短语包扩充到 825 条，ja 327 / ko 244 / en 254；候选上限 240→600；Windows 便携包与真实 ASR e2e 验证通过）
 
 ## 0. 每轮迭代约定（必须执行）
 
@@ -9,7 +9,32 @@
 - 旧版本产物与旧 Release 不覆盖、不删除；新版本使用新的 `release-x.y.z/` 目录与新的 artifactName。
 - 文档与提交中不得出现个人 API Key、内网翻译地址、Gitea 凭据或带个人配置的 `state.json`。
 
-### 本轮迭代：1.2.6（内置短语包 / 术语表 / 短句近似匹配，翻译链路本地优先）— 已完成并发布 GitHub Release v1.2.6
+### 本轮迭代：1.2.7（内置短语包扩充到 825 条，候选上限 600）— 已完成并发布 GitHub Release v1.2.7
+
+- 需求：用户在 1.2.6 后说“好的继续扩充”，把内置短语包从 155 条扩到约 800+ 条并交付新版本，旧版本保留。
+- 实现：
+  1. `dictionary/phrases.jsonl`：155 → **825 条**（新增 670 条：ja +266 / ko +193 / en +211；最终分布 **ja 327 / ko 244 / en 254**）。新增类别：寒暄/客套/致谢/道歉/指令回应/日常问答/新闻播报套话/天气灾害/YouTube 订阅点赞与结束语/广告前后衔接/体育娱乐反应；均自写整理，不含版权字幕语料，文件头写明 1.2.7 数量分布。
+  2. `translation-dictionary.js`：`FUZZY_MAX_CANDIDATES` 240 → **600**（候选池变大后避免长句近似命中被截断；无语言提示的全表近似未命中实测 500 次约 1ms，性能无感）。
+  3. `tools/build-dictionary-pack.js`：输出头注释改为通用 `# TV Atlas 内置短语包`（不再写死版本号），`--check` 仍校验重复/非法/语言分布。
+  4. `tests/translation-dictionary.test.js`：新增“扩充包抽样”测试（`みなさんこんにちは`→大家好、`それでは始めましょう`→那么开始吧、`수고하셨습니다`→辛苦了、`오늘은 여기까지입니다`→今天就到这里、`thanks for joining us`→感谢收看、`welcome back to the show`→欢迎回到节目；以及长句 1 字差异 `最後までご覧いただきありがとございました` 经 `layer=fuzzy` score≈0.952 命中“感谢您看到最后”）。
+  5. 版本升 1.2.7，三平台 artifactName 更新为 `TV-Atlas-1.2.7-*`，`.gitignore` 加 `release-1.2.7/`；1.2.0–1.2.6 目录与产物一律保留。
+- 验证：
+  - 单测 **47/47 PASS**（原 46 + 新增 1 条扩充包抽样/长句近似测试）。
+  - 短语包校验：`entries=825 duplicates=0 invalid=0`，`{ja:327, ko:244, en:254}`；运行时字典统计 `phrases=825, fuzzy=824, glossary=0, invalid=0`。
+  - 真实 SenseVoice + LM Studio `hy-mt2-1.8b` e2e（新生成 `pack_ja.wav` / `pack_ko.wav` / `pack_en.wav`，句子全部取自 1.2.7 新增条目）：
+    - 日文（3 句）：**最终句全部 `dictionary hit layer=exact`**（`みなさんこんにちは`→大家好、`それでは始めましょう`→那么开始吧、`今日はここまでです`→今天就到这里），最终结果 2003 / 4618 / 6952ms；requests=3 均为 early 草稿预览（ASR 不稳定前缀）调用，未影响最终句。
+    - 韩文（3 句）：**最终句全部 `dictionary hit layer=exact`**（`수고하셨습니다`→辛苦了、`오늘은 여기까지입니다`→今天就到这里、`다음 시간에 만나요`→下期见），最终结果 1696 / 4492 / 6967ms；requests=2 均为草稿预览。
+    - 英文（4 句）：**final 全命中、requests=0**（`hello everyone`→大家好、`welcome back to the show`→欢迎回到节目、`thanks for joining us`→感谢收看、`see you in the next video`→下个视频见），最终结果 1599 / 3984 / 6153 / 8644ms。
+    - 证据摘要：`release-1.2.7/verify/e2e-127-summary.txt`。
+  - 便携 exe 干净 profile 探针：exit=0；`version=1.2.7`；SenseVoice + Whisper 双引擎 ready；`previewMode=early`、`cacheBackend=sqlite`、`dictionaryEnabled=true`；`cacheStats.dictionary` = `phrases:825, glossary:0, fuzzyCandidates:824, lastError:""`；弹窗复选框默认勾选，设置页缓存状态显示“短语包 825 条 · 命中 0（精确 0）”；截图与日志 `release-1.2.7/verify/win-1.2.7-portable-probe.png(.log)`。
+- 产物：`release-1.2.7/TV-Atlas-1.2.7-win-x64.exe`，418,796,562 bytes，SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`。
+- 发布：GitHub Release `v1.2.7`（见下“发布记录”）。
+- 遗留：
+  - 近似阈值仍为 0.94（未下调）；草稿预览阶段（early）因 ASR 前缀与包内条目不一致，仍可能调用 LLM 生成短暂草稿字幕，最终句以短语包/缓存为准。
+  - 内置包仍以高频套话为主，新闻正文长句走 LLM；术语表默认无内置文件。
+  - 未构建 Linux/macOS 1.2.7（1.2.0 多平台包保持现状）。
+
+### 1.2.6（内置短语包 / 术语表 / 短句近似匹配，翻译链路本地优先）— 已完成并发布 GitHub Release v1.2.6
 
 - 需求：用户在 1.2.5 之后问“能不能通过现有开源的一些翻译字典技术提高翻译效率”。调研结论（详细表格见 `docs/wiki/02-technology-options.md` 第 6 节）：
   - **采用**：自制精确短语包（只读内置 JSONL + 用户可放 `<dataDir>/dictionary/*.jsonl`）、术语表 Glossaries 占位符保护、短句规范化近似匹配（TM 思路的最小化实现）、短语包构建/校验工具。

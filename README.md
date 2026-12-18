@@ -8,8 +8,9 @@
 
 - **多平台桌面端**：同一套 Electron 代码支持 Windows、Linux、macOS 构建；无边框窗口、系统托盘、全局媒体键、深浅色主题与窗口状态记忆。
 - **Docker Web 版**：`node:20-slim` 镜像，一条 `docker compose up -d --build` 即可在浏览器访问；与桌面端共享频道抓取/缓存核心 `server/core.js`。
-- **实时简体中文字幕（1.2.6，Windows 桌面版）**
-  - **内置短语包 + 术语表（1.2.6）**：新增只读内置短语包（`dictionary/phrases.jsonl`，155 条自写高频寒暄/开场/结束套话，日 61 / 韩 51 / 英 43）与术语表占位符保护。翻译链路变为 **短语包 → 本地 KV 缓存 → LLM**：命中即在本地返回，不产生请求；支持精确匹配、ASR 语言判错时的唯一源匹配、重复音折叠（`시청해해주셔서` → `시청해주셔서`）与 ≤24 字符短句的近似匹配（相似度 ≥0.94），长句永不做模糊。设置里可开关，缓存状态会显示“短语包 N 条 · 命中 X（精确 A / 近似 B）· 术语 N 条”。用户也可把自己的短语/术语 JSONL 放进 `<用户数据目录>/dictionary/`。实测真实 SenseVoice + `hy-mt2-1.8b`：日文样例 **0 次翻译请求**、三句全部本地命中，最终结果 1340/3767/6978ms；韩语样例首条译文 1273ms、仅 1 次（被丢弃的）请求。
+- **实时简体中文字幕（1.2.7，Windows 桌面版）**
+  - **内置短语包扩充到 825 条（1.2.7）**：`dictionary/phrases.jsonl` 从 155 条增加到 **825 条**自写高频口语/播报套话（日 327 / 韩 244 / 英 254），覆盖寒暄、客套、致谢道歉、指令回应、日常问答、新闻播报、天气灾害、YouTube 订阅点赞与结束语、广告衔接、体育娱乐反应等；短句近似匹配候选上限 240→600。实测真实 SenseVoice + `hy-mt2-1.8b`：新增条目组成的日/韩/英测试音频**最终句全部短语包精确命中**（英文 0 请求；日/韩草稿预览阶段仍有少量模型请求，最终句不请求）。
+  - **内置短语包 + 术语表（1.2.6）**：只读内置短语包与术语表占位符保护。翻译链路变为 **短语包 → 本地 KV 缓存 → LLM**：命中即在本地返回，不产生请求；支持精确匹配、ASR 语言判错时的唯一源匹配、重复音折叠（`시청해해주셔서` → `시청해주셔서`）与 ≤24 字符短句的近似匹配（相似度 ≥0.94），长句永不做模糊。设置里可开关，缓存状态会显示“短语包 N 条 · 命中 X（精确 A / 近似 B）· 术语 N 条”。用户也可把自己的短语/术语 JSONL 放进 `<用户数据目录>/dictionary/`。
   - **尽早草稿预览 + 句末投机翻译（1.2.5）**：针对韩语/日语等无标点连续语音，部分翻译在已有闭合分句时仍优先翻分句；没有标点时默认 `previewMode=early`，对稳定前缀中 ≥4 个 CJK 单位先发起一次草稿预览译文（每个 utterance 最多一次，句末最终译文覆盖修正；英文等拉丁文本不做早草稿，避免半句乱猜），设置里可切回 `clause` 完整分句模式。句末发起 SenseVoice 最终解码的同时并行发起投机翻译，最终文本与候选规范化一致则直接复用。实测真实 SenseVoice + `hy-mt2-1.8b`：日文首条译文 4485→1690ms（-62%）、韩语 4000→1374ms（-66%），最终译文与 1.2.4 保持一致。提前收句静音门槛调整为 256ms（保留 3.4s 句长上限）。
   - **持久化类 Redis KV 翻译缓存（1.2.4）**：默认使用 Electron 内置 `node:sqlite` 将成功译文落盘到本机 `translation-cache.sqlite`（重启应用后仍可命中），与 512 条内存 LRU 组成双层缓存；缓存 key 含接口地址、模型、目标语言、提示词版本与归一化原文（`v2|zh-Hans|p1|...`），换模型/改接口自动隔离；默认 30 天 TTL、最多 5 万条、50MB（按最近命中 LRU 清理）；设置里可切换“仅内存（不落盘）”或“Redis 共享”（填写 `redis://` / `rediss://`，失败自动回退本地 SQLite），并可查看命中统计和“清空翻译缓存”。只缓存成功且非空的译文。真实 SenseVoice + `hy-mt2-1.8b` e2e：首轮 2 次请求，重启新引擎实例再播同一音频 **0 次翻译请求、2 条 SQLite 命中**。
   - **完整分句翻译 + 提前收句 + 翻译缓存（1.2.3）**：部分翻译只取稳定前缀中已闭合的完整分句（逗号/分号/冒号/句内句末标点），不再发送末尾未闭合半句；SenseVoice 部分结果在已有 ≥224ms 静音且文本以句末标点结束时提前收句，静音收句 340→280ms、部分解码间隔 360→280ms；新增应用内 512 条 LRU 翻译结果缓存（1.2.4 起扩展为持久化双层缓存）。真实 SenseVoice + `hy-mt2-1.8b` 英文 7.15s 样例翻译请求 7→2 次、日文 5→3 次。
@@ -73,7 +74,7 @@ npm install
 
 ```powershell
 npm run dist
-# 生成 dist\TV-Atlas-1.2.6-win-x64.exe（便携单文件）
+# 生成 dist\TV-Atlas-1.2.7-win-x64.exe（便携单文件）
 ```
 
 构建配置会把 `subtitle-whisper-worker.js`、`subtitle-sensevoice-worker.js` 与 `node_modules` 解包到 `resources/app.asar.unpacked`，并把 `whisper/models` 与 `sensevoice/models/sense-voice` 分别放入 `resources/whisper/models`、`resources/sensevoice/models/sense-voice`。`dist/`、`test-shots/`、`whisper/models/` 与 `sensevoice/models/` 均不提交到仓库。
@@ -87,7 +88,7 @@ npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux
 
 当前实时字幕仅在 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 桌面端与 Web 版不显示字幕按钮。Linux / macOS 包沿用统一 `extraResources` 配置，仍附带 Whisper 与 SenseVoice 模型文件，便于后续跨平台字幕复用，但 1.2.0 不会在非 Windows 平台启动字幕引擎。
 
-当前源码版本为 1.2.6（源码在 GitHub `main`；已发布 GitHub Release [`v1.2.6`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.6)，下载 [`TV-Atlas-1.2.6-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.6/TV-Atlas-1.2.6-win-x64.exe)，本地保留在 `release-1.2.6/TV-Atlas-1.2.6-win-x64.exe`）。1.2.5 本地测试构建保留在 `release-1.2.5/`，1.2.4 保留在 `release-1.2.4/`，1.2.3 保留在 `release-1.2.3/`，1.2.1 保留在 `release-1.2.1/`；1.2.2 已发布 GitHub Release `v1.2.2`（Windows 测试包，本地保留在 `release-1.2.2/`）；1.2.0 四平台发布包与 1.1.3 历史包保持不变：
+当前源码版本为 1.2.7（源码在 GitHub `main`；已发布 GitHub Release [`v1.2.7`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.7)，下载 [`TV-Atlas-1.2.7-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.7/TV-Atlas-1.2.7-win-x64.exe)，本地保留在 `release-1.2.7/TV-Atlas-1.2.7-win-x64.exe`）。1.2.6 已发布 GitHub Release `v1.2.6`（本地保留在 `release-1.2.6/`）；1.2.5 本地测试构建保留在 `release-1.2.5/`，1.2.4 保留在 `release-1.2.4/`，1.2.3 保留在 `release-1.2.3/`，1.2.1 保留在 `release-1.2.1/`；1.2.2 已发布 GitHub Release `v1.2.2`（Windows 测试包，本地保留在 `release-1.2.2/`）；1.2.0 四平台发布包与 1.1.3 历史包保持不变：
 
 1.2.0 发布包（未签名，四平台）：
 
@@ -118,7 +119,7 @@ login-preload.js              YouTube 登录窗口的隐私/UA 伪装脚本
 subtitle.js                   字幕引擎：配置校验、VAD、双引擎调度、LocalAgreement、流式翻译
 translation-cache-store.js    翻译缓存：内存 LRU + SQLite 持久化 KV + 可选 Redis（1.2.4+）
 translation-dictionary.js     内置短语包 / 术语表 / 短句近似匹配，命中即本地返回（1.2.6+）
-dictionary/phrases.jsonl      内置短语包（自整理 MIT，ja/ko/en 高频套话）
+dictionary/phrases.jsonl      内置短语包（自整理 MIT，825 条 ja/ko/en 高频套话，1.2.7）
 tools/build-dictionary-pack.js 短语包构建与校验工具（TSV/JSONL → JSONL）
 subtitle-sensevoice-worker.js SenseVoice 子进程：sherpa-onnx int8 增量/最终解码（1.2.0+）
 subtitle-whisper-worker.js     Whisper 子进程：本地 ONNX 模型加载、语言检测、整句转写
