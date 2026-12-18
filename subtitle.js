@@ -26,7 +26,7 @@ const SENSE_LANGUAGES = new Set(['auto', 'zh', 'en', 'ja', 'ko', 'yue'])
 const TAIL_OVERLAP_FRAMES = 5 // ~160 ms overlap when a long utterance is cut by length
 const MUSIC_LABEL = '音乐'
 const PARTIAL_SUPERSEDE_MIN_AGE_MS = 120
-const EARLY_FINALIZE_MIN_SILENCE_MS = 224
+const EARLY_FINALIZE_MIN_SILENCE_MS = 256
 const CLAUSE_PREVIEW_FALLBACK_TOKENS = 12
 const CLAUSE_PREVIEW_FALLBACK_CJK = 24
 const TRANSLATION_CACHE_LIMIT = DEFAULT_MEMORY_LIMIT
@@ -37,6 +37,10 @@ const TRANSLATION_PROMPT_VERSION = 1
 
 const REALTIME_VAD = {
   preRollFrames: 4,
+  // 1.2.5 A/B: cutting continuous speech at 2.8s shortened final latency but
+  // split long Japanese sentences mid-clause and lost context in translation.
+  // Keep the 3.4s safety cap; early draft preview now provides the perceived
+  // speedup and pause-based early finalize is kept slightly more conservative.
   maxUtteranceMs: 3400,
   silenceEndMs: 280,
   minSpeechMs: 180,
@@ -58,7 +62,8 @@ const DEFAULT_SUBTITLE_CONFIG = {
   showOriginal: true,
   engine: 'auto',
   cacheBackend: 'sqlite',
-  redisUrl: ''
+  redisUrl: '',
+  previewMode: 'early'
 }
 
 const ENGINE_LABELS = {
@@ -112,8 +117,12 @@ function sanitizeSubtitleConfig(input, base) {
       redisUrl = ''
     }
   }
+  const requestedPreview = typeof source.previewMode === 'string' ? source.previewMode.trim().toLowerCase() : ''
+  const previewMode = requestedPreview === 'early' || requestedPreview === 'clause'
+    ? requestedPreview
+    : (fallback.previewMode === 'clause' ? 'clause' : 'early')
 
-  return { baseUrl, apiKey, model, sourceLanguage, showOriginal, engine, cacheBackend, redisUrl }
+  return { baseUrl, apiKey, model, sourceLanguage, showOriginal, engine, cacheBackend, redisUrl, previewMode }
 }
 
 function isMostlyChinese(text) {
@@ -388,6 +397,46 @@ function shouldEarlyFinalizePartial(committedText, currentText, silenceMs) {
   if ((Number(silenceMs) || 0) < EARLY_FINALIZE_MIN_SILENCE_MS) return false
   return endsWithSentencePunctuation(committedText) || endsWithSentencePunctuation(currentText)
 }
+
+// 1.2.5 preview policy:
+//   - A closed clause (comma/colon/internal sentence end) is always preferred
+//     and marked as a regular preview (draft=false).
+//   - In "early" mode (default), an unpunctuated LocalAgreement committed
+//     prefix (already confirmed by two partial decodes) is translated as a
+//     draft as soon as it has enough words/characters, so Korean/Japanese
+//     continuous speech gets a caption long before the sentence ends. The
+//     final result replaces the draft, and incremental gating still avoids
+//     re-translating every one-character growth.
+//   - In "clause" mode the 1.2.4 behavior is preserved.
+// Early drafts are for unpunctuated CJK speech (Korean/Japanese, where
+// SenseVoice partials rarely contain commas before the sentence ends).
+// Latin/English unpunctuated fragments often make a translation model guess
+// the rest of the phrase ("And presented him with." -> "把他带了过来"), so
+// English keeps the closed-clause policy from 1.2.4.
+function isUsefulEarlyDraftSource(text) {
+  const value = String(text || '').trim()
+  if (!value) return false
+  return countPreviewUnits(value).cjk >= 4
+}
+
+function previewTranslationSourceFor(text, config) {
+  const value = String(text || '').trim()
+  if (!value) return { source: '', draft: false }
+  const clause = previewTranslationSource(value)
+  if (clause) return { source: clause, draft: false }
+  const mode = config && config.previewMode === 'clause' ? 'clause' : 'early'
+  if (mode === 'early' && isUsefulEarlyDraftSource(value)) {
+    return { source: value, draft: true }
+  }
+  return { source: '', draft: false }
+}
+
+function canReuseSpeculativeTranslation(source, finalText, translation) {
+  const left = normalizeComparableSource(source)
+  const right = normalizeComparableSource(finalText)
+  return Boolean(left && right && left === right && String(translation || '').trim())
+}
+
 
 function translationCacheKey(config, text) {
   const normalized = normalizeComparableSource(text)
@@ -985,6 +1034,7 @@ function createSubtitleEngine(options) {
         utt.translateController = null
       }
       utt.translationInFlight = false
+      cleanupSpeculativeTranslation(utt)
     }
     utterances = new Map()
     whisperQueue = []
@@ -1014,6 +1064,7 @@ function createSubtitleEngine(options) {
       translatingSource: '',
       partialTranslation: '',
       partialDone: false,
+      partialDraft: false,
       partialTranslateStartedAt: 0,
       partialFailedSource: '',
       partialCacheSeq: 0,
@@ -1025,6 +1076,7 @@ function createSubtitleEngine(options) {
       finalTranslationStarted: false,
       finalDone: false,
       finalText: '',
+      speculative: null,
       durationMs: 0,
       musicPreview: false,
       musicMode: false,
@@ -1069,6 +1121,7 @@ function createSubtitleEngine(options) {
     if (!utt || utt.discarded) return
     utt.discarded = true
     utt.finalDone = true
+    cleanupSpeculativeTranslation(utt)
     if (utt.translateController) {
       try { utt.translateController.abort() } catch (error) { /* ignore */ }
       utt.translateController = null
@@ -1107,6 +1160,7 @@ function createSubtitleEngine(options) {
     if (!active || utt.epoch !== sessionId || utt.finalDone) return
     utt.finalDone = true
     utt.finalRequested = true
+    cleanupSpeculativeTranslation(utt)
     if (utt.translateController) {
       try { utt.translateController.abort() } catch (abortError) { /* ignore */ }
       utt.translateController = null
@@ -1136,6 +1190,7 @@ function createSubtitleEngine(options) {
   function finishUtteranceResult(utt, original, translation, translated, error) {
     if (utt.finalDone) return
     utt.finalDone = true
+    cleanupSpeculativeTranslation(utt)
     if (utt.translateController) {
       try { utt.translateController.abort() } catch (abortError) { /* ignore */ }
       utt.translateController = null
@@ -1155,12 +1210,77 @@ function createSubtitleEngine(options) {
     utterances.delete(utt.id)
   }
 
+  function cleanupSpeculativeTranslation(utt) {
+    if (!utt || !utt.speculative) return
+    const spec = utt.speculative
+    spec.aborted = true
+    if (spec.controller) {
+      try { spec.controller.abort() } catch (error) { /* ignore */ }
+      spec.controller = null
+    }
+    utt.speculative = null
+  }
+
   function abortPartialTranslation(utt) {
     if (utt.translateController) {
       try { utt.translateController.abort() } catch (error) { /* ignore */ }
       utt.translateController = null
     }
     utt.translationInFlight = false
+  }
+
+  // Start translating the latest partial hypothesis while the final SenseVoice
+  // decode is still running. If the final transcript matches this hypothesis
+  // (ignoring whitespace/punctuation), finalize reuses the translation without
+  // waiting for a second request; otherwise it aborts and translates the final.
+  function startSpeculativeTranslation(utt) {
+    if (!utt || utt.finalDone || utt.discarded || utt.musicMode || utt.musicPreview) return
+    const config = sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG)
+    const candidate = String(utt.lastHypothesis || utt.committedText || '').trim()
+    if (!candidate || !isUsefulPreviewSource(candidate)) return
+    if (isChinesePassThrough(candidate, utt.language, config)) return
+    if (utt.partialDone && utt.partialTranslation &&
+        canReuseSpeculativeTranslation(utt.translatingSource, candidate, utt.partialTranslation)) {
+      utt.speculative = {
+        source: candidate,
+        translation: utt.partialTranslation,
+        done: true,
+        error: '',
+        controller: null,
+        startedAt: Date.now(),
+        aborted: false,
+        promise: Promise.resolve(utt.partialTranslation)
+      }
+      return
+    }
+    const controller = new AbortController()
+    const startedAt = Date.now()
+    const spec = {
+      source: candidate,
+      translation: '',
+      done: false,
+      error: '',
+      controller,
+      startedAt,
+      aborted: false,
+      promise: null
+    }
+    spec.promise = translateStreamWithQwen(candidate, config, previousPair, 15000, { signal: controller.signal })
+      .then(translation => {
+        if (spec.aborted) return ''
+        spec.translation = translation
+        spec.done = true
+        log(`translate speculative ok total=${Date.now() - startedAt}ms model=${config.model} chars=${candidate.length}`)
+        return translation
+      })
+      .catch(error => {
+        if (error && error.name === 'AbortError') return ''
+        spec.error = String((error && error.message) || error)
+        spec.done = true
+        log('translate speculative failed: ' + spec.error)
+        return ''
+      })
+    utt.speculative = spec
   }
 
   async function maybeStartPartialTranslation(utt) {
@@ -1180,11 +1300,21 @@ function createSubtitleEngine(options) {
       return
     }
 
-    // Partial translation only sees clauses that already closed with
-    // punctuation (or a long unpunctuated fallback), so the model does not
-    // translate a half-finished phrase like "The tribal chieftain called for".
-    const source = previewTranslationSource(committed)
+    // 1.2.5: in early mode (default), also translate an unpunctuated
+    // LocalAgreement committed prefix as a draft so continuous Korean/
+    // Japanese speech gets captions before the sentence ends. In clause mode
+    // only already-closed clauses (or the long fallback) are sent.
+    const preview = previewTranslationSourceFor(committed, config)
+    const source = preview.source
+    const isDraft = preview.draft
     if (!source || !isUsefulPreviewSource(source)) return
+
+    // At most one early draft per utterance: it removes the initial wait for
+    // Korean/Japanese, while repeated half-prefix drafts caused wrong guesses
+    // and flicker (2.8s A/B produced ~10 translation requests for 7s of
+    // speech). Once a draft has started, further unpunctuated draft updates
+    // wait for the final translation (a closed clause still upgrades).
+    if (isDraft && utt.partialDraft && utt.translatingSource && utt.translatingSource !== source) return
 
     const cacheKey = translationCacheKey(config, source)
     const lookupSeq = (utt.partialCacheSeq || 0) + 1
@@ -1197,23 +1327,25 @@ function createSubtitleEngine(options) {
     }
     if (utt.partialCacheSeq !== lookupSeq || !active || utt.epoch !== sessionId ||
         utt.finalRequested || utt.finalDone || utt.musicMode) return
-    const latestPreview = previewTranslationSource(utt.committedText)
-    if (latestPreview !== source) {
-      if (latestPreview && isUsefulPreviewSource(latestPreview)) void maybeStartPartialTranslation(utt)
+    const latestPreview = previewTranslationSourceFor(utt.committedText, config)
+    if (latestPreview.source !== source) {
+      if (latestPreview.source && isUsefulPreviewSource(latestPreview.source)) void maybeStartPartialTranslation(utt)
       return
     }
     const cached = cachedEntry && cachedEntry.translation ? cachedEntry.translation : ''
     if (cached) {
       if (utt.translationInFlight) abortPartialTranslation(utt)
-      const alreadySame = utt.translatingSource === source && utt.partialDone && utt.partialTranslation === cached
+      const alreadySame = utt.translatingSource === source && utt.partialDone &&
+        utt.partialTranslation === cached && utt.partialDraft === isDraft
       utt.translatingSource = source
       utt.partialTranslation = cached
       utt.partialDone = true
+      utt.partialDraft = isDraft
       utt.partialFailedSource = ''
       utt.partialTranslateStartedAt = Date.now()
-      if (!alreadySame) log(`translate partial cache hit chars=${source.length} layer=${cachedEntry.layer} model=${config.model}`)
+      if (!alreadySame) log(`translate partial cache hit mode=${isDraft ? 'draft' : 'clause'} chars=${source.length} layer=${cachedEntry.layer} model=${config.model}`)
       if (cached !== utt.lastEmittedTranslation) {
-        emitTranslation(utt, cached, { translated: false, done: false })
+        emitTranslation(utt, cached, { translated: false, done: false, provisional: Boolean(isDraft) })
       }
       return
     }
@@ -1237,6 +1369,7 @@ function createSubtitleEngine(options) {
     utt.translationInFlight = true
     utt.translatingSource = source
     utt.partialDone = false
+    utt.partialDraft = isDraft
     utt.partialFailedSource = ''
     utt.partialTranslateStartedAt = Date.now()
     const controller = new AbortController()
@@ -1254,7 +1387,7 @@ function createSubtitleEngine(options) {
         const now = Date.now()
         if (now - lastEmitAt >= 60 && accumulated !== utt.lastEmittedTranslation) {
           lastEmitAt = now
-          emitTranslation(utt, accumulated, { translated: false, done: false })
+          emitTranslation(utt, accumulated, { translated: false, done: false, provisional: Boolean(isDraft) })
         }
       }
     }).then(translation => {
@@ -1264,22 +1397,23 @@ function createSubtitleEngine(options) {
         .catch(error => log('translate partial cache store failed: ' + ((error && error.message) || error)))
       utt.partialTranslation = translation
       utt.partialDone = true
+      utt.partialDraft = isDraft
       if (translation !== utt.lastEmittedTranslation) {
-        emitTranslation(utt, translation, { translated: false, done: false })
+        emitTranslation(utt, translation, { translated: false, done: false, provisional: Boolean(isDraft) })
       }
-      log(`translate partial ok total=${Date.now() - startedAt}ms first=${firstAt ? firstAt - startedAt : 0}ms model=${config.model} chars=${source.length}`)
+      log(`translate partial ok mode=${isDraft ? 'draft' : 'clause'} total=${Date.now() - startedAt}ms first=${firstAt ? firstAt - startedAt : 0}ms model=${config.model} chars=${source.length}`)
     }).catch(error => {
       if (error && error.name === 'AbortError') return
       if (controller.signal.aborted || utt.translateController !== controller) return
       if (!active || utt.epoch !== sessionId || utt.finalRequested || utt.finalDone) return
       utt.partialFailedSource = source
-      log('translate partial failed: ' + ((error && error.message) || error))
+      log(`translate partial failed mode=${isDraft ? 'draft' : 'clause'}: ` + ((error && error.message) || error))
     }).finally(() => {
       if (utt.translateController === controller) {
         utt.translateController = null
         utt.translationInFlight = false
       }
-      const nextPreview = previewTranslationSource(utt.committedText)
+      const nextPreview = previewTranslationSourceFor(utt.committedText, config).source
       if (active && utt.epoch === sessionId && !utt.finalRequested && !utt.finalDone &&
           utt.committedText.length >= 2 && nextPreview && nextPreview !== utt.translatingSource) {
         setTimeout(() => {
@@ -1329,6 +1463,31 @@ function createSubtitleEngine(options) {
       finishUtteranceResult(utt, text, cachedFinal, true, '')
       return
     }
+
+    // If a speculative translation was started when the utterance ended and
+    // the final ASR text matches its source (ignoring punctuation/whitespace),
+    // reuse it and avoid a second final translation request.
+    const speculative = utt.speculative
+    if (speculative && normalizeComparableSource(speculative.source) === normalizeComparableSource(text)) {
+      if (!speculative.done && speculative.promise) {
+        try { await speculative.promise } catch (error) { /* handled below */ }
+      }
+      if (!active || utt.epoch !== sessionId || utt.finalDone || utt.discarded) return
+      const specTranslation = speculative.done ? speculative.translation : ''
+      if (canReuseSpeculativeTranslation(speculative.source, text, specTranslation)) {
+        void translationCacheStore.store(finalCacheKey, specTranslation, translationCacheMeta(config, text), config)
+          .catch(error => log('translate final cache store failed: ' + ((error && error.message) || error)))
+        previousPair = { source: text, translation: specTranslation }
+        lastSource = text
+        log(`translate final speculative reused total=${Date.now() - speculative.startedAt}ms model=${config.model} chars=${text.length}`)
+        finishUtteranceResult(utt, text, specTranslation, true, '')
+        return
+      }
+    }
+    // No speculative reuse possible (different text or failed request):
+    // cancel the in-flight speculative request so it cannot compete with the
+    // authoritative final translation request.
+    cleanupSpeculativeTranslation(utt)
 
     // If the stable partial prefix already covered this exact final text
     // (ignoring punctuation/whitespace differences), reuse its finished
@@ -1575,6 +1734,7 @@ function createSubtitleEngine(options) {
     log(`utterance ${Math.round(totalMs)}ms speech=${Math.round(speechMs)}ms samples=${pcm.length} engine=${utt.engine}`)
     if (utt.engine === 'sensevoice') {
       abortPartialTranslation(utt)
+      startSpeculativeTranslation(utt)
       requestSlot(slots.sensevoice, 'decode', { pcm, partial: false }, 30000)
         .then(result => handleSenseFinal(utt, result))
         .catch(error => {
@@ -1788,6 +1948,10 @@ module.exports = {
   canReusePartialTranslation,
   extractCompleteClauseSource,
   previewTranslationSource,
+  previewTranslationSourceFor,
+  isUsefulEarlyDraftSource,
+  canReuseSpeculativeTranslation,
+  REALTIME_VAD,
   endsWithSentencePunctuation,
   shouldEarlyFinalizePartial,
   createTranslationCache,

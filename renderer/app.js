@@ -35,6 +35,7 @@
     subtitleBaseUrl: $('subtitleBaseUrl'), subtitleModel: $('subtitleModel'),
     subtitleApiKey: $('subtitleApiKey'), subtitleLanguage: $('subtitleLanguage'),
     subtitleShowOriginal: $('subtitleShowOriginal'), subtitleEngineState: $('subtitleEngineState'),
+    subtitlePreviewMode: $('subtitlePreviewMode'),
     subtitleCacheBackend: $('subtitleCacheBackend'), subtitleRedisUrl: $('subtitleRedisUrl'),
     subtitleCacheState: $('subtitleCacheState'), subtitleCacheClearBtn: $('subtitleCacheClearBtn'),
     subtitleTestResult: $('subtitleTestResult'), subtitleTestBtn: $('subtitleTestBtn'),
@@ -1154,7 +1155,7 @@
   let subtitleActiveLineId = ''
   let subtitleLineSeq = 0
   let subtitleEngine = { available: false, loading: true, ready: false, error: '', active: false, engine: '', model: '' }
-  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', showOriginal: true, engine: 'auto' }
+  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early' }
 
   function canUseSubtitles() {
     return typeof TA.subtitleStartCapture === 'function' &&
@@ -1630,6 +1631,11 @@
       const hasEngine = Array.from(el.subtitleEngine.options).some(option => option.value === engine)
       el.subtitleEngine.value = hasEngine ? engine : 'auto'
     }
+    if (el.subtitlePreviewMode) {
+      const previewMode = subtitleConfig.previewMode || 'early'
+      const hasMode = Array.from(el.subtitlePreviewMode.options).some(option => option.value === previewMode)
+      el.subtitlePreviewMode.value = hasMode ? previewMode : 'early'
+    }
     el.subtitleShowOriginal.checked = subtitleConfig.showOriginal !== false
     if (el.subtitleCacheBackend) {
       const backend = subtitleConfig.cacheBackend || 'sqlite'
@@ -1732,6 +1738,7 @@
       sourceLanguage: el.subtitleLanguage.value,
       engine: el.subtitleEngine ? el.subtitleEngine.value : 'auto',
       showOriginal: el.subtitleShowOriginal.checked,
+      previewMode: el.subtitlePreviewMode ? el.subtitlePreviewMode.value : 'early',
       cacheBackend: el.subtitleCacheBackend ? el.subtitleCacheBackend.value : 'sqlite',
       redisUrl: el.subtitleRedisUrl ? el.subtitleRedisUrl.value.trim() : ''
     }

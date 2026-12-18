@@ -32,14 +32,14 @@
 
 Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与渲染层的地球仪/频道/播放功能，不包含桌面端的 YouTube 登录窗口和实时字幕。
 
-## 2. 实时字幕数据流（1.2.4）
+## 2. 实时字幕数据流（1.2.5）
 
 1. **音频采集（渲染层）**
    - `getDisplayMedia({ video: true, audio: true })`，主进程 `setDisplayMediaRequestHandler` 在 Windows 上返回系统 `loopback` 音频源。
    - 丢弃视频轨，`AudioContext({ sampleRate: 16000 })` + `ScriptProcessor(4096)` 转 16 kHz 单声道 PCM（Int16），经 `TA.subtitleAudio(buffer)` 发到主进程。
 2. **分帧与 VAD（主进程 `subtitle.js`）**
    - 32 ms 帧（512 samples），带 RMS 能量阈值和自适应噪声底；预卷帧保证句首辅音不丢。
-   - 实时模式（SenseVoice）：`preRollFrames=4`、`minSpeechMs=180`、`silenceEndMs=280`（1.2.3 由 340 收紧）、`maxUtteranceMs=3400`；超长句切断时保留最后 ~160 ms 重叠帧并继续下一句。
+   - 实时模式（SenseVoice）：`preRollFrames=4`、`minSpeechMs=180`、`silenceEndMs=280`（1.2.3 由 340 收紧）、`maxUtteranceMs=3400`（1.2.5 实测 2800ms 会截断长句丢上下文，保留 3400ms）；超长句切断时保留最后 ~160 ms（5 帧）重叠帧并继续下一句。
    - 准确模式（Whisper）：`preRollFrames=7`、`silenceEndMs=600`、`maxUtteranceMs=5200`，沿用 1.1.3 的整句切分。
 3. **增量识别（SenseVoice 子进程）**
    - 一句开始后，累计语音 ≥ `minPartialMs=420ms` 且距上次请求 ≥ `partialIntervalMs=280ms`（1.2.3 由 360 收紧）时，把当前整句前缀（含预卷）发给子进程做 `partial` 解码。
@@ -47,12 +47,13 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
    - **纯音乐识别（1.2.1）**：`event === BGM` 且文本为空 / 噪声 / 极短碎片（如 `The.`、`我.`、`。`）时判定为纯音乐，不送入翻译；连续两次部分命中可提前显示“音乐”预览并停止该句后续部分解码，句末最终解码仍会兜底（若恢复出完整人声则按正常语音处理）。`event` 为 BGM 但带完整人声句子时仍正常识别翻译，避免把“带背景音乐的人声”误判为纯音乐。
    - Whisper 准确档：Whisper 转写后用 SenseVoice 子进程对同一段 PCM 做事件/短文本分类；纯音乐同样只输出“音乐”且不触发翻译。
    - **LocalAgreement**：把当前部分假设与上一次假设取最长公共前缀，英文按单词边界截断，得到只增不减的 `committedText`（稳定前缀）。两个相邻假设一致的部分才送入翻译，降低识别抖动。1.2.3 修复 SenseVoice 给每个 partial 自动补句末标点导致的假句号滞留：若新 agreement 恰为 `committedText` 去掉末尾句末标点的结果，则将 `committedText` 收缩到 agreement，允许前缀继续增长。
-   - **句末提前收句（1.2.3）**：SenseVoice 部分结果到达时，若当前静音已达 `EARLY_FINALIZE_MIN_SILENCE_MS=224ms`（7 帧）且 `committedText` 或当前 partial 以句末标点 `.!?。！？…` 结束，则立即触发 `finishUtterance(state, false)` 做最终解码（日志 `sense early finalize`），不等满 `silenceEndMs=280ms` 或 3.4s 切句；无静音门槛的版本实测会误切，故保留 224ms 门槛。
-   - 句末静音/超长触发 `partial:false` 最终解码；最终文本覆盖显示并触发最终翻译。
+   - **句末提前收句（1.2.3；1.2.5 门槛调至 256ms）**：SenseVoice 部分结果到达时，若当前静音已达 `EARLY_FINALIZE_MIN_SILENCE_MS=256ms`（8 帧）且 `committedText` 或当前 partial 以句末标点 `.!?。！？…` 结束，则立即触发 `finishUtterance(state, false)` 做最终解码（日志 `sense early finalize`），不等满 `silenceEndMs=280ms` 或 3.4s 切句；1.2.3 的 224ms 门槛在 1.2.5 异步翻译负载下实测会误切日文短句，故调至 256ms；无静音门槛的版本实测会误切，故保留静音门槛。
+   - 句末静音/超长触发 `partial:false` 最终解码；**发起最终解码前先调用 `startSpeculativeTranslation`**，用 `lastHypothesis || committedText` 并行发起投机翻译（1.2.5）；最终文本与 speculative 候选规范化一致时在 `finalizeUtteranceTextAsync` 中直接复用其译文（`translate final speculative reused`），否则取消并走常规最终翻译；最终文本覆盖显示。
    - 中文/粤语：部分文本若已是中文，直接作为译文预览/最终译文，不调用翻译接口。
 4. **流式翻译（主进程 → OpenAI 兼容接口）**
    - 请求 `/chat/completions`：`stream:true`、`temperature:0`、`max_tokens:140`、`chat_template_kwargs:{enable_thinking:false}`，系统提示要求“只翻译当前内容、不脑补后半句、只输出简体中文”，并携带上一句原文/译文作为上下文。
    - SSE 逐行解析 `data:`，`choices[0].delta.content` 累加后清洗（去代码块/前缀/包裹引号），节流 ~60ms 发送增量译文事件；`lastEmittedTranslation` 避免流式回调与 Promise 完成时重复发送相同译文。
+   - **尽早草稿预览（1.2.5）**：`previewMode`（默认 `early` / 可选 `clause`）。`previewTranslationSourceFor(text, config)` 先调用 `previewTranslationSource` 取闭合分句（有闭合分句时始终优先且 `draft:false`）；`early` 模式下若没有闭合分句、且稳定前缀 `isUsefulEarlyDraftSource`（CJK/假名/谚文单位 ≥4），返回 `{source: 稳定前缀, draft: true}` 发一次草稿预览译文；英文等拉丁文本不做早期草稿。每个 utterance **最多一个早期草稿**（`partialDraft` 标记），避免长句期间反复重译闪烁；闭合分句仍可正常升级覆盖。部分翻译事件 payload 增加 `provisional`，日志 `translate partial ok mode=draft|clause`；草稿译文同样写入持久化缓存。`clause` 模式保持 1.2.4 的完整分句行为。
    - **完整分句部分翻译（1.2.3）**：`previewTranslationSource` 先调用 `extractCompleteClauseSource` 从稳定前缀提取已经闭合的分句（分隔符 `, ， 、 ; ； : ： . ! ? 。 ！ ？ …`；英文标点要求后接空白/引号/结尾，CJK/全角直接成立，忽略数字小数点）作为部分翻译原文。**位于整段 `committedText` 末尾的句末标点不作为分句边界**（SenseVoice 会给每个 partial 自动补句号，避免翻译未说完的半句）；内部已闭合分句（如 `Hello everyone,`）正常送译；没有标点的长句仅在 ≥12 英文/数字词或 ≥24 CJK 单位时兜底整段预览翻译；其余情况等待句末最终翻译。
    - **部分翻译门控（1.2.2）**：英文首次至少 2 词（或 ≥8 字符），非 ASCII 文本中 CJK/假名/谚文至少 4 个单位；后续稳定前缀仅在新增 ≥2 个英文/数字词或 ≥3 个 CJK 单位时才重译（标点/空白/单个词增量跳过）；未达门槛时保留上次已翻译前缀，等待累计增长。中文/粤语直通路径不受门控影响。
    - **流式卡顿替换（1.2.2）**：旧部分请求在途且已有可见译文（`partialTranslation` 非空）、新稳定前缀达到门槛且旧请求已启动 ≥120ms 时，立即 `abort` 旧请求并发起最新前缀请求；旧回调通过 `AbortSignal` + controller 身份校验，避免晚到译文回写覆盖新译文。同一前缀失败后会记录 `partialFailedSource`，前缀增长前不重复刷失败请求。
@@ -64,7 +65,7 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
      - **异步查询与生命周期**：`maybeStartPartialTranslation` 与 `finalizeUtteranceTextAsync` 异步查缓存，并带 `finalRequested` / `partialCacheSeq` / 会话 epoch 等校验，丢弃或切换会话后旧查询不会回写；最终翻译用 `finalTranslationStarted` 防重复启动；`resetSession` 不清缓存；`stop()` 关闭 SQLite/Redis 连接；`clearTranslationCache()` 清空三层并重置统计，SQLite 执行 `VACUUM` + `wal_checkpoint(TRUNCATE)` 收缩文件。缓存命中分别记录 `translate partial cache hit ... layer=...` / `translate final cache hit ... layer=...`。
      - 隐私边界：SQLite 文件含识别原文与译文；设置里提供“清空翻译缓存”与“仅内存（不落盘）”切换。`node:sqlite` 在开发用 Node 22/24 会输出 ExperimentalWarning，属正常现象；缓存仅在 Electron 主进程访问，无跨进程写竞争。
    - **关于真正的 LLM KV cache**：由 LM Studio/llama.cpp 服务端管理，OpenAI 兼容接口不能直接控制；系统提示词与上下文格式保持固定前缀便于服务端自行复用；应用层结果缓存（内存+SQLite/Redis）等价实现“同样内容不二次请求翻译”，两者互补。
-   - **句末最终翻译（1.2.2/1.2.3）**：最终解码时先检查中文直通与最终缓存，再用 `canReusePartialTranslation` 比较规范化文本（忽略大小写/空白/标点）；若已完成的稳定前缀（`partialDone=true`）与最终文本一致则直接复用译文并更新 `previousPair`，否则取消未完成的部分翻译并发起最终翻译。说明：真正的 LLM KV cache 由 LM Studio/llama.cpp 服务端管理，OpenAI 兼容接口不能直接控制；系统提示词保持稳定前缀便于服务端复用，应用层结果缓存等价实现相同内容不二次请求。
+   - **句末最终翻译（1.2.2/1.2.3/1.2.5）**：最终解码时先检查中文直通与最终缓存；缓存未命中后检查并行 speculative 候选——`normalizeComparableSource(speculative.source) === normalizeComparableSource(finalText)` 时等待其完成并经 `canReuseSpeculativeTranslation` 校验后复用，写最终缓存与 `previousPair`（日志 `translate final speculative reused`）；不匹配/失败则 `cleanupSpeculativeTranslation` abort 并继续；然后用 `canReusePartialTranslation` 比较规范化文本（忽略大小写/空白/标点）；若已完成的稳定前缀（`partialDone=true`）与最终文本一致则直接复用译文并更新 `previousPair`，否则取消未完成的部分翻译并发起最终翻译。说明：真正的 LLM KV cache 由 LM Studio/llama.cpp 服务端管理，OpenAI 兼容接口不能直接控制；系统提示词保持稳定前缀便于服务端复用，应用层结果缓存等价实现相同内容不二次请求。
    - 兼容不回 SSE 的 OpenAI 兼容实现（若响应 `application/json` 则直接取 `message.content`）。
    - **噪声行清理（1.2.2）**：SenseVoice/Whisper 最终判为噪声、语音过短、请求失败或队列溢出的句子由 `discardUtterance` 中止翻译并发送 `subtitle-result {id, discard:true, final:false}`，渲染层按 id 移除临时字幕行，避免残留 `翻译中…`。
 5. **渲染层滚动字幕带**
@@ -92,18 +93,19 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 | --- | --- | --- |
 | `subtitle-status` | `{available, loading, ready, error, active, engine, model, worker, language, engines}` | 任一引擎加载/失败/启动/停止时广播 |
 | `subtitle-original` | `{id, original, stableOriginal, language, final, music?, ts}` | 部分或最终原文（带行 id）；纯音乐预览带 `music: true` |
-| `subtitle-translation` | `{id, translation, translated, done, error, music?, ts}` | 流式增量译文 |
+| `subtitle-translation` | `{id, translation, translated, done, error, music?, provisional?, ts}` | 流式增量译文；1.2.5 起部分/草稿译文带 `provisional` |
 | `subtitle-result` | `{id, original, translation, translated, error, language, final, music?, ts}` 或 `{id, discard:true, final:false, ts}` | 一句最终结果；纯音乐结果 `music: true`、原文/译文均为“音乐”；`discard:true` 表示丢弃噪声/失败行，渲染层移除对应字幕行 |
 
 ### 配置项（`DEFAULT_SUBTITLE_CONFIG`）
 
-`{ baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '', model: 'qwen3-4b-instruct-2507', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', cacheBackend: 'sqlite', redisUrl: '' }`
+`{ baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '', model: 'qwen3-4b-instruct-2507', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early', cacheBackend: 'sqlite', redisUrl: '' }`
 
 - `engine`: `auto` | `realtime` | `accurate`，1.2.0 新增。
 - `sourceLanguage`: 支持 `auto` 与 20+ 语言代码（1.2.0 增加 `yue` 粤语）。
+- `previewMode`: `early`（默认，尽早草稿预览：闭合分句优先，无标点 CJK 稳定前缀 ≥4 字发一次草稿）| `clause`（仅完整分句，1.2.4 行为），1.2.5 新增；旧配置缺省补 `early`，非法值回退 `early`。
 - `cacheBackend`: `sqlite`（默认，本地持久化）| `memory`（仅内存不落盘）| `redis`（共享 Redis，失败回退内存+SQLite），1.2.4 新增。
 - `redisUrl`: 可空；非空时必须为 `redis:` 或 `rediss:` 地址，仅 Redis 模式使用，不写日志，1.2.4 新增。
-- `sanitizeSubtitleConfig` 校验协议（http/https）、长度、语言代码、引擎枚举、缓存后端的枚举与 Redis URL 协议，防止非法配置；旧 `state.json` 缺省字段自动补齐为 `sqlite` / 空字符串。
+- `sanitizeSubtitleConfig` 校验协议（http/https）、长度、语言代码、引擎枚举、预览模式枚举、缓存后端的枚举与 Redis URL 协议，防止非法配置；旧 `state.json` 缺省字段自动补齐为 `previewMode: 'early'`、`cacheBackend: 'sqlite'` / 空字符串。
 
 ## 4. 为什么两个 ASR 引擎用独立子进程
 

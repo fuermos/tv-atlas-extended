@@ -11,6 +11,12 @@ const {
   canReusePartialTranslation,
   extractCompleteClauseSource,
   previewTranslationSource,
+  previewTranslationSourceFor,
+  isUsefulEarlyDraftSource,
+  canReuseSpeculativeTranslation,
+  sanitizeSubtitleConfig,
+  DEFAULT_SUBTITLE_CONFIG,
+  REALTIME_VAD,
   endsWithSentencePunctuation,
   shouldEarlyFinalizePartial,
   createTranslationCache,
@@ -156,9 +162,71 @@ test('endsWithSentencePunctuation requires a meaningful sentence', () => {
 
 test('shouldEarlyFinalizePartial uses stable prefix or terminal punctuation during brief silence', () => {
   assert.equal(shouldEarlyFinalizePartial('The boy.', 'The boy ran', 0), false)
-  assert.equal(shouldEarlyFinalizePartial('The boy.', 'The boy ran', 224), true)
-  assert.equal(shouldEarlyFinalizePartial('The boy ran', 'The boy ran home.', 192), false)
-  assert.equal(shouldEarlyFinalizePartial('The boy ran', 'The boy ran home.', 224), true)
+  assert.equal(shouldEarlyFinalizePartial('The boy.', 'The boy ran', 224), false)
+  assert.equal(shouldEarlyFinalizePartial('The boy.', 'The boy ran', 256), true)
+  assert.equal(shouldEarlyFinalizePartial('The boy ran', 'The boy ran home.', 224), false)
+  assert.equal(shouldEarlyFinalizePartial('The boy ran', 'The boy ran home.', 256), true)
+})
+
+test('early preview translates unpunctuated Korean/Japanese prefixes as drafts; clause mode keeps 1.2.4 gating', () => {
+  const early = { previewMode: 'early' }
+  const clause = { previewMode: 'clause' }
+  assert.deepEqual(previewTranslationSourceFor('', early), { source: '', draft: false })
+  assert.deepEqual(previewTranslationSourceFor('うちの', early), { source: '', draft: false })
+  assert.deepEqual(previewTranslationSourceFor('Hello', early), { source: '', draft: false })
+  const ja = previewTranslationSourceFor('うちの中学', early)
+  assert.equal(ja.draft, true)
+  assert.equal(ja.source, 'うちの中学')
+  assert.deepEqual(previewTranslationSourceFor('うちの中学', clause), { source: '', draft: false })
+  const ko = previewTranslationSourceFor('안녕하세요 여러분', early)
+  assert.equal(ko.draft, true)
+  assert.equal(ko.source, '안녕하세요 여러분')
+  assert.deepEqual(previewTranslationSourceFor('안녕하세요 여러분', clause), { source: '', draft: false })
+  // Closed clauses stay non-draft in both modes.
+  assert.deepEqual(previewTranslationSourceFor('Hello everyone, welcome to the show', early), { source: 'Hello everyone,', draft: false })
+  assert.deepEqual(previewTranslationSourceFor('Hello everyone, welcome to the show', clause), { source: 'Hello everyone,', draft: false })
+  // English/Latin unpunctuated prefixes stay on the 1.2.4 closed-clause
+  // policy (the model tends to guess the rest of half an English phrase).
+  assert.deepEqual(previewTranslationSourceFor('The boy ran.', early), { source: '', draft: false })
+  assert.deepEqual(previewTranslationSourceFor('Hello there everyone', early), { source: '', draft: false })
+  assert.deepEqual(previewTranslationSourceFor('The boy ran.', clause), { source: '', draft: false })
+  assert.equal(isUsefulEarlyDraftSource('うちの中学'), true)
+  assert.equal(isUsefulEarlyDraftSource('안녕하세요'), true)
+  assert.equal(isUsefulEarlyDraftSource('The boy ran'), false)
+  // Terminal Japanese/Korean punctuation may be SenseVoice's automatic
+  // period; early mode still treats the confirmed prefix as a draft.
+  assert.deepEqual(previewTranslationSourceFor('うちの中学は。', early), { source: 'うちの中学は。', draft: true })
+})
+
+test('speculative translation is reused only for the same normalized final text', () => {
+  assert.equal(canReuseSpeculativeTranslation(
+    '50円の学校販売の パン を 買う。',
+    '50円の学校販売のパンを買う。',
+    '买一个售价50日元的学校出售的面包。'
+  ), true)
+  assert.equal(canReuseSpeculativeTranslation(
+    '50円の学校販売のパン',
+    '50円の学校販売のパンを買う。',
+    '买一个售价50日元的学校出售的面包。'
+  ), false)
+  assert.equal(canReuseSpeculativeTranslation('Hello there', 'Hello there!', ''), false)
+  assert.equal(canReuseSpeculativeTranslation('...', '...', '随便'), false)
+})
+
+test('previewMode defaults to early for legacy config and sanitizes invalid values', () => {
+  assert.equal(DEFAULT_SUBTITLE_CONFIG.previewMode, 'early')
+  assert.equal(sanitizeSubtitleConfig({}, DEFAULT_SUBTITLE_CONFIG).previewMode, 'early')
+  assert.equal(sanitizeSubtitleConfig({ previewMode: 'clause' }, DEFAULT_SUBTITLE_CONFIG).previewMode, 'clause')
+  assert.equal(sanitizeSubtitleConfig({ previewMode: 'weird' }, DEFAULT_SUBTITLE_CONFIG).previewMode, 'early')
+  const legacy = Object.assign({}, DEFAULT_SUBTITLE_CONFIG)
+  delete legacy.previewMode
+  assert.equal(sanitizeSubtitleConfig({ model: 'hy-mt2-1.8b' }, legacy).previewMode, 'early')
+})
+
+test('realtime VAD keeps the 3400ms safety cap and 280ms silence endpoint', () => {
+  assert.equal(REALTIME_VAD.maxUtteranceMs, 3400)
+  assert.equal(REALTIME_VAD.silenceEndMs, 280)
+  assert.equal(REALTIME_VAD.partialIntervalMs, 280)
 })
 
 test('translation cache is LRU-bounded and keyed by endpoint/model/normalized text', () => {

@@ -65,7 +65,7 @@
   7. 单测新增 8 条（总 13/13）；真实 hy-mt2 英文 e2e 请求数 10→7，日文 5 次；注入 1000ms 卡顿验证 supersede；音乐集成 7 项回归通过；Windows 1.2.2 便携包干净探针通过，旧产物保留。
 - 产物：`release-1.2.2/TV-Atlas-1.2.2-win-x64.exe`，Windows x64 本地测试构建，源码已推送 GitHub `main` 并发布 GitHub Release `v1.2.2`；细节见 [releases/v1.2.2.md](releases/v1.2.2.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
-## 阶段七：1.2.3 — 完整分句翻译、提前收句与翻译缓存（当前本地测试构建）
+## 阶段七：1.2.3 — 完整分句翻译、提前收句与翻译缓存（本地测试构建）
 
 - 动因：1.2.2 把英文 7.15s 样例请求压到 7 次，但仍会翻译未说完的半句并出现 “部落首领呼吁” 之类半句错译；同时用户提出“同样内容不二次翻译”的缓存诉求。
 - 调研与取舍：
@@ -81,7 +81,7 @@
   5. 单测新增 5 条（总 18/18）；真实 SenseVoice + hy-mt2 英文 e2e 请求 7→2、日文 5→3，英文无半句错译；两轮缓存 e2e 首句命中 `translate final cache hit`；音乐/语音 7 项回归 PASS；Windows 1.2.3 便携包干净探针通过，旧产物保留。
 - 产物：`release-1.2.3/TV-Atlas-1.2.3-win-x64.exe`，本地 Windows 测试构建，源码在 GitHub `main`（未发 Release）；细节见 [releases/v1.2.3.md](releases/v1.2.3.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
-## 阶段八：1.2.4 — 持久化类 Redis KV 翻译缓存（当前本地测试构建）
+## 阶段八：1.2.4 — 持久化类 Redis KV 翻译缓存（本地测试构建）
 
 - 动因：用户澄清要的是“类似 Redis 的 KV 缓存”（持久化、重启后仍命中、跨采集会话复用），而不是 LLM 服务端 KV cache；并要求先看 `dlsandy/Transub-Player` 与 GitHub 现有方案再实施。
 - 调研与取舍：
@@ -96,23 +96,34 @@
   4. 单测新增 11 条（总 29/29）；Electron 45 内置 Node 验证重启命中与 ioredis 加载；真实 SenseVoice + `hy-mt2-1.8b` e2e：首轮 2 请求、重启新实例同音频 0 请求且 2 条 SQLite 命中、清空移除 2 条；真实 ioredis 连接关闭端口 127ms 回退本地；Windows 1.2.4 便携包干净探针通过，旧产物保留。
 - 产物：`release-1.2.4/TV-Atlas-1.2.4-win-x64.exe`，本地 Windows 测试构建，源码在 GitHub `main`（未发 Release）；细节见 [releases/v1.2.4.md](releases/v1.2.4.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
+## 阶段九：1.2.5 — 无标点语言尽早草稿预览与句末投机翻译（当前本地测试构建）
+
+- 动因：用户反馈 1.2.4 韩语/日语字幕翻译仍有明显延迟；真实日志 23 个 utterance 中 12 个触达 3.4s 上限、`translate partial ok` 0 次，无标点连续语音无法触发 1.2.3 的“完整分句”预览，首条译文 3.5–4s 才出现。
+- 调研与取舍：
+  - 早期方案“稳定前缀 ≥200ms 才发草稿”被否决：LocalAgreement committed 在连续语音中每 280–330ms 更新一次会重置计时，永不触发；改为闭合分句优先 + CJK ≥4 单位 + **每 utterance 最多一次**草稿。英文等拉丁语言不做早草稿，避免半句诱导模型乱猜。
+  - “更早收句上限 3400→2800ms”经真实 e2e A/B 否决：会截断日文长句、丢失后半句上下文导致译文错误且请求数飙升；保留 `maxUtteranceMs=3400`，将 `EARLY_FINALIZE_MIN_SILENCE_MS` 由 224 调至 256ms，避免异步翻译负载下 224ms 边界竞争误切短句。
+  - 句末投机翻译：ASR 最终解码期间并行翻译最后假设/稳定前缀；最终文本规范化一致才复用，否则取消并走常规最终翻译；取消/丢弃/切会话必须清理。
+  - 设置新增“预览翻译”下拉（尽早预览 / 完整分句），旧配置缺省自动归 `early`。
+- 验证：单测 33/33（新增 4 条预览门控/投机复用/previewMode/参数测试）；音乐/语音集成 7/7；真实 SenseVoice + `hy-mt2-1.8b` e2e：日文首条译文 4485→1690ms（-62%）、最终 4383/7054ms、4 请求（2 draft + 2 speculative 全复用）；韩语首条 4000→1374ms（-66%）、最终 4071/7787/7834ms、6 请求（2 draft + 2 speculative 未复用 + 2 最终），最终译文与 1.2.4 一致；`clause` 与英文回归正常；Windows 1.2.5 便携包干净探针通过（`version=1.2.5`、默认 `previewMode=early`、双引擎 ready），旧产物保留。
+- 产物：`release-1.2.5/TV-Atlas-1.2.5-win-x64.exe`，本地 Windows 测试构建，源码在 GitHub `main`（未发 Release）；细节见 [releases/v1.2.5.md](releases/v1.2.5.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+
 ## 后续路线
 
 | 优先级 | 方向 | 说明 |
 | --- | --- | --- |
-| 中 | 字幕延迟进一步优化 | 可调研原生流式 Zipformer/Paraformer 或部分解码并行化；按日志实测优化 VAD 与节流参数；探索稳定前缀滞后时的尾部复用策略 |
+| 中 | 字幕延迟进一步优化 | 1.2.5 已实现尽早草稿预览 + 句末投机翻译，首条译文降至约 1.4–1.7s；剩余瓶颈为 3.4s 长句上限后的最终解码与最终翻译，可继续调研原生流式 Zipformer/Paraformer、部分解码并行化、语言感知断句与草稿/最终样式区分 |
 | 中 | 更强模型可选档 | 调研 Rumble-2-Flash / FireRedASR2-CTC 作为句末修正或准确档（需先确认 sherpa-onnx-node 绑定支持）；翻译可试 Hy-MT2-7B 以质量优先；完整分句翻译已在 1.2.3 实现 |
 | 中 | 本地翻译模型选项 | 支持 llama.cpp / LM Studio 本地小模型，免外部翻译接口（参考 LiveTranslate）；1.2.2/1.2.3 已针对本机 LM Studio + hy-mt2 优化调度 |
 | 中 | 发布与多平台 | 1.2.2 已发布 GitHub Release；1.2.3/1.2.4 验收后决定是否创建 Release 并上传本地测试包，按需补齐 Linux/macOS 构建（字幕仍仅 Windows） |
 | 中 | 多平台字幕 | Linux（PipeWire/PulseAudio monitor）与 macOS（ScreenCaptureKit/BlackHole）音频采集与模型分发 |
 | 低 | HLS 预播放缓存 | 仅针对自有 HLS 播放器的可选延迟 1–2s 预翻译模式 |
-| 低 | 翻译缓存增强 | 1.2.4 已完成 SQLite 默认 + 内存 LRU + 可选 Redis、命中统计与清空；后续可评估按频道/媒体维度清理、命中详情面板、缓存导出/迁移（语义/模糊匹配暂不采用以免误命中） |
+| 低 | 翻译缓存增强 | 1.2.4 已完成 SQLite 默认 + 内存 LRU + 可选 Redis、命中统计与清空；后续可评估打包累计短语包/常用语预热、按频道/媒体维度清理、缓存导出/迁移（语义/模糊匹配暂不采用以免误命中） |
 | 低 | 字幕导出 / 双语切换 | SRT 导出、仅中文/仅原文模式、字号/位置可调 |
 
-> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）与 1.2.4（类 Redis 持久化 KV 翻译缓存）均为 Windows x64 本地测试构建，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）、1.2.4（类 Redis 持久化 KV 翻译缓存）与 1.2.5（草稿预览 + 句末投机翻译）均为 Windows x64 本地测试构建，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md)、[releases/v1.2.5.md](releases/v1.2.5.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
 ## 版本兼容与数据
 
 - 1.1.3 及更早的产物保留在本机 `dist/`、`release-dist/`，未经用户确认不删除、不覆盖；发布新版本只用新文件名。
-- 配置文件中的旧字幕配置会被 `sanitizeSubtitleConfig` 自动补齐 `engine: 'auto'`、1.2.4 新增 `cacheBackend: 'sqlite'` 与 `redisUrl: ''`，无需手动迁移；旧版无持久化缓存文件，首次启动 1.2.4 自动创建 `translation-cache.sqlite`（或选“仅内存”不落盘）。
+- 配置文件中的旧字幕配置会被 `sanitizeSubtitleConfig` 自动补齐 `engine: 'auto'`、1.2.4 新增 `cacheBackend: 'sqlite'` 与 `redisUrl: ''`、1.2.5 新增 `previewMode: 'early'`，无需手动迁移；旧版无持久化缓存文件，首次启动 1.2.4+ 自动创建 `translation-cache.sqlite`（或选“仅内存”不落盘）。
 - 两个模型均不提交 Git；构建前运行 `npm run model:fetch`。

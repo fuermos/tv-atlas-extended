@@ -1,6 +1,6 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-18（1.2.4 已完成：类 Redis 持久化 KV 翻译缓存：Electron 内置 node:sqlite + 内存 LRU 双层，可选 Redis 后端，清空缓存与命中统计）
+最后更新：2026-12-18（1.2.5 已完成：尽早草稿预览 + 句末投机翻译，Windows 本地测试构建与探针通过）
 
 ## 0. 每轮迭代约定（必须执行）
 
@@ -8,6 +8,25 @@
 - 每轮结束必须同步更新：`HANDOFF.md`、`README.md`、`docs/wiki/` 对应架构/演进/测试文档、新增 `docs/wiki/releases/v<版本>.md`，并在 `docs/wiki/05-iteration-log.md` 追加一条本轮迭代记录（目标、改动、测试、产物、遗留）。
 - 旧版本产物与旧 Release 不覆盖、不删除；新版本使用新的 `release-x.y.z/` 目录与新的 artifactName。
 - 文档与提交中不得出现个人 API Key、内网翻译地址、Gitea 凭据或带个人配置的 `state.json`。
+
+### 本轮迭代：1.2.5（无标点语言延迟优化：尽早草稿预览 / 句末投机翻译，Windows 本地测试构建）— 已完成
+
+- 背景：用户反馈 1.2.4 字幕翻译仍有延迟。读取真实 `subtitle.log` 最近 2 分钟 23 个 utterance：12 个达到 3.4s 上限，`translate partial ok` 0 次；主要收看的韩语/日语连续语音几乎无标点，1.2.3 的“完整分句才预览”不触发，导致字幕约 3.5–4s 才更新。
+- 实际实现：
+  1. **尽早草稿预览**：新增 `previewMode`（默认 `early`，可选 `clause`；旧配置缺省归为 `early`，非法值回退 `early`）。`previewTranslationSourceFor(text, config)` 先取闭合分句（`draft:false`，保持 1.2.4 行为）；无闭合分句时，`early` 模式对 CJK 单位 ≥4 的无标点稳定前缀返回草稿 `{source, draft:true}`，英文等拉丁前缀不做早期草稿（A/B 发现英文半句会诱导模型乱猜）。每个 utterance **最多一个早期草稿**，避免长句期间反复重译闪烁；闭合分句仍可正常升级。部分翻译事件 payload 增加 `provisional: Boolean(isDraft)`，日志 `translate partial ok mode=draft|clause` / `translate partial cache hit mode=...` / `translate partial failed mode=...`；草稿译文同样写入现有 SQLite/Redis KV 缓存。设置 UI 在“源语言”后新增“预览翻译”下拉（`#subtitlePreviewMode`：尽早预览 / 完整分句）。
+  2. **动态收句 A/B 结论（与初始计划不同）**：曾把 `REALTIME_VAD.maxUtteranceMs` 3400→2800 实测，日文首条译文虽变快，但长句从中间截断导致后半句丢失“50円の学校販売の”上下文，译文变成“如果不带的话，需要支付五十日元作为学校费用。”+“买我的面包。”，质量明显差于基线且请求数升至 11。最终**保留 `maxUtteranceMs=3400` 安全上限**，将 `EARLY_FINALIZE_MIN_SILENCE_MS` 由 224 调至 **256ms**（避免异步翻译负载下 224ms 边界竞争把日文“うちの中学は弁当制で。”误切、后续长句再被上限切坏）；`silenceEndMs=280`、`partialIntervalMs=280`、`TAIL_OVERLAP_FRAMES=5` 不变。
+  3. **句末投机翻译**：`finishUtterance` 的 SenseVoice 分支在 `abortPartialTranslation(utt)` 后、发起最终 ASR decode 前调用 `startSpeculativeTranslation(utt)`；候选为 `lastHypothesis || committedText`，需满足 `isUsefulPreviewSource`、非中文直通、非音乐。使用 `translateStreamWithQwen(candidate, ..., 15000, {signal})` 并行请求；若 `partialDone` 且已有译文与候选规范化匹配则直接复用该译文作为 speculative。`finalizeUtteranceTextAsync` 在最终缓存 miss 后比较 `normalizeComparableSource(speculative.source) === normalizeComparableSource(finalText)`：一致则等待 speculative，经 `canReuseSpeculativeTranslation` 验证后复用、写最终缓存、更新 `previousPair`，日志 `translate final speculative reused total=...`；不一致/失败则 `cleanupSpeculativeTranslation` abort 并走常规最终翻译/部分复用。`finishUtteranceResult`、`discardUtterance`、`finishMusicUtterance`、`abortAllTranslations` 均清理 speculative；`createUtterance` 新增 `partialDraft` / `speculative` 字段。日志新增 `translate speculative ok/failed`。
+  4. 版本号升到 1.2.5，输出 `release-1.2.5/`，1.2.4 及旧产物保留不动；同步 Handoff / README / wiki 01–05，新增 `docs/wiki/releases/v1.2.5.md`；构建 Windows 便携包并做干净 profile 探针，提交推送 GitHub `main`。
+- 验证结果：
+  - 单测 `node --test tests/music-classification.test.js tests/translation-scheduling.test.js tests/translation-cache-store.test.js`：**33/33 PASS**（原 29 + 新增 4 条：early/clause 预览门控与 `isUsefulEarlyDraftSource`、投机复用匹配、`previewMode` 默认/sanitize/旧配置回退、`REALTIME_VAD` 参数；提前收句门槛测试改为 256ms：224 false / 256 true）。
+  - 音乐/语音集成回归：**7/7 PASS**（纯音乐 0 翻译、中文直通、带 BGM 人声正常、Whisper 正常）。
+  - 真实 SenseVoice + 本机 LM Studio `hy-mt2-1.8b` e2e（`%TEMP%\tv-translate-bench\e2e-125.js`，100ms 切片送 PCM，分别对比 1.2.4 基线）：
+    - 日文 `test_wavs_ja.wav`（7.2s）：首条译文 **1690ms**（1.2.4 基线 4485ms，**-2795ms / -62%**）；最终结果 **4383 / 7054ms**（基线 4628 / 7205ms）；请求 4 次 = 2 个 draft（`うちの中学`→“我们中学”、`五十円の`→“五十日元。”）+ 2 个 speculative 全部复用（日志 `translate final speculative reused`）；最终译文 `我们中学实行便当制度，如果无法携带便当的话。` / `购买售价50日元的学校出售的面包。`，与基线语义一致。
+    - 韩语 `ko_live.wav`（Edge-TTS 生成 7.8s 连续新闻语音）：首条译文 **1374ms**（1.2.4 基线 4000ms，**-2626ms / -66%**）；最终结果 **4071 / 7787 / 7834ms**（基线 4105 / 7847 / 7898ms）；请求 6 次 = 2 个 draft（“你好啊。”、“这次的消息是。”）+ 2 个 speculative（最终 ASR 文本多出 `겹습니다` / `함께 살펴 보시` 致取消未复用）+ 2 个最终译文；最终译文与基线相同：`大家好，今天我给大家带来一些新的消息。` / `这次的消息内容真的非常令人惊讶，让我们一起看看吧。` + 极小噪声行 `去交。`。
+    - `clause` 模式回归（日文）：请求 2 次、无 draft、最终 4399 / 7093ms，与 1.2.4 行为一致；英文回归：不再产生英文早草稿，最终译文 `部落首领召唤了那个男孩。` / `并给了他50枚金币。`，仅 speculative 因假设与最终文本不一致多 1–2 个并行请求，结果正常。
+  - 便携 exe 干净 profile 探针：exit=0；`version=1.2.5`；双引擎 ready；默认 `previewMode=early`、`cacheBackend=sqlite`；`#subtitlePreviewMode` 存在，选项 `["early","clause"]`，默认选中 `early`；弹窗截图正常；证据 `release-1.2.5/verify/win-1.2.5-portable-probe.{png,png.log}`。
+- 产物：`release-1.2.5/TV-Atlas-1.2.5-win-x64.exe`，418,780,247 bytes，SHA-256 `2A43EDDE8D67DFFCE6DE9E2220FDF8D364498EC2BF1DCA1F3C94E37C21547003`；1.2.4 及更早旧产物均未改动。
+- 状态：本地 Windows 测试构建完成并验证；源码随本轮文档提交推送 GitHub `main`，尚未创建 1.2.5 tag/Release，未构建 Linux/macOS 1.2.5。遗留：韩语/英文 speculative 复用率低于日语（最终文本与最后假设不一致时取消）；后续可评估累计短语包/术语表预热与草稿样式区分。
 
 ### 本轮迭代：1.2.4（持久化类 Redis KV 翻译缓存，Windows 本地测试构建）— 已完成
 
@@ -69,10 +88,19 @@
 
 - 项目目录：`D:\code\omarchy\tv-atlas-win`（Electron 桌面端 + 共享 Web 宿主，上游 `dincercelik/omarchy-tv-atlas`，MIT）。
 - 公开发布：<https://github.com/fuermos/tv-atlas-extended>（唯一远端；内网 Gitea 镜像已于 2026-12-18 删除释放空间，不写入仓库地址/凭据）。
-- 发布标签：`v1.1.3`（历史多平台）、`v1.2.0`（低延迟实时字幕 + 四平台桌面包：Windows x64、Linux x64、macOS x64、macOS arm64）、`v1.2.2`（hy-mt2 翻译调度优化，Windows x64 测试包）；**1.2.1**（纯音乐识别）、**1.2.3**（句末提前收句 + 完整分句翻译 + 翻译缓存）与 **1.2.4**（持久化类 Redis KV 翻译缓存）源码在 GitHub `main`，当前仅有本地 Windows x64 测试构建，尚未创建 tag/Release。
-- 版本策略：旧版本产物与 1.1.3 四个平台包、1.2.0 四个平台包、1.2.2 Windows 测试包保留在 `dist/`、`release-dist/`、`release-1.2.0/`、`release-1.2.2/` 与旧 Release，**不要删除或覆盖**；新版本使用新文件名与新输出目录（1.2.1 → `release-1.2.1/`，1.2.2 → `release-1.2.2/`，1.2.3 → `release-1.2.3/`，1.2.4 → `release-1.2.4/`，均已加入 `.gitignore`）。
+- 发布标签：`v1.1.3`（历史多平台）、`v1.2.0`（低延迟实时字幕 + 四平台桌面包：Windows x64、Linux x64、macOS x64、macOS arm64）、`v1.2.2`（hy-mt2 翻译调度优化，Windows x64 测试包）；**1.2.1**（纯音乐识别）、**1.2.3**（句末提前收句 + 完整分句翻译 + 翻译缓存）、**1.2.4**（持久化类 Redis KV 翻译缓存）与 **1.2.5**（尽早草稿预览 + 句末投机翻译）源码在 GitHub `main`，当前仅有本地 Windows x64 测试构建，尚未创建 tag/Release。
+- 版本策略：旧版本产物与 1.1.3 四个平台包、1.2.0 四个平台包、1.2.2 Windows 测试包保留在 `dist/`、`release-dist/`、`release-1.2.0/`、`release-1.2.2/` 与旧 Release，**不要删除或覆盖**；新版本使用新文件名与新输出目录（1.2.1 → `release-1.2.1/`，1.2.2 → `release-1.2.2/`，1.2.3 → `release-1.2.3/`，1.2.4 → `release-1.2.4/`，1.2.5 → `release-1.2.5/`，均已加入 `.gitignore`）。
 
 ## 2. 版本记录
+
+### 1.2.5（2026-12-18，Windows 本地测试构建）
+
+- 需求：用户反馈 1.2.4 韩语/日语无标点连续语音翻译仍有明显延迟；要求尽早出预览、减少等待，并实测验证。
+- 排查：1.2.4 日志 23 个 utterance 中 12 个触达 3.4s 上限，`translate partial ok` 0 次；无标点语言不触发“完整分句”预览，首条译文约 3.5–4s 才出现。
+- 实现：`previewMode`（默认 `early` / 可选 `clause`）与 `previewTranslationSourceFor` / `isUsefulEarlyDraftSource`——闭合分句优先，CJK ≥4 单位的无标点稳定前缀发一次早期草稿（每 utterance 最多一次，英文不早草稿），事件带 `provisional`，草稿写缓存；`EARLY_FINALIZE_MIN_SILENCE_MS=256`、保留 `maxUtteranceMs=3400`（实测 2800 截断长句丢上下文被否决）；句末 `startSpeculativeTranslation` 与 ASR 最终解码并行，`canReuseSpeculativeTranslation` 匹配则复用（`translate final speculative reused`），不一致/失败清理取消；设置弹窗新增“预览翻译”。
+- 验证：单测 33/33；音乐/语音集成 7/7；真实 SenseVoice + `hy-mt2-1.8b` e2e：日文首译文 4485→1690ms（-62%）、最终 4383/7054ms、4 请求（2 draft + 2 speculative 全复用）；韩语首译文 4000→1374ms（-66%）、最终 4071/7787/7834ms、6 请求（2 draft + 2 speculative 未复用 + 2 最终），最终译文与 1.2.4 一致；`clause` 与英文回归正常；便携 exe 探针 exit=0 / `version=1.2.5` / 双引擎 ready / 默认 `previewMode=early` / 预览下拉选项 `early,clause`。
+- 产物：`release-1.2.5/TV-Atlas-1.2.5-win-x64.exe`，418,780,247 bytes，SHA-256 `2A43EDDE8D67DFFCE6DE9E2220FDF8D364498EC2BF1DCA1F3C94E37C21547003`；旧产物未改动。
+- 文档：`docs/wiki/releases/v1.2.5.md`、`docs/wiki/05-iteration-log.md`、01/02/03/04/wiki README、README、HANDOFF 已同步。
 
 ### 1.2.4（2026-12-18，Windows 本地测试构建）
 
@@ -155,6 +183,9 @@
 10. **完整分句翻译不能信任末尾自动句号**：SenseVoice 部分解码每个结果末尾都会带句号；连续两次相同 partial 会让 LocalAgreement 把句号写入 `committedText`。1.2.3 的分句预览忽略“整段末尾的句末标点”，只把内部闭合分句或逗号/分号/冒号纳入部分翻译，句末交给最终解码；同时清理相同 partial 滞留在 `committedText` 的尾部自动句号。
 11. **提前收句需要静音门槛**：仅凭句末标点提前收句会被部分解码自动句号误触发（实测 64ms 门槛会把一句切成三段、并出现误识别）；加入 ≥224ms 静音门槛后既保留提前收句，又不误切；实时 VAD 静音收句 280ms、部分间隔 280ms。
 12. **翻译 KV 缓存取舍**：真正的 LLM KV cache 由推理服务端管理，OpenAI 兼容接口无法直接读写；应用层用 512 条 LRU 结果缓存（`baseUrl + model + 归一化原文`）消除相同内容二次请求。key 不含上一句上下文，换取循环/重复台词更高命中率；temperature=0 下同一句译文基本稳定，代价是不同上下文中的代词可能有细微差异。
+13. **无标点语言尽早预览要限制频率**：早期草稿不设“稳定 ≥200ms”时间门槛——LocalAgreement committed 在连续语音中每 280–330ms 更新一次，会在更新前重置计时导致永不触发；改为“闭合分句优先 + CJK 单位 ≥4 + 每个 utterance 最多一次早期草稿”。英文等拉丁语言不做早期草稿（半句会诱导模型乱猜）；草稿译文带 `provisional` 并写入缓存，最终结果覆盖修正。
+14. **3800ms/2800ms 上限降低被实测否决**：把 `maxUtteranceMs` 从 3400 降到 2800 会把日文长句从中间截断、丢失后半句上下文产生错误译文且重译请求飙升；保留 3400ms 安全上限，把提前收句静音门槛从 224 调到 256ms 避免异步负载下误切，首条译文延迟由草稿预览与句末投机翻译共同降低。
+15. **句末投机翻译要与部分翻译、取消、会话生命周期一致**：最终 ASR decode 与 speculative 翻译并行；最终文本与 speculative 候选规范化一致才复用，不一致/异常/丢弃/切会话必须 abort 并清理，避免旧请求回写 `previousPair` 或缓存；取消后走原有最终缓存→部分复用→最终翻译链路。
 
 ## 4. 本地开发/构建/测试
 
@@ -163,7 +194,7 @@ cd D:\code\omarchy\tv-atlas-win
 npm install
 npm run model:fetch        # 下载 Whisper base + SenseVoice int8 到本地（Git 忽略）
 npm start                  # 开发模式
-npm run dist               # 默认输出 dist\TV-Atlas-1.2.3-win-x64.exe
+npm run dist               # 默认输出 dist\TV-Atlas-1.2.5-win-x64.exe
 ```
 
 本次 1.2.0 发布实际构建命令（输出到独立目录，保留旧产物）：
@@ -258,7 +289,11 @@ $env:TV_ATLAS_QUIT_AFTER_SHOT='1'
 ## 5. 已知限制与下一步
 
 - 1.2.1 纯音乐边界：主要覆盖 BGM + 空/噪声/极短文本；极少数音乐若被模型幻觉出完整长句可能仍按语音处理；带 BGM 的极短人声回复（≤1 个 CJK 或 ≤3 个拉丁字母，如 `OK.`）可能被当作“音乐”。后续如需更稳可评估 Silero VAD/专用音乐分类器（会增加模型与子进程）。
-- 1.2.1 / 1.2.2 / 1.2.3 / 1.2.4 均仅本地构建了 Windows 版；1.2.2 源码已推送并发布 GitHub Release `v1.2.2`；1.2.1、1.2.3、1.2.4 源码在 GitHub `main`，尚未创建 tag/Release；内网 Gitea 仓库已删除；待用户验收后决定是否为 1.2.3/1.2.4 发 Release 以及是否补 Linux/macOS 包。
+- 1.2.1 / 1.2.2 / 1.2.3 / 1.2.4 / 1.2.5 均仅本地构建了 Windows 版；1.2.2 源码已推送并发布 GitHub Release `v1.2.2`；1.2.1、1.2.3、1.2.4、1.2.5 源码在 GitHub `main`，尚未创建 tag/Release；内网 Gitea 仓库已删除；待用户验收后决定是否为后续版本发 Release 以及是否补 Linux/macOS 包。
+- 1.2.5 翻译边界：
+  - 默认 `previewMode=early` 下，韩语/日语等无标点 CJK 语音会在稳定前缀 ≥4 单位时先上屏一条草稿译文（每 utterance 最多一次），句末最终译文覆盖；英文等拉丁文本仍只在闭合分句/句末翻译。
+  - `maxUtteranceMs` 保持 3400ms（未采纳 2800ms，实测会截断长句丢上下文）；提前收句静音门槛 256ms；3.4s 切句仍可能在连续长句中间截断并保留 160ms 重叠。
+  - 句末 speculative 翻译在 ASR 最终解码期间并行发起；最终文本与候选规范化一致才复用（日语样例 2/2 命中）；韩语/英文因最终文本与最后假设不一致会取消投机请求并走常规最终翻译（不影响最终译文，但多 1–2 次并行请求）；最终延迟的剩余瓶颈为 ASR 句末解码与最终/投机翻译串行等待。
 - 1.2.3 / 1.2.4 翻译与缓存边界：
   - 完整分句模式在无逗号/分号/冒号的连续长句上不发送部分译文，只等句末或 3.4s 切句的最终翻译（用部分预览换取译文自然度；长句 ≥12 英文/数字词或 ≥24 CJK 单位有兜底预览）；中文/粤语直通不受影响。
   - 提前收句需要当前已有 ≥224ms 静音且稳定前缀或当前部分文本以句末标点结尾；若说话人中途停顿不足 224ms 不会提前切句；超过 224ms 的自然停顿可能被当作句末（与 280ms 静音收句一致）。
@@ -273,7 +308,7 @@ $env:TV_ATLAS_QUIT_AFTER_SHOT='1'
 - 模型升级调研结论（尚未实施）：当前 `sherpa-onnx-node@2.0.4` 未暴露 Qwen3-ASR / Rumble-2-Flash / FireRedASR2-CTC 配置，直接替换需升级或补绑定；翻译已按本机 Hy-MT2-1.8B Q4_K_M 实测调优，识别准确档可评估 Rumble-2-Flash int8（618MB）或 FireRedASR2-CTC（740MB）做句末修正。
 - 部分解码短前缀可能短暂误识别，最终结果会修正；长句 3.4s 切分（160ms 重叠）。
 - 实时字幕仅 Windows；Linux/macOS 1.2.0 桌面包已构建并发布，但不启用字幕引擎。若后续要做跨平台字幕，需分别处理音频采集（PipeWire/PulseAudio monitor、ScreenCaptureKit/BlackHole）、目标平台 `onnxruntime-node`/`sherpa-onnx` 二进制打包与 `subtitleAvailable` 平台判断。
-- 可继续优化方向：部分解码节流、原生流式模型对比、本地 llama.cpp 翻译选项、HLS 预延迟缓存、字幕导出；1.2.4 已完成跨重启持久化缓存（SQLite 默认 + 可选 Redis），后续可评估缓存命中详情面板、模糊/语义匹配（需防误命中）与按频道清理。
+- 可继续优化方向：部分解码节流、原生流式模型对比、本地 llama.cpp 翻译选项、HLS 预延迟缓存、字幕导出；1.2.4 已完成跨重启持久化缓存（SQLite 默认 + 可选 Redis），1.2.5 已完成尽早草稿与句末投机翻译；后续可评估累计短语包/常用语预热（打包常用语言高频短语与术语表）、草稿/最终字幕样式区分与按频道清理缓存。
 - 发布大文件上传经验：GitHub 直传在高带宽下可能被重置，使用 `curl --limit-rate 8M -H "Expect:" --http1.1 -4` 可成功；token 从仓库外本机文件读取，禁止入库/写入文档。
 
 ## 6. 安全与数据注意事项

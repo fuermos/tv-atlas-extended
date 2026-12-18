@@ -67,7 +67,19 @@
   - 引擎实例 1（首轮）：翻译请求 **2 次**；最终译文 `部落首领召唤了那个男孩。` / `并给了他50枚金币。`；`stats`: `writes=2, misses=2, sqlite.entries=2`。
   - 关闭引擎 1、在同一 `dataDir` 新建引擎实例 2（模拟应用重启）重播同一 wav：**翻译请求 0 次**；两句均从 `sqlite` 命中并输出相同译文；`stats`: `hits.sqlite=2, misses=0, writes=0`；日志 `translate final cache hit chars=40 layer=sqlite` / `chars=41 layer=sqlite`。
   - `clearTranslationCache()` 返回 `{sqliteRemoved:2, redisRemoved:0}`，清空后 `sqlite.entries=0`、`memoryEntries=0`、统计归零。
-- 打包验证：`npx electron-builder --win portable --x64 --config.directories.output=release-1.2.4`；便携 exe 干净 profile 探针 exit=0；`version=1.2.4`；`available=true`、`ready=true`、SenseVoice/Whisper 均 ready；默认 `cacheBackend=sqlite`、`redisUrl=""`；字幕弹窗新增控件存在且渲染正常（缓存模式 3 选项、Redis 输入、状态文本、清空按钮），状态文本 `SQLite 本地持久化 · 内存 0 条 · 磁盘 0 条...`；第二次探针调用 `subtitleClearCache()` 与点击清空按钮均成功返回并显示“已清空翻译缓存”；证据 `release-1.2.4/verify/win-1.2.4-portable-probe.{png,log}`。
+- 打包验证：`npx electron-builder --win portable --x64 --config.directories.output=release-1.2.4`；便携 exe 干净 profile 探针 exit=0；`version=1.2.4`；`available=true`、`ready=true`、SenseVoice/Whisper 均 ready；默认 `cacheBackend=sqlite`、`redisUrl=""`；字幕弹窗新增控件存在且渲染正常（缓存模式 3 选项、Redis 输入、状态文本、清空按钮），状态文本 `SQLite 本地持久化 · 内存 0 条 · 磁盘 0 条...`；第二次探针调用 `subtitleClearCache()` 与点击清空按钮均成功返回并显示“已清空翻译缓存”；证据 `release-1.2.4/verify/win-1.2.4-portable-probe.{png,png.log}`。
+
+### 1.2.5 尽早草稿预览 / 句末投机翻译测试结果（2026-12-18）
+
+- 单元测试：`node --test tests/music-classification.test.js tests/translation-scheduling.test.js tests/translation-cache-store.test.js`，**33/33 通过**（原 29 条全部回归 + 新增 4 条：early/clause 预览门控与 `isUsefulEarlyDraftSource`（韩/日可用、英文不早草稿、闭合分句非 draft、日语末尾标点可 draft）、投机复用 `canReuseSpeculativeTranslation` 匹配、`previewMode` 默认/sanitize/旧配置回退、`REALTIME_VAD` 参数 3400/280/280；提前收句门槛测试改为 256ms：224 false / 256 true）。
+- 音乐/语音集成回归（`%TEMP%\tv-music-probe\integration.js`，SenseVoice + Whisper + mock 翻译）：7/7 PASS（纯音乐 0 翻译、中文直通、带 BGM 人声正常、Whisper 正常）。
+- 真实 SenseVoice + 本机 LM Studio `hy-mt2-1.8b` e2e（`%TEMP%\tv-translate-bench\e2e-125.js`，100ms 切片送 PCM，本地 HTTP 代理记录请求与事件；与 1.2.4 同测试桩基线对比）：
+  - 日文 `test_wavs_ja.wav`（7.2s）：首条译文 **1690ms**（1.2.4 基线 4485ms，**-2795ms / -62%**）；最终结果 **4383 / 7054ms**（基线 4628 / 7205ms）；请求 4 次 = 2 个 draft（`うちの中学`→“我们中学”、`五十円の`→“五十日元。”）+ 2 个 speculative 全部复用（`translate final speculative reused`）；最终译文 `我们中学实行便当制度，如果无法携带便当的话。` / `购买售价50日元的学校出售的面包。`，与基线语义一致。
+  - 韩语 `ko_live.wav`（Edge-TTS 生成 7.8s 连续新闻语音，`ko-KR-SunHiNeural` +8%）：首条译文 **1374ms**（基线 4000ms，**-2626ms / -66%**）；最终结果 **4071 / 7787 / 7834ms**（基线 4105 / 7847 / 7898ms）；请求 6 次 = 2 个 draft（“你好啊。”、“这次的消息是。”）+ 2 个 speculative（最终 ASR 文本多出 `겹습니다` / `함께 살펴 보시` 致取消未复用）+ 2 个最终译文；最终译文与基线相同：`大家好，今天我给大家带来一些新的消息。` / `这次的消息内容真的非常令人惊讶，让我们一起看看吧。` + 极小噪声行 `去交。`。
+  - `clause` 模式回归（日文 `previewMode=clause`）：请求 2 次、无 draft、最终 4399 / 7093ms，与 1.2.4 行为一致。
+  - 英文回归（CJK-only 早期草稿门控后）：不再出现英文早草稿，最终译文 `部落首领召唤了那个男孩。` / `并给了他50枚金币。`；仅 speculative 因 `lastHypothesis` 与 final 不一致产生 2 次额外并行请求，最终时间 4296 / 7729ms，结果正常。
+  - A/B 否决记录：`maxUtteranceMs` 3400→2800 会把日文长句截断并丢失“50円の学校販売の”上下文，译文变差且请求数升到 11，未采用；最终保留 3400ms，将提前收句静音门槛 224→256ms 避免异步负载下误切日文短句、恢复基线分段质量。
+- 打包验证：`npx electron-builder --win portable --x64 --config.directories.output=release-1.2.5`；便携 exe 干净 profile 探针 exit=0；`version=1.2.5`；`available=true`、`ready=true`、SenseVoice/Whisper 均 ready；默认 `previewMode=early`、`cacheBackend=sqlite`；`#subtitlePreviewMode` 存在，选项 `["early","clause"]`，默认选中 `early`，弹窗渲染正常；证据 `release-1.2.5/verify/win-1.2.5-portable-probe.{png,png.log}`。
 
 ## 2. Electron 启动探针
 
@@ -86,22 +98,23 @@
 - 引擎状态 `engines.sensevoice.ready` 与 `engines.whisper.ready` 均为 true；
 - 默认配置无个人 API Key/内网地址；
 - 1.2.4 起探针额外检查 `subtitleCacheStats()` / `subtitleClearCache()` IPC 可调用，默认 `cacheBackend=sqlite`、`redisUrl=""`，字幕设置弹窗包含 `subtitleCacheBackend` / `subtitleRedisUrl` / `subtitleCacheState` / `subtitleCacheClearBtn`；
+- 1.2.5 起探针额外检查默认 `previewMode=early`，`#subtitlePreviewMode` 存在且选项为 `early` / `clause`；
 - 单文件便携 exe 与 `win-unpacked` 均能 fork 子进程加载两个模型。
 
 ## 3. 打包检查
 
 ```powershell
-# Windows（当前 package.json 版本 1.2.4）
+# Windows（当前 package.json 版本 1.2.5）
 npm run dist
-# 产物：dist\TV-Atlas-1.2.4-win-x64.exe
+# 产物：dist\TV-Atlas-1.2.5-win-x64.exe
 # 保留旧版时指定独立输出目录：
-npx electron-builder --win portable --x64 --config.directories.output=release-1.2.4
+npx electron-builder --win portable --x64 --config.directories.output=release-1.2.5
 ```
 
 - `extraResources`：`sensevoice/models/sense-voice` → `resources/sensevoice/models/sense-voice`；`whisper/models` → `resources/whisper/models`。
 - `asarUnpack`：两个 worker 脚本 + `node_modules/**`（含 `sherpa-onnx-node`、`sherpa-onnx-win-x64`、`onnxruntime-node`、`ioredis`）；`build.files` 包含 `translation-cache-store.js`（1.2.4 新增）。
-- 检查 `win-unpacked/resources` 下模型与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes；1.2.4 为 418,778,011 bytes。
-- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/`、`release-1.2.2/`、`release-1.2.3/` **不要删除或覆盖**；1.2.4 输出到 `release-1.2.4/`（已加入 `.gitignore`）。
+- 检查 `win-unpacked/resources` 下模型与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes；1.2.4 为 418,778,011 bytes；1.2.5 为 418,780,247 bytes（SHA-256 `2A43EDDE8D67DFFCE6DE9E2220FDF8D364498EC2BF1DCA1F3C94E37C21547003`）。
+- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/`、`release-1.2.2/`、`release-1.2.3/`、`release-1.2.4/` **不要删除或覆盖**；1.2.5 输出到 `release-1.2.5/`（已加入 `.gitignore`）。
 
 ### Linux / macOS 交叉构建（2026-12-18 实际流程）
 

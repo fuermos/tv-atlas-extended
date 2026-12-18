@@ -14,6 +14,50 @@
 | 1.2.2 | 2026-12-18 | 本机 LM Studio + `hy-mt2-1.8b` 翻译调度/延迟/稳定性优化 | 部分翻译门控（≥2 英文词 / ≥3 CJK 单位）、已出内容后 abort 旧流并发最新前缀、句末复用、事件去重、噪声 discard、`enable_thinking:false` | 单测 13/13；真实 hy-mt2 英/日 e2e；1000ms 注入卡顿 supersede；音乐集成 7 项回归；便携探针 | 已发布 GitHub Release `v1.2.2`（Windows 本地测试包）；源码在 `main`；见 [releases/v1.2.2.md](releases/v1.2.2.md) |
 | 1.2.3 | 2026-12-18 | 减少半句错译、提前收句、相同内容不二次翻译 | 完整分句部分翻译（末尾自动句号不作分句边界）、假句号滞留修复、提前收句（≥224ms 静音）、VAD 280/280、512 条 LRU 翻译结果缓存 | 单测 18/18；真实 hy-mt2 英文请求 7→2、日文 5→3；两轮缓存 e2e 命中；音乐集成 7/7；便携探针 | Windows 本地测试包（`release-1.2.3/`）；源码随文档提交推送 `main`，未发 Release；见 [releases/v1.2.3.md](releases/v1.2.3.md) |
 | 1.2.4 | 2026-12-18 | 类 Redis 持久化 KV 翻译缓存（重启仍命中、跨采集会话复用） | 新增 `translation-cache-store.js`：内存 LRU 512 + SQLite 持久化（`node:sqlite`，WAL/TTL/LRU/损坏保留/回退）+ 可选 Redis（ioredis，失败退避回退本地）；key v2；字幕设置缓存模式/Redis/状态/清空；IPC 统计与清空 | 单测 29/29；Electron 45 内置 Node 重启命中；真实 SenseVoice+hy-mt2 重启后 0 请求/2 条 sqlite 命中；真实 ioredis 失败 127ms 回退；便携探针含缓存 UI/清空按钮 | Windows 本地测试包（`release-1.2.4/`）；源码随文档提交推送 `main`，未发 Release；见 [releases/v1.2.4.md](releases/v1.2.4.md) |
+| 1.2.5 | 2026-12-18 | 无标点语言字幕翻译延迟优化 | `previewMode=early` 尽早草稿预览（闭合分句优先，CJK ≥4 单位无标点前缀每 utterance 最多一次草稿，英文不早草稿）；提前收句门槛 224→256ms、保留 3400ms 上限；句末投机翻译与复用/取消清理；设置“预览翻译”下拉 | 单测 33/33；音乐/语音集成 7/7；真实 SenseVoice+hy-mt2 日文首译文 4485→1690ms、韩语 4000→1374ms，最终译文与 1.2.4 一致；`clause`/英文回归；便携探针 `version=1.2.5`、默认 `early` | Windows 本地测试包（`release-1.2.5/`）；源码随文档提交推送 `main`，未发 Release；见 [releases/v1.2.5.md](releases/v1.2.5.md) |
+
+## 1.2.5 详细记录（2026-12-18）
+
+### 问题与排查
+
+- 用户反馈 1.2.4 的韩语/日语字幕翻译仍有明显延迟，并提出累计翻译数据/打包常用短语的后续思路。
+- 读取真实 `subtitle.log` 最近 2 分钟 23 个 utterance：12 个达到 3.4s 上限，`translate partial ok` 0 次；1.2.3/1.2.4 的“完整分句才预览”在无标点连续语音上完全不触发，虽然最终 ASR 平均约 148ms、翻译约 120ms，但首条译文仍要等约 3.5–4s。
+- 修改前用新诊断测试桩 `%TEMP%\tv-translate-bench\e2e-125.js` 测 1.2.4 基线（真实 SenseVoice + 本地代理转发 LM Studio `hy-mt2-1.8b`，100ms 切片）：日文首条译文 4485ms、最终 4628/7205ms、请求 2 次；韩语首条 4000ms、最终 4105/7847/7898ms、请求 2 次；均无任何部分翻译。
+
+### 落地改动
+
+| 文件 | 改动 |
+| --- | --- |
+| `subtitle.js` | `REALTIME_VAD` 保持 `maxUtteranceMs=3400`、`silenceEndMs=280`、`partialIntervalMs=280`；`EARLY_FINALIZE_MIN_SILENCE_MS` 224→256；`DEFAULT_SUBTITLE_CONFIG` 新增 `previewMode:'early'`，`sanitizeSubtitleConfig` 校验 `early|clause`（缺省/非法回退 `early`）；新增导出 `previewTranslationSourceFor`（闭合分句优先 `draft:false`，early+CJK≥4 返回无标点前缀 `draft:true`）与 `isUsefulEarlyDraftSource`；`maybeStartPartialTranslation` 使用草稿源并限制每个 utterance 最多一个 early draft（`partialDraft`），日志 `mode=draft|clause`、事件 payload 增加 `provisional`，草稿译文写现有 KV 缓存；`finishUtterance` SenseVoice 分支在最终 decode 前 `startSpeculativeTranslation(utt)`（候选 `lastHypothesis || committedText`，需 `isUsefulPreviewSource`、非中文直通/非音乐，15000ms 超时，支持直接复用匹配的部分译文）；`finalizeUtteranceTextAsync` 缓存 miss 后比较规范化文本一致则等待/校验/复用 speculative（`canReuseSpeculativeTranslation`，写最终缓存与 `previousPair`，日志 `translate final speculative reused`），否则 `cleanupSpeculativeTranslation` abort 并走常规链路；`finishUtteranceResult`/`discardUtterance`/`finishMusicUtterance`/`abortAllTranslations` 清理 speculative；`createUtterance` 新增 `partialDraft`、`speculative`；日志新增 `translate speculative ok/failed` |
+| `renderer/index.html`、`renderer/app.js` | 字幕设置“源语言”后新增“预览翻译”下拉 `#subtitlePreviewMode`（`early` 尽早预览 / `clause` 完整分句）；`subtitlePreviewMode` ref、配置初值 `previewMode:'early'`、`fillSubtitleModal` 回填、`saveSubtitleSettings` 提交 patch |
+| `tests/translation-scheduling.test.js` | 新增 4 条测试：early/clause 预览门控与 `isUsefulEarlyDraftSource`（韩/日可用、英文不早草稿、闭合分句非 draft、日语末尾标点可 draft）、`canReuseSpeculativeTranslation` 匹配、`previewMode` 默认/sanitize/旧配置回退、`REALTIME_VAD` 参数；`shouldEarlyFinalizePartial` 门槛测试改为 256ms（224 false / 256 true） |
+| `package.json`、`package-lock.json`、`.gitignore` | 版本升 1.2.5，三平台 `artifactName` 改 `TV-Atlas-1.2.5-*`；`.gitignore` 加 `release-1.2.5/` |
+| `HANDOFF.md`、`README.md`、`docs/wiki/**` | 同步架构/选型/演进/测试发布/迭代记录/Releases 文档，新增 `docs/wiki/releases/v1.2.5.md` |
+
+### 关键取舍
+
+1. **为什么取消“稳定 ≥200ms”时间门槛**：LocalAgreement committed 在连续语音中约每 280–330ms 更新一次，会在达到门槛前重置计时导致草稿永不触发；改为“闭合分句优先 + CJK ≥4 单位 + 每个 utterance 最多一次草稿”，既尽早触发又避免长句期间 10 次重译闪烁。
+2. **为什么只对 CJK 做早期草稿**：英文 A/B 中半句 `And presented him with.` 被模型补成“然后把他带了过来。”，误导明显；英文等拉丁语言保留 1.2.2/1.2.3 的完整分句/句末策略。
+3. **为什么保留 3400ms 上限而不是 2800ms**：2800ms 实测把日文长句从中间截断，第二段丢失“50円の学校販売の”上下文，译文变成“如果不带的话，需要支付五十日元作为学校费用。”+“买我的面包。”且请求数飙升到 11；质量优先，拒绝以错误译文换时间。
+4. **为什么提前收句静音门槛从 224 调到 256ms**：引入异步翻译负载后，224ms 边界竞争把日文“うちの中学は弁当制で。”提前切断，后续长句再被上限切坏；256ms 恢复基线分段与译文质量，同时保留短句提前收句能力。
+5. **投机翻译的复用条件与清理**：只在最终文本与 `lastHypothesis || committedText` 规范化一致时复用，韩语/英文常出现最终文本多出词尾，取消投机请求走常规最终翻译，正确性优先；投机、部分、最终请求各自 controller 与 epoch/discard 校验，避免晚到回写。
+6. **草稿与最终共用缓存 key**：草稿译文写入同一 KV（`v2|...`），重复片段可直接命中；因为最终结果会覆盖显示，草稿缓存命中对用户表现为更快预览，不会把草稿当最终提交（最终仍按最终文本查/写缓存）。事件带 `provisional` 字段供后续 UI 区分草稿样式。
+7. **暂不做累计短语包**：用户提出可累计翻译数据并打包常用语言高频短语；本轮优先解决延迟感知与实测验证，短语包预热/术语表留待后续评估语料质量与体积。
+
+### 验证摘要
+
+- 单测：**33/33 PASS**（原 29 + 新增 4；含 256ms 提前收句门槛）。
+- 音乐/语音集成回归：**7/7 PASS**。
+- 真实 SenseVoice + 本机 LM Studio `hy-mt2-1.8b` e2e（`e2e-125.js`，100ms 切片）：
+  - 日文 `test_wavs_ja.wav`（7.2s）：`firstTranslationAt=1690ms`（基线 4485ms，-2795ms/-62%），最终 `4383/7054ms`（基线 4628/7205ms），请求 4 次（2 draft + 2 speculative 全部 `translate final speculative reused`），最终译文 `我们中学实行便当制度，如果无法携带便当的话。` / `购买售价50日元的学校出售的面包。` 与基线一致。
+  - 韩语 `ko_live.wav`（7.8s，Edge-TTS `ko-KR-SunHiNeural` +8%）：`firstTranslationAt=1374ms`（基线 4000ms，-2626ms/-66%），最终 `4071/7787/7834ms`（基线 4105/7847/7898ms），请求 6 次（2 draft + 2 speculative 未命中取消 + 2 最终），最终译文与基线相同 `大家好，今天我给大家带来一些新的消息。` / `这次的消息内容真的非常令人惊讶，让我们一起看看吧。` + 噪声行 `去交。`。
+  - `previewMode=clause` 日文回归：请求 2 次、无 draft、最终 4399/7093ms；英文回归：无英文早草稿、最终译文正常（`部落首领召唤了那个男孩。` / `并给了他50枚金币。`），speculative 因文本不一致产生 2 次额外并行请求。
+- 便携 exe 干净 profile 探针：exit=0；`version=1.2.5`；`available=true`、`ready=true`、双引擎 ready；默认 `previewMode=early`、`cacheBackend=sqlite`；`#subtitlePreviewMode` 存在、选项 `["early","clause"]`、默认选中 `early`；弹窗渲染正常；证据 `release-1.2.5/verify/win-1.2.5-portable-probe.{png,png.log}`。
+
+### 产物与遗留
+
+- Windows x64：`release-1.2.5/TV-Atlas-1.2.5-win-x64.exe`，418,780,247 bytes，SHA-256 `2A43EDDE8D67DFFCE6DE9E2220FDF8D364498EC2BF1DCA1F3C94E37C21547003`；1.2.4 及更早产物保留未动。
+- 遗留：韩语/英文 speculative 复用率低于日语，文本不一致时会多 1–2 次并行请求；草稿/最终样式尚未在 UI 区分（payload 已有 `provisional`）；短语包/常用语预热未做；尚未创建 1.2.5 GitHub tag/Release，未构建 Linux/macOS 1.2.5。
 
 ## 1.2.4 详细记录（2026-12-18）
 
