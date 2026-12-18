@@ -1,6 +1,6 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-18（1.2.2 已完成本地测试构建与验证：本机 LM Studio + hy-mt2-1.8b 翻译调度优化；尚未推送/发布）
+最后更新：2026-12-18（1.2.2 已完成本地测试构建与验证；源码已推送 GitHub main，内网 Gitea 仓库已删除；待验收/决定是否发 Release）
 
 ## 0. 每轮迭代约定（必须执行）
 
@@ -22,13 +22,13 @@
   7. 版本号升到 1.2.2，输出到 `release-1.2.2/`；1.2.1 与 1.2.0 产物保持不变。
 - 验证计划：新增翻译调度单测；真实 SenseVoice + hy-mt2 端到端（7.15s 英文、7.2s 日文）；原有音乐单测与真实模型音乐/语音集成回归；1.2.2 便携 exe 干净 profile 探针。
 - 完成情况：全部实施并验证；单测 13/13；英文 e2e 请求 10→7、注入 1000ms 卡顿 supersede 生效、日文 5 次请求、音乐集成 7 项 PASS、便携 exe 探针 exit=0 / version=1.2.2 / 双引擎 ready；产物 `release-1.2.2/TV-Atlas-1.2.2-win-x64.exe`（418,619,203 bytes，SHA-256 `B699B4E1BD42BCC80F41949F948A1E4196E14FBD7EB115119A80C26ACECAB095`）；详见 `docs/wiki/releases/v1.2.2.md` 与 `docs/wiki/05-iteration-log.md`。
-- 状态：已完成本地 Windows 测试构建；未推送 GitHub/Gitea、未发 Release，未构建 Linux/macOS 1.2.2，待用户验收决定。
+- 状态：已完成本地 Windows 测试构建并验证；源码已推送 GitHub `main`（未发 1.2.1/1.2.2 Release 标签/附件）；内网 Gitea 仓库已按用户要求删除释放空间；未构建 Linux/macOS 1.2.2，待用户验收决定。
 
 ## 1. 项目与仓库
 
 - 项目目录：`D:\code\omarchy\tv-atlas-win`（Electron 桌面端 + 共享 Web 宿主，上游 `dincercelik/omarchy-tv-atlas`，MIT）。
-- 公开发布：<https://github.com/fuermos/tv-atlas-extended>（镜像：内网 Gitea，地址与凭据不写入公开文档）。
-- 发布标签：`v1.1.3`（历史多平台）、`v1.2.0`（低延迟实时字幕 + 四平台桌面包：Windows x64、Linux x64、macOS x64、macOS arm64）；**1.2.1**（纯音乐识别）与 **1.2.2**（hy-mt2 翻译调度优化）当前仅完成本地 Windows x64 测试构建，尚未推送/发布到 GitHub / Gitea。
+- 公开发布：<https://github.com/fuermos/tv-atlas-extended>（唯一远端；内网 Gitea 镜像已于 2026-12-18 删除释放空间，不写入仓库地址/凭据）。
+- 发布标签：`v1.1.3`（历史多平台）、`v1.2.0`（低延迟实时字幕 + 四平台桌面包：Windows x64、Linux x64、macOS x64、macOS arm64）；**1.2.1**（纯音乐识别）与 **1.2.2**（hy-mt2 翻译调度优化）源码已推送 GitHub `main`，当前仅有本地 Windows x64 测试构建，尚未创建 tag/Release。
 - 版本策略：旧版本产物与 1.1.3 四个平台包、1.2.0 四个平台包保留在 `dist/`、`release-dist/`、`release-1.2.0/` 与旧 Release，**不要删除或覆盖**；新版本使用新文件名与新输出目录（1.2.1 → `release-1.2.1/`，1.2.2 → `release-1.2.2/`，均已加入 `.gitignore`）。
 
 ## 2. 版本记录
@@ -154,7 +154,7 @@ docker run --rm -v "$PWD/proj:/proj" -w /proj \
 - Linux AppImage：`--appimage-extract` 成功；headless 启动探针（`--ozone-platform=headless --no-sandbox --disable-gpu`）exit=0，`version=1.2.0`、`platform=linux`、`subtitleAvailable=false`、默认配置干净、地球仪/频道 UI 渲染正常；截图 `release-1.2.0/verify/linux-1.2.0-headless.png`。
 - Linux `linux-unpacked`：同探针 exit=0、`version=1.2.0`、桥接 hooks 齐全。
 - macOS x64 / arm64 zip：`unzip -t` 无错误；`Info.plist` 版本 1.2.0；主程序分别 Mach-O x86_64 / arm64；`app.asar` 版本 1.2.0 且核心文件齐全；`Resources` 下 SenseVoice/Whisper 模型与许可存在。未在真实 macOS 运行（交叉构建、未签名），首次打开可能需右键「打开」/`xattr -cr`。
-- GitHub Release id `487195032` 现有 4 个资产（win id `898465395`、linux id `898527062`、mac x64 id `898531830`、mac arm64 id `898535572`，均 `state=uploaded`）；Gitea Release id `336` 现有 4 个资产（win id `81`、linux id `85`、mac x64 id `86`、mac arm64 id `87`）。
+- GitHub Release id `487195032` 现有 4 个资产（win id `898465395`、linux id `898527062`、mac x64 id `898531830`、mac arm64 id `898535572`，均 `state=uploaded`）；内网 Gitea Release id `336` 及 4 个资产随 Gitea 仓库于 2026-12-18 删除释放空间。
 
 ### 启动探针
 
@@ -187,7 +187,7 @@ $env:TV_ATLAS_QUIT_AFTER_SHOT='1'
 ## 5. 已知限制与下一步
 
 - 1.2.1 纯音乐边界：主要覆盖 BGM + 空/噪声/极短文本；极少数音乐若被模型幻觉出完整长句可能仍按语音处理；带 BGM 的极短人声回复（≤1 个 CJK 或 ≤3 个拉丁字母，如 `OK.`）可能被当作“音乐”。后续如需更稳可评估 Silero VAD/专用音乐分类器（会增加模型与子进程）。
-- 1.2.1 与 1.2.2 均仅本地构建了 Windows 版，尚未推送 GitHub/Gitea、未发 Release；待用户验收后决定是否提交/发布，以及是否补 Linux/macOS 包。
+- 1.2.1 与 1.2.2 均仅本地构建了 Windows 版；源码已推送 GitHub `main`（未发 Release；内网 Gitea 仓库已删除）；待用户验收后决定是否发 Release，以及是否补 Linux/macOS 包。
 - 1.2.2 翻译调度边界：
   - 句末复用 `canReusePartialTranslation` 仅在已完成稳定前缀与最终文本规范化一致时命中；真实 English/Japanese 短句因 LocalAgreement 通常停在句尾前 1–3 词，命中率低，句末通常仍有一次最终翻译（约 100–250ms）。
   - LM Studio 偶发 700–900ms 首字/流尾停顿属于服务端行为；部分请求已有可见译文时 supersede 可避免被旧流阻塞；若首次请求即卡顿且尚无任何译文，只能等待或由最终翻译兜底。

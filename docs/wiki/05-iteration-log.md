@@ -9,9 +9,9 @@
 | 1.0.x | 2026-12 前 | 复刻 Web 版并 Docker 部署 | 地球仪/频道/播放、`server/core.js`、Famelack 缓存、SSRF 防护、`docker-compose.yml` | Docker 访问 `192.168.0.50:7094` | Web 版运行中 |
 | 1.0–1.1.2 | 2026-12 | 多平台桌面端 | Electron 桌面壳、托盘/媒体键/主题、YouTube 登录与 Error 153 修复、单文件打包 | 多平台构建 | 历史包保留在 `dist/`、`release-dist/` |
 | 1.1.3 | 2026-12 | Windows 实时中文字幕（Whisper 整句） | 系统回环采集、能量 VAD、Whisper base、非流式翻译、单句双语叠加 | 真实 wav 集成测试 | 已发布四平台包；见 [releases/v1.1.3.md](releases/v1.1.3.md) |
-| 1.2.0 | 2026-12-18 | 低延迟实时字幕 + 四平台桌面包 | SenseVoice 前缀解码 + LocalAgreement + 流式翻译 + 滚动字幕带；双引擎子进程隔离；Linux/macOS 包补齐 | 真实中/英文 wav 集成、启动探针、Linux headless、macOS 结构检查 | 已发布 GitHub/Gitea；见 [releases/v1.2.0.md](releases/v1.2.0.md) |
-| 1.2.1 | 2026-12-18 | 纯音乐只显示“音乐”不翻译 | SenseVoice `event` 透传、BGM + 短/噪声文本分类、音乐预览、渲染层音乐行复用、Whisper 分类兜底 | 音乐分类单测 5/5；真实模型 + Whisper 集成 7 项 PASS；便携探针 | Windows 本地测试包（`release-1.2.1/`），未发布；见 [releases/v1.2.1.md](releases/v1.2.1.md) |
-| 1.2.2 | 2026-12-18 | 本机 LM Studio + `hy-mt2-1.8b` 翻译调度/延迟/稳定性优化 | 部分翻译门控（≥2 英文词 / ≥3 CJK 单位）、已出内容后 abort 旧流并发最新前缀、句末复用、事件去重、噪声 discard、`enable_thinking:false` | 单测 13/13；真实 hy-mt2 英/日 e2e；1000ms 注入卡顿 supersede；音乐集成 7 项回归；便携探针 | Windows 本地测试包（`release-1.2.2/`），未发布；见 [releases/v1.2.2.md](releases/v1.2.2.md) |
+| 1.2.0 | 2026-12-18 | 低延迟实时字幕 + 四平台桌面包 | SenseVoice 前缀解码 + LocalAgreement + 流式翻译 + 滚动字幕带；双引擎子进程隔离；Linux/macOS 包补齐 | 真实中/英文 wav 集成、启动探针、Linux headless、macOS 结构检查 | 已发布 GitHub（内网 Gitea 镜像已于 2026-12-18 删除）；见 [releases/v1.2.0.md](releases/v1.2.0.md) |
+| 1.2.1 | 2026-12-18 | 纯音乐只显示“音乐”不翻译 | SenseVoice `event` 透传、BGM + 短/噪声文本分类、音乐预览、渲染层音乐行复用、Whisper 分类兜底 | 音乐分类单测 5/5；真实模型 + Whisper 集成 7 项 PASS；便携探针 | Windows 本地测试包（`release-1.2.1/`）；源码已推送 GitHub `main`，未发 Release；见 [releases/v1.2.1.md](releases/v1.2.1.md) |
+| 1.2.2 | 2026-12-18 | 本机 LM Studio + `hy-mt2-1.8b` 翻译调度/延迟/稳定性优化 | 部分翻译门控（≥2 英文词 / ≥3 CJK 单位）、已出内容后 abort 旧流并发最新前缀、句末复用、事件去重、噪声 discard、`enable_thinking:false` | 单测 13/13；真实 hy-mt2 英/日 e2e；1000ms 注入卡顿 supersede；音乐集成 7 项回归；便携探针 | Windows 本地测试包（`release-1.2.2/`）；源码已推送 GitHub `main`，未发 Release；见 [releases/v1.2.2.md](releases/v1.2.2.md) |
 
 ## 1.2.2 详细记录（2026-12-18）
 
@@ -56,8 +56,15 @@
 
 - Windows x64：`release-1.2.2/TV-Atlas-1.2.2-win-x64.exe`，418,619,203 bytes，SHA-256 `B699B4E1BD42BCC80F41949F948A1E4196E14FBD7EB115119A80C26ACECAB095`。
 - 未改动：`release-1.2.1/`、`release-1.2.0/`、`dist/`、`release-dist/`。
-- 未决：1.2.1 / 1.2.2 尚未推送 GitHub/Gitea Release；是否构建 Linux/macOS 1.2.2 待用户决定。
+- 收尾（2026-12-18）：本地 1.2.1/1.2.2 提交已整合并推送 GitHub `main`（远端已有等价 1.2.0 文档提交 `d98b4b3`，rebase 后为 `963ae83`/`5b75454`/`251b1d2`，未强推）；内网 Gitea 仓库已按用户要求删除释放空间，本地 `origin` 改指 GitHub；未上传 1.2.1/1.2.2 Release 或 tag。
+- 未决：是否创建 1.2.1 / 1.2.2 Release 并上传本地测试包，是否构建 Linux/macOS 1.2.2，待用户决定。
 - 后续可评估：Hy-MT2-7B 或只翻译完整分句（质量优先，增加 0.5–0.8s 延迟）；流式 ASR 稳定前缀滞后时的尾部复用策略；首次请求卡顿的降级提示。
+
+## 仓库收尾（2026-12-18）
+
+- 删除内网 Gitea `tv-atlas-extended` 仓库（GET 404 验证释放空间），本地移除指向 Gitea 的旧 `origin` 配置并统一指向 GitHub `https://github.com/fuermos/tv-atlas-extended`。
+- GitHub 推送期间 `github.com:443` 被重置、SSH 22 可用；使用临时 repo deploy key 完成推送后立即删除，并核对仓库 keys 为空。
+- 文档同步清理当前状态与 Gitea 镜像表述；历史 1.2.0 发布记录保留但标注 Gitea 镜像已删除。产物与旧版本未改动。
 
 ## 后续迭代模板
 

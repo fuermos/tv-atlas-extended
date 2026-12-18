@@ -120,7 +120,7 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 
 1. 更新版本号（`package.json`、`package-lock.json`）与各平台 `artifactName`。
 2. `git status` 确认未暂存 `whisper/models/`、`sensevoice/models/`、`dist/`、`state.json`、token 文件等。
-3. 提交并推送 `origin`（内网 Gitea）与 `github`（公开仓库）。
+3. 提交并推送 `origin`（GitHub 公开仓库；内网 Gitea 镜像仓库已于 2026-12-18 删除）。
 4. GitHub 创建 Release（tag `v1.2.0`），上传四个平台包（Windows exe、Linux AppImage、macOS x64 zip、macOS arm64 zip）。大文件直传若不稳：
    ```powershell
    curl.exe -X POST -H "Authorization: token <TOKEN>" -H "Content-Type: application/octet-stream" `
@@ -128,8 +128,8 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
      "https://uploads.github.com/repos/fuermos/tv-atlas-extended/releases/<ID>/assets?name=TV-Atlas-1.2.0-linux-x64.AppImage"
    ```
    token 只从本机仓库外的凭据文件读取，不写进仓库或文档；macOS 两个 zip 同理，逐个上传（本次三个新包分别约 85s / 73s / 78s）。
-5. 同步内网 Gitea Release（本次新增资产 id 85/86/87；四附件与 GitHub 一致，更新 release body）。
-6. 用 GitHub/Gitea API 与匿名页面验证 Release 与附件状态（本次 `state=uploaded`、size 与本地一致；Gitea 附件列表 4 项）。
+5. 内网 Gitea 镜像已删除（2026-12-18 释放空间），只维护 GitHub Release；历史记录中的 Gitea Release id 不再有效。
+6. 用 GitHub API 与匿名页面验证 Release 与附件状态（本次 `state=uploaded`、size 与本地一致）。
 7. 更新 `HANDOFF.md`、`README.md` 与 `docs/wiki/releases/v1.2.0.md` 的最终发布记录。
 
 ## 5. 已知限制与回滚

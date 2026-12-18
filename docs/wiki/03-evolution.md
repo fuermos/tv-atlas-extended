@@ -20,7 +20,7 @@
   - 主进程能量 VAD（600ms 静音收句、5.2s 上限）→ Whisper base ONNX q8（`@huggingface/transformers`）整句识别，auto 语言时额外检测语言 → 非流式翻译 → 单句双语叠加。
   - Whisper worker 随应用启动/停止；设置弹窗配置接口地址、模型、API Key、源语言、是否双语；`Ctrl+Shift+C` 开关。
 - 局限：端到端延迟约 2–8 秒；单句覆盖，没有上下文滚动。
-- 发布：GitHub / 内网 Gitea `v1.1.3`，含 Windows x64、Linux x64、macOS x64、macOS arm64 四个附件。
+- 发布：GitHub `v1.1.3`，含 Windows x64、Linux x64、macOS x64、macOS arm64 四个附件（内网 Gitea 镜像仓库已于 2026-12-18 删除释放空间）。
 
 ## 阶段四：1.2.0 — 低延迟实时字幕
 
@@ -63,7 +63,7 @@
   5. 噪声 discard：`subtitle-result {discard:true, final:false}`，渲染层按 id 移除噪声/失败临时行。
   6. 失败源记录 `partialFailedSource`，避免同一稳定前缀失败后反复请求。
   7. 单测新增 8 条（总 13/13）；真实 hy-mt2 英文 e2e 请求数 10→7，日文 5 次；注入 1000ms 卡顿验证 supersede；音乐集成 7 项回归通过；Windows 1.2.2 便携包干净探针通过，旧产物保留。
-- 产物：`release-1.2.2/TV-Atlas-1.2.2-win-x64.exe`，本地测试构建，尚未发布；细节见 [releases/v1.2.2.md](releases/v1.2.2.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+- 产物：`release-1.2.2/TV-Atlas-1.2.2-win-x64.exe`，本地测试构建，源码已推送 GitHub `main`（未发 Release）；细节见 [releases/v1.2.2.md](releases/v1.2.2.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
 ## 后续路线
 
@@ -72,7 +72,7 @@
 | 中 | 字幕延迟进一步优化 | 可调研原生流式 Zipformer/Paraformer 或部分解码并行化；按日志实测优化 VAD 与节流参数；探索稳定前缀滞后时的尾部复用策略 |
 | 中 | 更强模型可选档 | 调研 Rumble-2-Flash / FireRedASR2-CTC 作为句末修正或准确档（需先确认 sherpa-onnx-node 绑定支持）；翻译可试 Hy-MT2-7B 或“只翻译完整分句”以质量优先 |
 | 中 | 本地翻译模型选项 | 支持 llama.cpp / LM Studio 本地小模型，免外部翻译接口（参考 LiveTranslate）；1.2.2 已针对本机 LM Studio + hy-mt2 优化调度 |
-| 中 | 发布与多平台 | 1.2.1 / 1.2.2 本地测试包验收后推送 GitHub/Gitea，按需补齐 Linux/macOS 构建 |
+| 中 | 发布与多平台 | 1.2.1 / 1.2.2 源码已推送 GitHub `main`，验收后决定是否创建 Release 上传本地测试包，按需补齐 Linux/macOS 构建 |
 | 中 | 多平台字幕 | Linux（PipeWire/PulseAudio monitor）与 macOS（ScreenCaptureKit/BlackHole）音频采集与模型分发 |
 | 低 | HLS 预播放缓存 | 仅针对自有 HLS 播放器的可选延迟 1–2s 预翻译模式 |
 | 低 | 字幕导出 / 双语切换 | SRT 导出、仅中文/仅原文模式、字号/位置可调 |

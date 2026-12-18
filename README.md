@@ -81,7 +81,7 @@ npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux
 
 当前实时字幕仅在 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 桌面端与 Web 版不显示字幕按钮。Linux / macOS 包沿用统一 `extraResources` 配置，仍附带 Whisper 与 SenseVoice 模型文件，便于后续跨平台字幕复用，但 1.2.0 不会在非 Windows 平台启动字幕引擎。
 
-当前源码版本为 1.2.2（Windows 本地测试构建在 `release-1.2.2/TV-Atlas-1.2.2-win-x64.exe`；1.2.1 纯音乐识别包在 `release-1.2.1/TV-Atlas-1.2.1-win-x64.exe`；两者尚未上传 Release；1.2.0 四平台发布包与 1.1.3 历史包保持不变）：
+当前源码版本为 1.2.2（源码已推送 GitHub `main`；Windows 本地测试构建在 `release-1.2.2/TV-Atlas-1.2.2-win-x64.exe`；1.2.1 纯音乐识别包在 `release-1.2.1/TV-Atlas-1.2.1-win-x64.exe`；两者尚未上传 Release；1.2.0 四平台发布包与 1.1.3 历史包保持不变）：
 
 1.2.0 发布包（未签名，四平台）：
 
