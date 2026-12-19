@@ -72,7 +72,7 @@ const ACCURATE_VAD = {
 const DEFAULT_SUBTITLE_CONFIG = {
   baseUrl: 'http://127.0.0.1:1234/v1',
   apiKey: '',
-  model: 'qwen3-4b-instruct-2507',
+  model: 'hy-mt2-1.8b',
   sourceLanguage: 'auto',
   showOriginal: true,
   engine: 'auto',

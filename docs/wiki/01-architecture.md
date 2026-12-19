@@ -107,7 +107,9 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 
 ### 配置项（`DEFAULT_SUBTITLE_CONFIG`）
 
-`{ baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '', model: 'qwen3-4b-instruct-2507', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early', dictionaryEnabled: true, cacheBackend: 'sqlite', redisUrl: '' }`
+`{ baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '', model: 'hy-mt2-1.8b', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early', dictionaryEnabled: true, cacheBackend: 'sqlite', redisUrl: '' }`
+
+- `model`: 1.2.9 起默认 `hy-mt2-1.8b`（1.2.0–1.2.8 默认 `qwen3-4b-instruct-2507`）；旧配置缺省或空字符串时自动补默认模型，已保存的用户自定义模型名保持不变。
 
 - `engine`: `auto` | `realtime` | `accurate`，1.2.0 新增。
 - `sourceLanguage`: 支持 `auto` 与 20+ 语言代码（1.2.0 增加 `yue` 粤语）。
@@ -115,7 +117,7 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 - `cacheBackend`: `sqlite`（默认，本地持久化）| `memory`（仅内存不落盘）| `redis`（共享 Redis，失败回退内存+SQLite），1.2.4 新增。
 - `redisUrl`: 可空；非空时必须为 `redis:` 或 `rediss:` 地址，仅 Redis 模式使用，不写日志，1.2.4 新增。
 - `dictionaryEnabled`: 默认 `true`；关闭后不查短语包/术语表，直接走 KV 缓存与 LLM，1.2.6 新增；旧配置缺省补 `true`。
-- `sanitizeSubtitleConfig` 校验协议（http/https）、长度、语言代码、引擎枚举、预览模式枚举、缓存后端枚举、Redis URL 协议与 `dictionaryEnabled` 布尔值，防止非法配置；旧 `state.json` 缺省字段自动补齐为 `previewMode: 'early'`、`dictionaryEnabled: true`、`cacheBackend: 'sqlite'` / 空字符串。
+- `sanitizeSubtitleConfig` 校验协议（http/https）、长度、语言代码、引擎枚举、预览模式枚举、缓存后端枚举、Redis URL 协议与 `dictionaryEnabled` 布尔值，防止非法配置；旧 `state.json` 缺省字段自动补齐为默认模型 `hy-mt2-1.8b`（1.2.9+）、`previewMode: 'early'`、`dictionaryEnabled: true`、`cacheBackend: 'sqlite'` / 空字符串。
 
 ## 4. 为什么两个 ASR 引擎用独立子进程
 

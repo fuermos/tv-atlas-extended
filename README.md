@@ -8,7 +8,8 @@
 
 - **多平台桌面端**：同一套 Electron 代码支持 Windows、Linux、macOS 构建；无边框窗口、系统托盘、全局媒体键、深浅色主题与窗口状态记忆。
 - **Docker Web 版**：`node:20-slim` 镜像，一条 `docker compose up -d --build` 即可在浏览器访问；与桌面端共享频道抓取/缓存核心 `server/core.js`。
-- **实时简体中文字幕（1.2.8，Windows 桌面版）**
+- **实时简体中文字幕（1.2.9，Windows 桌面版）**
+  - **默认翻译模型改为 `hy-mt2-1.8b`（1.2.9）**：字幕默认模型从早期的 `qwen3-4b-instruct-2507` 改为轻量专用翻译模型 `hy-mt2-1.8b`（配合本机 LM Studio 1234 端口开箱即用，延迟更低）。已有旧配置里若已保存过模型名仍以用户保存值为准；新版本首次运行或干净配置自动使用 `hy-mt2-1.8b`，设置里也可随时改回 Qwen 或其他 OpenAI 兼容模型。
   - **缓存可见性治理 + 语义断句 Smart Turn（1.2.8）**：修复设置页缓存统计永远显示 0 的异步 bug，SQLite 新增“累计命中次数 / 命中条目数”，弹窗打开时每 2 秒自动刷新；缓存 key 升级为 `v3|zh-Hans|p1|接口|模型|g术语表哈希|NFKC归一化原文`，草稿 partial 只读写内存 LRU、归一化长度 <4 的碎片不落盘，避免大量一次性半句/短碎片污染 SQLite 和“假命中”；同 key 并发请求合并为一次（单飞）；升级后无术语表时仍会按 v2 key 读透旧缓存，命中后自动迁移写入 v3。音频断句新增完整度判断（句末标点、日/韩终结形式、续接助词、英文虚词结尾），SenseVoice 在 280ms 停顿后按完整度自适应等待（完整 280ms / 不确定 600ms / 未完成最长 900ms），配 smart turn v3.2 int8 语义端点模型（220ms 预算，不可用回退文本规则）；3.4s 上限改为软上限，明确未完成可延至 5.2s。实测日/英最终句全部短语包命中、韩语完整长句不再被 3.4s 误截，持久化缓存双会话与旧 v2 缓存读透迁移均通过。
   - **内置短语包扩充到 825 条（1.2.7）**：`dictionary/phrases.jsonl` 从 155 条增加到 **825 条**自写高频口语/播报套话（日 327 / 韩 244 / 英 254），覆盖寒暄、客套、致谢道歉、指令回应、日常问答、新闻播报、天气灾害、YouTube 订阅点赞与结束语、广告衔接、体育娱乐反应等；短句近似匹配候选上限 240→600。实测真实 SenseVoice + `hy-mt2-1.8b`：新增条目组成的日/韩/英测试音频**最终句全部短语包精确命中**（英文 0 请求；日/韩草稿预览阶段仍有少量模型请求，最终句不请求）。
   - **内置短语包 + 术语表（1.2.6）**：只读内置短语包与术语表占位符保护。翻译链路变为 **短语包 → 本地 KV 缓存 → LLM**：命中即在本地返回，不产生请求；支持精确匹配、ASR 语言判错时的唯一源匹配、重复音折叠（`시청해해주셔서` → `시청해주셔서`）与 ≤24 字符短句的近似匹配（相似度 ≥0.94），长句永不做模糊。设置里可开关，缓存状态会显示“短语包 N 条 · 命中 X（精确 A / 近似 B）· 术语 N 条”。用户也可把自己的短语/术语 JSONL 放进 `<用户数据目录>/dictionary/`。
@@ -23,7 +24,7 @@
   - 随包提供 SenseVoice int8、Whisper base 与 Smart Turn v3.2 int8 模型；应用启动时以独立子进程加载双 ASR 引擎并在主进程懒加载 Smart Turn，退出时随应用终止，无需 Python 或单独启动 ASR 服务（两个 ASR 引擎分别隔离进程，避免 Windows 下不同版本 `onnxruntime.dll` 冲突）。
   - 通过 Windows 系统回环音频采集当前播放的声音；原文 + 译文叠在视频下方，最新译文先以流式片段显示，再被最终译文覆盖修正。
   - 停止播放或切换频道自动关闭音频采集；设置弹窗可配置识别模式、接口地址、模型名、API Key、源语言、预览翻译（尽早预览 / 完整分句）、是否显示原文、翻译缓存模式（SQLite 本地持久化 / 仅内存 / Redis 共享）与 Redis 地址，可查看缓存条目/命中统计、清空翻译缓存，并可测试接口连接。
-  - 默认接口指向本机 LM Studio：`http://127.0.0.1:1234/v1`，默认模型 `qwen3-4b-instruct-2507`，API Key 留空。兼容 Qwen4、LM Studio、Ollama、OpenAI 等 OpenAI 格式服务。
+  - 默认接口指向本机 LM Studio：`http://127.0.0.1:1234/v1`，默认模型 `hy-mt2-1.8b`，API Key 留空。兼容 Qwen4、LM Studio、Ollama、OpenAI 等 OpenAI 格式服务。
   - 音频仅在本地识别，只有识别出的文字会发送到你配置的翻译接口，不上传音频。
   - 技术与调研文档见 [`docs/wiki/`](docs/wiki/README.md)（架构、技术选型对比、调研结论、版本演进与发布说明）。
 - **播放体验修复**
@@ -34,14 +35,14 @@
 
 ## 实时字幕快速配置
 
-1. 安装并启动 [LM Studio](https://lmstudio.ai/)，搜索并下载非思考模型 `lmstudio-community/Qwen3-4B-Instruct-2507-GGUF` 的 `Q4_K_M` 版本。
+1. 安装并启动 [LM Studio](https://lmstudio.ai/)，搜索并加载轻量翻译模型 **`hy-mt2-1.8b`**（模型标识以 LM Studio 的 `/v1/models` 返回为准，常见为 `hy-mt2-1.8b`）。
 2. 加载模型时把 GPU Offload 拉满，Context Length 设为 4096 或 8192。
 3. 在 LM Studio 的 Developer / 本地服务页点击 **Start Server**，默认监听 `1234` 端口。
 4. 打开 TV Atlas，播放任意频道后点击标题栏「字幕」（或按 `Ctrl+Shift+C`）。
 5. 打开字幕设置（⚙）：
    - 识别模式：保持默认 `自动` 即可（中/英/日/韩/粤走 SenseVoice 实时；其他语言或手动选“高准确”走 Whisper）
    - 接口地址：`http://127.0.0.1:1234/v1`
-   - 模型名：填 LM Studio 加载的模型标识（可访问 `http://127.0.0.1:1234/v1/models` 查看 `id`）
+   - 模型名：默认 `hy-mt2-1.8b`；如果你在 LM Studio 里用了别的标识，可访问 `http://127.0.0.1:1234/v1/models` 查看 `id` 后填写
    - API Key：服务未开启鉴权则留空
    - 预览翻译：默认 `尽早预览`（无标点也先显示草稿译文，句末修正）；若更在意少闪动可选 `完整分句`
    - 翻译缓存：默认 `SQLite 本地持久化`（重启后仍命中）；不想让字幕内容落盘可选 `仅内存`；需要多设备共享可填 `redis://...` 选 `Redis 共享`
@@ -75,7 +76,7 @@ npm install
 
 ```powershell
 npm run dist
-# 生成 dist\TV-Atlas-1.2.8-win-x64.exe（便携单文件）
+# 生成 dist\TV-Atlas-1.2.9-win-x64.exe（便携单文件）
 ```
 
 构建配置会把 `subtitle-whisper-worker.js`、`subtitle-sensevoice-worker.js` 与 `node_modules` 解包到 `resources/app.asar.unpacked`，并把 `whisper/models`、`sensevoice/models/sense-voice`、`smart-turn/models` 分别放入 `resources/whisper/models`、`resources/sensevoice/models/sense-voice`、`resources/smart-turn/models`。`dist/`、`test-shots/`、`whisper/models/`、`sensevoice/models/` 与 `smart-turn/models/` 均不提交到仓库。
@@ -89,7 +90,7 @@ npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux
 
 当前实时字幕仅在 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 桌面端与 Web 版不显示字幕按钮。Linux / macOS 包沿用统一 `extraResources` 配置，仍附带 Whisper 与 SenseVoice 模型文件，便于后续跨平台字幕复用，但 1.2.0 不会在非 Windows 平台启动字幕引擎。
 
-当前源码版本为 1.2.8（源码在 GitHub `main`；已发布 GitHub Release [`v1.2.8`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.8)，下载 [`TV-Atlas-1.2.8-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.8/TV-Atlas-1.2.8-win-x64.exe)，本地保留在 `release-1.2.8/TV-Atlas-1.2.8-win-x64.exe`）。1.2.7 已发布 GitHub Release `v1.2.7`（本地保留在 `release-1.2.7/`）；1.2.6 已发布 GitHub Release `v1.2.6`（本地保留在 `release-1.2.6/`）；1.2.5 本地测试构建保留在 `release-1.2.5/`，1.2.4 保留在 `release-1.2.4/`，1.2.3 保留在 `release-1.2.3/`，1.2.1 保留在 `release-1.2.1/`；1.2.2 已发布 GitHub Release `v1.2.2`（Windows 测试包，本地保留在 `release-1.2.2/`）；1.2.0 四平台发布包与 1.1.3 历史包保持不变：
+当前源码版本为 1.2.9（源码在 GitHub `main`；已发布 GitHub Release [`v1.2.9`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.9)，下载 [`TV-Atlas-1.2.9-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.9/TV-Atlas-1.2.9-win-x64.exe)，本地保留在 `release-1.2.9/TV-Atlas-1.2.9-win-x64.exe`）。1.2.8 已发布 GitHub Release `v1.2.8`（本地保留在 `release-1.2.8/`）；1.2.7 已发布 GitHub Release `v1.2.7`（本地保留在 `release-1.2.7/`）；1.2.6 已发布 GitHub Release `v1.2.6`（本地保留在 `release-1.2.6/`）；1.2.5 本地测试构建保留在 `release-1.2.5/`，1.2.4 保留在 `release-1.2.4/`，1.2.3 保留在 `release-1.2.3/`，1.2.1 保留在 `release-1.2.1/`；1.2.2 已发布 GitHub Release `v1.2.2`（Windows 测试包，本地保留在 `release-1.2.2/`）；1.2.0 四平台发布包与 1.1.3 历史包保持不变：
 
 1.2.0 发布包（未签名，四平台）：
 
@@ -163,6 +164,7 @@ THIRD_PARTY_NOTICES.md        第三方组件与数据来源说明
 - 1.2.0 验证（本机 Windows 10 x64，开发测试）：真实 `test_wavs_zh.wav`（5.6s）首个部分字幕约 1.25s 出现，稳定前缀与流式译文约 2–3.5s 增量上屏，句末最终结果约 0.6s 内覆盖修正；`test_wavs_en.wav`（7.15s）部分字幕约 1.7s 出现、流式译文逐 token 上屏、最终 Whisper 回退与流式翻译均通过；打包版 `win-unpacked` / 单文件便携 exe 探针验证结果见 [`docs/wiki/releases/v1.2.0.md`](docs/wiki/releases/v1.2.0.md)。
 - 1.1.x 的历史功能与验证结论保留在 [`docs/wiki/releases/v1.1.3.md`](docs/wiki/releases/v1.1.3.md)；1.2.0 已构建 Windows x64、Linux x64 与 macOS x64 / arm64 发布包，实时字幕仅在 Windows 启用（多平台构建与验证记录见 [`docs/wiki/04-testing-and-release.md`](docs/wiki/04-testing-and-release.md)）。
 - 1.2.2 验证（本机 LM Studio + `hy-mt2-1.8b` + 真实 SenseVoice）：7.15s 英文样例翻译请求由约 10 次降至 7 次、单请求首内容 25–46ms / 总耗时 37–125ms；注入 1000ms 流式卡顿后 `translate partial supersede` 正常替换旧请求且旧译文未回写覆盖；日文样例 5 次请求；音乐/语音集成 7 项回归通过；1.2.2 便携 exe 干净 profile 探针 exit=0、双引擎 ready；详见 [`docs/wiki/releases/v1.2.2.md`](docs/wiki/releases/v1.2.2.md) 与 [`docs/wiki/05-iteration-log.md`](docs/wiki/05-iteration-log.md)。
+- 1.2.9 验证：单测 **58/58**（新增默认翻译模型与旧配置缺省补齐测试）；干净 profile 便携 exe 探针确认 `config.model="hy-mt2-1.8b"`、设置弹窗模型输入框默认值 `hy-mt2-1.8b`；真实 LM Studio `hy-mt2-1.8b` 默认配置翻译调用通过；详情见 [`docs/wiki/releases/v1.2.9.md`](docs/wiki/releases/v1.2.9.md) 与 [`docs/wiki/05-iteration-log.md`](docs/wiki/05-iteration-log.md)。
 - 1.2.8 验证（本机 LM Studio + `hy-mt2-1.8b` + 真实 SenseVoice + Smart Turn v3.2 int8）：单测 57/57；音乐/语音集成 7/7；真实 e2e 日文 `pack_ja` 3 句最终全部短语包 exact（1976/4553/6927ms）、英文 `pack_en` 4 句全 exact 且 requests=0（1602/4002/6186/8678ms）、韩语 `ko_live` 3 句 4105/7915/8090ms（短尾句 `silence_turn` turn=0.99）；同音频双会话持久化缓存 cold 6 请求 → warm 4 请求/2 条磁盘命中/累计命中 2 次/0 写入；预置 v2 旧缓存样本升级后命中旧译文并自动迁移 v3；1.2.8 便携 exe 干净 profile 探针 exit=0、`version=1.2.8`、双引擎与 Smart Turn ready、缓存状态文案含“磁盘累计命中 / 语义断句 Smart Turn 已就绪”；详见 [`docs/wiki/releases/v1.2.8.md`](docs/wiki/releases/v1.2.8.md) 与 [`docs/wiki/05-iteration-log.md`](docs/wiki/05-iteration-log.md)。
 - 1.2.5 验证（本机 LM Studio + `hy-mt2-1.8b` + 真实 SenseVoice）：单测 33/33（原 29 条回归 + 新增 4 条预览门控/投机复用/previewMode/参数测试）；音乐/语音集成 7/7；日文 e2e 首条译文 4485→1690ms（-62%）、最终 4383/7054ms、4 请求（2 草稿 + 2 投机全复用），韩语首条译文 4000→1374ms（-66%）、最终 4071/7787/7834ms、6 请求（2 草稿 + 2 投机未复用 + 2 最终），最终译文与 1.2.4 一致；`clause` 模式与英文回归正常；1.2.5 便携 exe 干净 profile 探针 exit=0、`version=1.2.5`、双引擎 ready、默认 `previewMode=early`、预览下拉选项 `early/clause`；详见 [`docs/wiki/releases/v1.2.5.md`](docs/wiki/releases/v1.2.5.md) 与 [`docs/wiki/05-iteration-log.md`](docs/wiki/05-iteration-log.md)。
 - 1.2.4 验证（本机 LM Studio + `hy-mt2-1.8b` + 真实 SenseVoice）：单测 29/29（新增 11 条缓存 store 测试）；Electron 45 内置 Node 24 验证 SQLite 重启命中与 `ioredis` 可加载；真实 `ioredis` 不可达时首次查询 127ms 内回退本地 SQLite；重启新引擎实例重播同一英文 wav 翻译请求 0 次、2 条 SQLite 命中；清空缓存移除 2 条；1.2.4 便携 exe 干净 profile 探针 exit=0、`version=1.2.4`、双引擎 ready、默认 `cacheBackend=sqlite`/空 Redis、字幕弹窗新增缓存控件及清空按钮正常；详见 [`docs/wiki/releases/v1.2.4.md`](docs/wiki/releases/v1.2.4.md) 与 [`docs/wiki/05-iteration-log.md`](docs/wiki/05-iteration-log.md)。

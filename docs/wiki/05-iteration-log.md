@@ -18,6 +18,45 @@
 | 1.2.6 | 2026-12-18 | 用开源翻译字典/记忆库思路提升翻译效率（高频短语不再调用模型） | 新增 `translation-dictionary.js`（归一化精确 → 唯一源 → 重复音折叠 → ≤24 字符短句近似 ≥0.94）、术语表 `⟦Gn⟧` 占位符保护、内置 `dictionary/phrases.jsonl`（155 条自写套话 ja/ko/en）、`tools/build-dictionary-pack.js` 构建/校验、设置开关 `dictionaryEnabled`、缓存状态显示短语包命中 | 单测 46/46；短语包 155 条 0 重复 0 非法；真实 SenseVoice+hy-mt2 日文样例 0 请求全本地命中（1340/3767/6978ms）、韩语首译文 1273ms 且仅 1 次被丢弃请求；便携与 unpacked 探针 `phrases=155`、复选框默认勾选 | 已发布 GitHub Release `v1.2.6`（release id `487915766`，资产 id `901184585`，418,788,471 bytes，`release-1.2.6/` 本地保留）；见 [releases/v1.2.6.md](releases/v1.2.6.md) |
 | 1.2.7 | 2026-12-18 | 扩充内置短语包覆盖更多高频场景 | `dictionary/phrases.jsonl` 155→825 条（ja 327 / ko 244 / en 254，新增 670 条：寒暄/客套/致谢道歉/指令回应/日常问答/新闻播报/天气灾害/YouTube 订阅点赞结束语/广告衔接/体育娱乐）；`FUZZY_MAX_CANDIDATES` 240→600；工具头注释通用化；新增扩充包抽样单测 | 单测 47/47；校验 825 条 0 重复 0 非法；真实 SenseVoice+hy-mt2 新音频日/韩/英最终句全部短语包精确命中（英文 0 请求，日/韩少量草稿预览请求）；便携探针 `version=1.2.7`、`phrases=825`、`fuzzyCandidates=824`、复选框默认勾选 | 已发布 GitHub Release `v1.2.7`（release id `487998884`，tag 指向 `54c5981`，资产 id `901423886`，418,796,562 bytes，`release-1.2.7/` 本地保留）；见 [releases/v1.2.7.md](releases/v1.2.7.md) |
 | 1.2.8 | 2026-12-19 | 缓存统计修复与缓存治理；音频断句完整度；Smart Turn v3.2 语义端点 | `getCacheStats` async await 修复恒 0；SQLite 累计命中/命中条目；key v3（NFKC + 术语表哈希）与 v2 读透迁移；草稿 `memoryOnly`、归一化 <4 字不落盘、同 key 单飞；断句完整度 + 自适应静音 280/600/900ms + 软上限 3.4s 延至 5.2s + pending timer 修复；Smart Turn v3.2 int8（220ms 预算，失败回退文本规则）；BSD-2 许可入库随包；弹窗 2 秒刷新 | 单测 57/57；音乐/语音集成 7/7；Smart Turn 真实 wav 概率探针；真实 e2e 日/英 final 全短语包 exact、韩 4105/7915/8090ms（短尾 `silence_turn` 0.99）；双会话缓存 warm 4 请求/2 磁盘命中/累计 2 命中/0 写入；v2 旧缓存迁移 e2e 命中旧译文并写 v3；便携探针 `version=1.2.8`、双引擎 + Smart Turn ready、缓存状态文案更新 | 已发布 GitHub Release `v1.2.8`（427,040,301 bytes，SHA-256 `7A8B6E5C...818E70`，`release-1.2.8/` 本地保留）；旧 1.2.0–1.2.7 产物与 Release 不动；见 [releases/v1.2.8.md](releases/v1.2.8.md) |
+| 1.2.9 | 2026-12-19 | 默认翻译模型改为 `hy-mt2-1.8b` | `DEFAULT_SUBTITLE_CONFIG.model` `qwen3-4b-instruct-2507` → `hy-mt2-1.8b`；缺省/空白模型名补新默认、已保存模型名保留；新增默认模型单测；版本号/artifactName/README/wiki 同步；旧 1.2.0–1.2.8 保留 | 单测 58/58；默认配置真实 LM Studio 冒烟 `{ok:true, model:"hy-mt2-1.8b", ms:430}`；1.2.9 便携包干净 profile 探针 `version=1.2.9`、`cfg.model`/`state.config.model`/弹窗输入框均 `hy-mt2-1.8b`、`subtitleTest` ok 499ms、双 ASR + Smart Turn ready | 已发布 GitHub Release `v1.2.9`（Windows x64 便携包 427,040,296 bytes，SHA-256 `482539B3...3CE988`，`release-1.2.9/` 本地保留）；未构建 Linux/macOS 1.2.9；见 [releases/v1.2.9.md](releases/v1.2.9.md) |
+
+## 1.2.9 详细记录（2026-12-19）
+
+### 目标与问题
+
+- 用户反馈“翻译模型怎么改成千问了，用这个 hy-mt2-1.8b”。排查发现 `DEFAULT_SUBTITLE_CONFIG.model` 自 1.1.3 起一直为 `qwen3-4b-instruct-2507`；1.2.2–1.2.8 的调度优化、短语包与 e2e 测试实际一直使用 `hy-mt2-1.8b`，但默认配置未同步，导致新版本/干净 profile 首次打开显示千问。本机 `%APPDATA%\TV Atlas\state.json` 无 `subtitles` 字段，读取时采用默认配置。
+- 目标：把默认翻译模型改为 `hy-mt2-1.8b`；保留用户已保存的自定义模型（不静默覆盖旧 `state.json` 中的 `qwen3-4b-instruct-2507`）；按惯例升版 1.2.9、构建 Windows 便携包、更新文档并发布新 GitHub Release（保留旧版本与旧 Release）。
+
+### 落地改动
+
+| 文件 | 改动 |
+| --- | --- |
+| `subtitle.js` | `DEFAULT_SUBTITLE_CONFIG.model` 改为 `'hy-mt2-1.8b'`；`sanitizeSubtitleConfig` 对缺省/空白模型名回退新默认，保留自定义模型名 |
+| `package.json` | `version` 1.2.9；`portable.artifactName` / `appImage.artifactName` / `mac.artifactName` 全部更新为 `TV-Atlas-1.2.9-*` |
+| `package-lock.json` | 顶层与 `packages[""]` 版本号更新为 1.2.9 |
+| `.gitignore` | 新增 `release-1.2.9/` |
+| `tests/translation-scheduling.test.js` | 新增“默认翻译模型为 hy-mt2-1.8b、缺省/空白回退、自定义模型保留、旧 state 缺 model 字段补默认”测试 |
+| `README.md` | 版本号 1.2.9；新增默认模型变更说明；LM Studio 快速配置步骤改为加载/填写 `hy-mt2-1.8b`；构建产物名、当前源码版本/发布状态、1.2.9 验证摘要更新 |
+| `docs/wiki/01-architecture.md` | 默认配置示例与 `model` 说明改为 `hy-mt2-1.8b`（注明 1.2.0–1.2.8 默认值为 qwen3-4b，历史 Release 文档不改） |
+| `docs/wiki/02-technology-options.md` | 新增 6.5 节：默认模型切换背景、方案取舍表（保持 Qwen / 默认 hy-mt2-1.8b / 强制迁移）、兼容说明 |
+| `docs/wiki/03-evolution.md` | 新增阶段十三（1.2.9）；历史发布脚注补充 `v1.2.9` |
+| `docs/wiki/04-testing-and-release.md` | 新增 1.2.9 测试结果；打包版本/产物大小 hash/旧目录保留说明更新；发布记录追加 `v1.2.9` |
+| `docs/wiki/README.md` | 当前版本与验证摘要更新，索引表新增 `releases/v1.2.9.md` |
+| `docs/wiki/releases/v1.2.9.md` | 新建 1.2.9 Release 文档 |
+| `HANDOFF.md` | 最后更新与“本轮迭代：1.2.9”段落更新 |
+
+### 验证记录
+
+- 单测：58/58 PASS（新增默认模型测试）。
+- 默认配置真实 LM Studio 冒烟：`{ok:true, model:"hy-mt2-1.8b", ms:430, translation:"大家好，欢迎观看直播。"}`。
+- Windows 1.2.9 便携包构建：`npx electron-builder --win portable --x64 --config.directories.output=release-1.2.9`，产物 427,040,296 bytes，SHA-256 `482539B3E0D96167421D9C2F596B743032E8D722CA14B4043249114B0B3CE988`。
+- 1.2.9 便携包干净 profile 探针：`version=1.2.9`、`cfg.model="hy-mt2-1.8b"`、`state.config.model="hy-mt2-1.8b"`、`#subtitleModel="hy-mt2-1.8b"`、`modelDefaultOk=true`、`subtitleTest` 返回 `{ok:true, model:"hy-mt2-1.8b", ms:499, translation:"大家好，欢迎观看直播。"}`、`previewMode=early`、`dictionaryEnabled=true`、`engine=auto`、双 ASR + Smart Turn ready；截图见 `release-1.2.9/verify/win-1.2.9-portable-probe.png`。
+
+### 产物与发布
+
+- 产物：`release-1.2.9/TV-Atlas-1.2.9-win-x64.exe`（427,040,296 bytes，SHA-256 `482539B3E0D96167421D9C2F596B743032E8D722CA14B4043249114B0B3CE988`），本地保留；1.2.0–1.2.8 产物与旧 Release 全部保留不覆盖。
+- 发布：GitHub Release `v1.2.9`（tag/Release 详情与资产 ID 回填在本文件“产物与发布”与 `docs/wiki/releases/v1.2.9.md`/`HANDOFF.md`）。
+- 说明：用户已有 `state.json` 若已保存过 `qwen3-4b-instruct-2507`，升级不会自动覆盖；可在字幕设置中手动改为 `hy-mt2-1.8b` 保存，或用干净 profile/新用户目录。未构建 Linux/macOS 1.2.9，多平台发布版仍为 1.2.0。
 
 ## 1.2.8 详细记录（2026-12-19）
 

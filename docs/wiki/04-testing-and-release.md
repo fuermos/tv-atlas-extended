@@ -144,20 +144,26 @@
 - 打包结构核对：`resources/smart-turn/models/{smart-turn-v3.2-int8.onnx(11,123,370),config.json(1079),LICENSE(1406)}`；`app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v3` 仅 `win32/x64`；`sherpa-onnx-node`、`sherpa-onnx-win-x64` 均在；`npm ls --depth=0` 干净（含 `onnxruntime-node@1.20.1`）。
 - 注意：便携 exe 探针日志是追加写，重跑前先清空旧 `.png.log` 再取单次记录；1.2.8 的 `.png.log` 已整理为单次干净运行。
 
+### 1.2.9 默认翻译模型测试结果（2026-12-19）
+
+- 单元测试：`node --test tests/music-classification.test.js tests/translation-scheduling.test.js tests/translation-cache-store.test.js tests/translation-dictionary.test.js tests/smart-turn.test.js` → **58/58 PASS**。新增用例校验 `DEFAULT_SUBTITLE_CONFIG.model === 'hy-mt2-1.8b'`、缺省/空白模型名补新默认、自定义模型名保留、旧 `state.json` 无 `model` 字段时补新默认。
+- 默认配置真实 LM Studio 冒烟（不显式传模型名，直接使用 `DEFAULT_SUBTITLE_CONFIG`）：`subtitle.testTranslation()` 返回 `{"ok":true,"model":"hy-mt2-1.8b","ms":430,"translation":"大家好，欢迎观看直播。","error":""}`。
+- Windows 1.2.9 便携包干净 profile 探针（`release-1.2.9/verify/win-1.2.9-portable-probe.png(.log)`）：exit=0；`version=1.2.9`；`cfg.model="hy-mt2-1.8b"`、`state.config.model="hy-mt2-1.8b"`、弹窗 `#subtitleModel` 值 `hy-mt2-1.8b`、`modelDefaultOk=true`；`subtitleTest(cfg)` 返回 `{ok:true, model:"hy-mt2-1.8b", ms:499, translation:"大家好，欢迎观看直播。"}`；`baseUrl=http://127.0.0.1:1234/v1`、`apiKeyEmpty=true`、`engine=auto`、`previewMode=early`、`dictionaryEnabled=true`、`cacheBackend=sqlite`；双 ASR 与 Smart Turn ready；缓存状态文案与短语包 825 条正常。
+
 ## 3. 打包检查
 
 ```powershell
-# Windows（当前 package.json 版本 1.2.8）
+# Windows（当前 package.json 版本 1.2.9）
 npm run dist
-# 产物：dist\TV-Atlas-1.2.8-win-x64.exe
+# 产物：dist\TV-Atlas-1.2.9-win-x64.exe
 # 保留旧版时指定独立输出目录：
-npx electron-builder --win portable --x64 --config.directories.output=release-1.2.8
+npx electron-builder --win portable --x64 --config.directories.output=release-1.2.9
 ```
 
 - `extraResources`：`sensevoice/models/sense-voice` → `resources/sensevoice/models/sense-voice`；`whisper/models` → `resources/whisper/models`；`smart-turn/models` → `resources/smart-turn/models`（1.2.8 新增）。
 - `asarUnpack`：两个 worker 脚本 + `node_modules/**`（含 `sherpa-onnx-node`、`sherpa-onnx-win-x64`、`onnxruntime-node`、`ioredis`）；`build.files` 包含 `translation-cache-store.js`（1.2.4）、`smart-turn.js`（1.2.8）。
-- 检查 `win-unpacked/resources` 下模型（含 `smart-turn/models/LICENSE`）与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes；1.2.4 为 418,778,011 bytes；1.2.5 为 418,780,247 bytes（SHA-256 `2A43EDDE8D67DFFCE6DE9E2220FDF8D364498EC2BF1DCA1F3C94E37C21547003`）；1.2.6 为 418,788,471 bytes（SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`）；1.2.7 为 418,796,562 bytes（SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`）；1.2.8 为 **427,040,301 bytes**（SHA-256 `7A8B6E5C65EFA942259AF557B878DACFABF8306F16DA8D27F7AD801181818E70`，增量约 8.2MB 主要为 Smart Turn int8 模型与 onnxruntime-node win32 运行时）。
-- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/`、`release-1.2.2/`、`release-1.2.3/`、`release-1.2.4/`、`release-1.2.5/`、`release-1.2.6/`、`release-1.2.7/` **不要删除或覆盖**；1.2.8 输出到 `release-1.2.8/`（已加入 `.gitignore`）。
+- 检查 `win-unpacked/resources` 下模型（含 `smart-turn/models/LICENSE`）与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes；1.2.4 为 418,778,011 bytes；1.2.5 为 418,780,247 bytes（SHA-256 `2A43EDDE8D67DFFCE6DE9E2220FDF8D364498EC2BF1DCA1F3C94E37C21547003`）；1.2.6 为 418,788,471 bytes（SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`）；1.2.7 为 418,796,562 bytes（SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`）；1.2.8 为 **427,040,301 bytes**（SHA-256 `7A8B6E5C65EFA942259AF557B878DACFABF8306F16DA8D27F7AD801181818E70`，增量约 8.2MB 主要为 Smart Turn int8 模型与 onnxruntime-node win32 运行时）；1.2.9 为 **427,040,296 bytes**（SHA-256 `482539B3E0D96167421D9C2F596B743032E8D722CA14B4043249114B0B3CE988`，仅默认模型与版本元数据变化，体积基本一致）。
+- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/`、`release-1.2.2/`、`release-1.2.3/`、`release-1.2.4/`、`release-1.2.5/`、`release-1.2.6/`、`release-1.2.7/`、`release-1.2.8/` **不要删除或覆盖**；1.2.9 输出到 `release-1.2.9/`（已加入 `.gitignore`）。
 
 ### Linux / macOS 交叉构建（2026-12-18 实际流程）
 
@@ -210,6 +216,7 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 6. 用 GitHub API 与匿名页面验证 Release 与附件状态（本次 `state=uploaded`、size 与本地一致）。
 7. 更新 `HANDOFF.md`、`README.md` 与 `docs/wiki/releases/v1.2.0.md` 的最终发布记录。
 8. 已发布记录（2026-12-18）：`v1.2.2` Release id `487399501`，Windows 资产 id `899365663`（`state=uploaded`，418,619,203 bytes）；`v1.2.6` Release id `487915766`，tag 指向 `f1482be`，Windows 资产 id `901184585`（`state=uploaded`，418,788,471 bytes，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.6/TV-Atlas-1.2.6-win-x64.exe>）；`v1.2.7` Release id `487998884`，tag 指向 `54c5981`，Windows 资产 id `901423886`（`state=uploaded`，418,796,562 bytes，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.7/TV-Atlas-1.2.7-win-x64.exe>）；1.2.1、1.2.3、1.2.4、1.2.5 仍为本地测试构建（未创建 tag / Release）；未构建 Linux / macOS 1.2.4+。`v1.2.8`（2026-12-19）已发布 Windows 便携包：Release id `488762872`，tag 指向 `262f849`，Windows 资产 id `904337900`（`state=uploaded`，427,040,301 bytes，API digest `sha256:7a8b6e5c...818e70` 与本地一致，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.8/TV-Atlas-1.2.8-win-x64.exe>），详见 [releases/v1.2.8.md](releases/v1.2.8.md)。
+`v1.2.9`（2026-12-19）已发布 Windows 便携包，详见 [releases/v1.2.9.md](releases/v1.2.9.md)（release id / asset id 回填在 HANDOFF 与 Release 文档）。
 9. 推送注意：本机 `github.com:443` HTTPS 被重置、`api.github.com:443` 与 SSH 22 可用；可用 API 创建临时 repo deploy key 后 `git push ssh://git@github.com/fuermos/tv-atlas-extended.git main:main`，推送后删除临时 key。上传大文件继续用 `uploads.github.com` + `curl --limit-rate 8M -H "Expect:" --http1.1 -4`。
 10. 1.2.5 / 1.2.6 已按同一流程推送 `main`；1.2.3 起的本地测试构建默认不创建 tag/Release，需用户确认后再发。
 

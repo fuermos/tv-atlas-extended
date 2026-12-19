@@ -360,6 +360,16 @@ test('speculative translation is reused only for the same normalized final text'
   assert.equal(canReuseSpeculativeTranslation('...', '...', '随便'), false)
 })
 
+test('default translation model is hy-mt2-1.8b and legacy config fills it in', () => {
+  assert.equal(DEFAULT_SUBTITLE_CONFIG.model, 'hy-mt2-1.8b')
+  assert.equal(sanitizeSubtitleConfig({}, DEFAULT_SUBTITLE_CONFIG).model, 'hy-mt2-1.8b')
+  assert.equal(sanitizeSubtitleConfig({ model: '  ' }, DEFAULT_SUBTITLE_CONFIG).model, 'hy-mt2-1.8b')
+  assert.equal(sanitizeSubtitleConfig({ model: 'custom-model' }, DEFAULT_SUBTITLE_CONFIG).model, 'custom-model')
+  // 旧 state.json 没有 model 字段时，由默认配置补齐。
+  const legacyState = { baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '' }
+  assert.equal(sanitizeSubtitleConfig(legacyState, DEFAULT_SUBTITLE_CONFIG).model, 'hy-mt2-1.8b')
+})
+
 test('previewMode defaults to early for legacy config and sanitizes invalid values', () => {
   assert.equal(DEFAULT_SUBTITLE_CONFIG.previewMode, 'early')
   assert.equal(sanitizeSubtitleConfig({}, DEFAULT_SUBTITLE_CONFIG).previewMode, 'early')

@@ -142,6 +142,17 @@
 - 验证：单测 **57/57**；音乐/语音集成 7/7；Smart Turn 真实 wav 概率探针（句末显著升高）；真实 SenseVoice + `hy-mt2-1.8b` e2e：日文 `pack_ja` 3 句 final 全短语包 exact（1976/4553/6927ms，收句 `silence_complete`/`early_punct`/`silence_complete`）、英文 `pack_en` 4 句全 exact 且 requests=0（1602/4002/6186/8678ms，全 `silence_complete`）、韩语 `ko_live` final 4105/7915/8090ms（长句 3424ms `maxlen`，短尾 `silence_turn` turn=0.99 352ms）；同音频双会话缓存 cold 6 请求/2 条落盘 → warm 4 请求/2 条磁盘命中/累计命中 2 次/0 写入；预置 v2 旧缓存样本升级后命中旧译文并自动迁移 v3（`entries=4`、`cumulativeHits=2`、`writes=2`）。
 - 产物：`release-1.2.8/TV-Atlas-1.2.8-win-x64.exe`（**427,040,301 bytes**，SHA-256 `7A8B6E5C65EFA942259AF557B878DACFABF8306F16DA8D27F7AD801181818E70`）；Windows 便携包干净 profile 探针 exit=0（`version=1.2.8`、双 ASR 与 Smart Turn ready、缓存状态显示累计命中/语义断句文案）；已发布 GitHub Release `v1.2.8`（release id `488762872`，tag 指向 `262f849`，资产 id `904337900`）；细节见 [releases/v1.2.8.md](releases/v1.2.8.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
+## 阶段十三：1.2.9 — 默认翻译模型改为 `hy-mt2-1.8b`（已发布 GitHub Release v1.2.9）
+
+- 动因：用户发现新版本干净配置默认模型是千问（`qwen3-4b-instruct-2507`），要求使用实际验证的轻量翻译模型 `hy-mt2-1.8b`。
+- 改动：
+  - `subtitle.js`：`DEFAULT_SUBTITLE_CONFIG.model` `qwen3-4b-instruct-2507` → **`hy-mt2-1.8b`**；缺省/空白模型名补新默认，已保存的自定义模型名保留。
+  - `tests/translation-scheduling.test.js`：新增默认模型/旧配置缺省补齐/自定义模型保留测试。
+  - `package.json` / `package-lock.json`：版本 1.2.9，三平台 artifactName 更新；`.gitignore` 增加 `release-1.2.9/`；1.2.0–1.2.8 产物与 Release 保留。
+  - `README.md`、`docs/wiki/**`：默认模型、LM Studio 快速配置（加载 `hy-mt2-1.8b`）、架构默认配置、选型/演进/测试发布/迭代记录与 Release 文档同步。
+- 验证：单测 **58/58**；默认配置真实 LM Studio 冒烟 `{ok:true, model:"hy-mt2-1.8b", ms:430, translation:"大家好，欢迎观看直播。"}`；Windows 1.2.9 便携包干净 profile 探针 exit=0（`version=1.2.9`、默认配置与弹窗输入框均为 `hy-mt2-1.8b`、`subtitleTest` ok 499ms、双 ASR + Smart Turn ready）。
+- 产物：`release-1.2.9/TV-Atlas-1.2.9-win-x64.exe`（**427,040,296 bytes**，SHA-256 `482539B3E0D96167421D9C2F596B743032E8D722CA14B4043249114B0B3CE988`）；已发布 GitHub Release `v1.2.9`（发布 ID/资产 ID 见 HANDOFF 与本轮 Release 文档）；细节见 [releases/v1.2.9.md](releases/v1.2.9.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+
 ## 后续路线
 
 | 优先级 | 方向 | 说明 |
@@ -155,7 +166,7 @@
 | 低 | 翻译缓存增强 | 1.2.4 完成 SQLite 默认 + 内存 LRU + 可选 Redis、命中统计与清空；1.2.6 完成内置短语包 + 术语表 + 短句近似匹配；1.2.7 内置短语包扩充到 825 条；1.2.8 修复统计并完成 v3 key/草稿与碎片不落盘/单飞/v2 读透迁移；后续可评估命中统计导出、短语包在线更新、按频道维度清理（语义向量匹配暂不采用以免误命中） |
 | 低 | 字幕导出 / 双语切换 | SRT 导出、仅中文/仅原文模式、字号/位置可调 |
 
-> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）、1.2.4（类 Redis 持久化 KV 翻译缓存）、1.2.5（草稿预览 + 句末投机翻译）为 Windows x64 本地测试构建；1.2.6（内置短语包 + 术语表）、1.2.7（内置短语包扩充到 825 条）、1.2.8（缓存治理 + 语义断句）已发布 GitHub Release `v1.2.6`、`v1.2.7`、`v1.2.8`，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md)、[releases/v1.2.5.md](releases/v1.2.5.md)、[releases/v1.2.6.md](releases/v1.2.6.md)、[releases/v1.2.7.md](releases/v1.2.7.md)、[releases/v1.2.8.md](releases/v1.2.8.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）、1.2.4（类 Redis 持久化 KV 翻译缓存）、1.2.5（草稿预览 + 句末投机翻译）为 Windows x64 本地测试构建；1.2.6（内置短语包 + 术语表）、1.2.7（内置短语包扩充到 825 条）、1.2.8（缓存治理 + 语义断句）、1.2.9（默认模型 `hy-mt2-1.8b`）已发布 GitHub Release `v1.2.6`、`v1.2.7`、`v1.2.8`、`v1.2.9`，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md)、[releases/v1.2.5.md](releases/v1.2.5.md)、[releases/v1.2.6.md](releases/v1.2.6.md)、[releases/v1.2.7.md](releases/v1.2.7.md)、[releases/v1.2.8.md](releases/v1.2.8.md)、[releases/v1.2.9.md](releases/v1.2.9.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
 ## 版本兼容与数据
 

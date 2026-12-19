@@ -1,6 +1,6 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-19（1.2.8 已完成并发布：缓存统计异步修复/缓存 key v3 + v2 旧缓存读透迁移/草稿与碎片不落盘/同 key 单飞合并；断句完整度判断、自适应静音与软上限、Smart Turn v3.2 ONNX 语义端点；57/57 单测、真实多语言 e2e、持久化与旧缓存迁移 e2e、音乐回归、Windows 便携包探针通过）
+最后更新：2026-12-19（1.2.9 已完成并发布：默认翻译模型从 qwen3-4b-instruct-2507 改为 hy-mt2-1.8b；58/58 单测；默认配置真实 LM Studio 翻译冒烟通过；Windows 便携包干净 profile 探针确认默认模型与设置弹窗输入框均为 hy-mt2-1.8b）
 
 ## 0. 每轮迭代约定（必须执行）
 
@@ -8,6 +8,26 @@
 - 每轮结束必须同步更新：`HANDOFF.md`、`README.md`、`docs/wiki/` 对应架构/演进/测试文档、新增 `docs/wiki/releases/v<版本>.md`，并在 `docs/wiki/05-iteration-log.md` 追加一条本轮迭代记录（目标、改动、测试、产物、遗留）。
 - 旧版本产物与旧 Release 不覆盖、不删除；新版本使用新的 `release-x.y.z/` 目录与新的 artifactName。
 - 文档与提交中不得出现个人 API Key、内网翻译地址、Gitea 凭据或带个人配置的 `state.json`。
+
+### 本轮迭代：1.2.9（默认翻译模型改为 hy-mt2-1.8b）— 已完成并发布 GitHub Release v1.2.9
+
+- 需求：用户发现新版本干净配置里翻译模型默认变成千问（`qwen3-4b-instruct-2507`），明确要求“用这个 hy-mt2-1.8b”。
+- 原因：`DEFAULT_SUBTITLE_CONFIG.model` 自 1.1.3 起一直是 `qwen3-4b-instruct-2507`（早期通用 Qwen 配置），1.2.2–1.2.8 的优化与实测虽都使用 `hy-mt2-1.8b`，但默认值一直未同步；新版本/干净 profile 首次打开因此显示 Qwen。
+- 改动：
+  1. `subtitle.js`：`DEFAULT_SUBTITLE_CONFIG.model` 改为 `'hy-mt2-1.8b'`；`sanitizeSubtitleConfig` 对缺省/空白模型名补新默认，已保存的自定义模型名（含用户显式保存的 Qwen）保持不覆盖。
+  2. `tests/translation-scheduling.test.js`：新增“默认翻译模型为 hy-mt2-1.8b、旧配置缺省补齐、自定义模型保留”单测。
+  3. `package.json` / `package-lock.json`：版本升 1.2.9，三平台 artifactName 更新为 `TV-Atlas-1.2.9-*`；`.gitignore` 增加 `release-1.2.9/`；1.2.0–1.2.8 旧目录与旧 Release 全部保留。
+  4. `README.md`、`docs/wiki/**`：当前默认模型、快速配置步骤（LM Studio 加载 `hy-mt2-1.8b`）、架构默认配置、选型/演进/测试发布/迭代记录与 Release 文档同步更新。
+- 验证：
+  - 单测 **58/58 PASS**（`music-classification` / `translation-scheduling` / `translation-cache-store` / `translation-dictionary` / `smart-turn`）。
+  - 默认配置真实 LM Studio 冒烟：`testTranslation()` 使用 `DEFAULT_SUBTITLE_CONFIG`，返回 `{ok:true, model:"hy-mt2-1.8b", ms:430, translation:"大家好，欢迎观看直播。"}`（未显式传模型名，证明走默认值）。
+  - Windows 1.2.9 便携包干净 profile 探针 exit=0：`version=1.2.9`；`cfg.model="hy-mt2-1.8b"`、`state.config.model="hy-mt2-1.8b"`、弹窗模型输入框 `#subtitleModel` 值为 `hy-mt2-1.8b`（`modelDefaultOk=true`）；`subtitleTest(cfg)` 返回 `{ok:true, model:"hy-mt2-1.8b", ms:499, translation:"大家好，欢迎观看直播。"}`；双 ASR 与 Smart Turn ready；缓存统计/短语包/文案正常；证据 `release-1.2.9/verify/win-1.2.9-portable-probe.png(.log)`。
+- 产物：`release-1.2.9/TV-Atlas-1.2.9-win-x64.exe`，**427,040,296 bytes**，SHA-256 `482539B3E0D96167421D9C2F596B743032E8D722CA14B4043249114B0B3CE988`（旧 1.2.0–1.2.8 产物全部保留）。
+- 发布：GitHub Release `v1.2.9`（发布详情回填）。
+- 遗留/说明：
+  - 已有 `state.json` 中已保存过 `model` 的用户不强制覆盖（避免静默改掉用户自定义模型）；如果旧配置里已经存了 `qwen3-4b-instruct-2507`，在字幕设置里把模型名改成 `hy-mt2-1.8b` 保存，或换用全新用户目录/便携干净配置即可。
+  - 未构建 Linux/macOS 1.2.9（1.2.0 多平台包保持现状；实时字幕仍仅 Windows）。
+  - 本次仅改默认模型名与文档/版本，不改变缓存 key、断句、翻译提示词或其他行为。
 
 ### 本轮迭代：1.2.8（缓存可见性/质量治理 + 音频断句完整度判断 + Smart Turn 语义端点）— 已完成并发布 GitHub Release v1.2.8
 
