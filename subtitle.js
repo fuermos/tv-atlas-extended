@@ -16,6 +16,7 @@ const {
   createTranslationCacheManager
 } = require('./translation-cache-store.js')
 const { createTranslationDictionary } = require('./translation-dictionary.js')
+const { createSmartTurnDetector } = require('./smart-turn.js')
 
 const SAMPLE_RATE = 16000
 const FRAME_MS = 32
@@ -32,6 +33,12 @@ const CLAUSE_PREVIEW_FALLBACK_TOKENS = 12
 const CLAUSE_PREVIEW_FALLBACK_CJK = 24
 const TRANSLATION_CACHE_LIMIT = DEFAULT_MEMORY_LIMIT
 const TRANSLATION_TARGET_LANG = 'zh-Hans'
+// 1.2.8: very short fragments ("The.", "は。") are kept in memory only so they
+// cannot flood the persistent cache with one-off ASR artefacts.
+const MIN_PERSIST_CACHE_CHARS = 4
+// Wait at most this long for the optional Smart Turn model before falling back
+// to text hints + timers (keeps pause handling below the 600ms soft timeout).
+const SMART_TURN_TIMEOUT_MS = 220
 // Bump when the translation system prompt / output contract changes so old
 // cached translations do not silently override the new prompt's results.
 const TRANSLATION_PROMPT_VERSION = 1
@@ -40,10 +47,17 @@ const REALTIME_VAD = {
   preRollFrames: 4,
   // 1.2.5 A/B: cutting continuous speech at 2.8s shortened final latency but
   // split long Japanese sentences mid-clause and lost context in translation.
-  // Keep the 3.4s safety cap; early draft preview now provides the perceived
-  // speedup and pause-based early finalize is kept slightly more conservative.
+  // 1.2.8: 3.4s is now a soft cap. Only a clearly unfinished sentence (e.g.
+  // ends with a continuation particle) may extend up to 5.2s; ambiguous text
+  // still ends at 3.4s to protect final latency (early drafts cover the gap).
   maxUtteranceMs: 3400,
+  maxUtteranceExtendMs: 5200,
   silenceEndMs: 280,
+  // Pause endpointing by sentence completeness: complete sentences end at
+  // 280ms; ambiguous text waits for the Smart Turn signal/600ms; explicit
+  // continuation endings wait up to 900ms and naturally merge next speech.
+  ambiguousSilenceEndMs: 600,
+  incompleteSilenceEndMs: 900,
   minSpeechMs: 180,
   minPartialMs: 420,
   partialIntervalMs: 280
@@ -332,7 +346,9 @@ function hasUsefulPartialIncrement(previousSource, nextSource) {
 }
 
 function normalizeComparableSource(value) {
-  return String(value || '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '')
+  // NFKC folds full-width Latin/digits and compatibility characters so ASR
+  // variants (e.g. "５０" vs "50", "！" vs "!") share the same cache key.
+  return String(value || '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '')
 }
 
 function canReusePartialTranslation(translatingSource, finalText, partialDone, partialTranslation) {
@@ -411,9 +427,177 @@ function endsWithSentencePunctuation(text) {
   return units.tokens >= 2 || units.cjk >= 4 || units.meaningful >= 8
 }
 
-function shouldEarlyFinalizePartial(committedText, currentText, silenceMs) {
+// ---------------------------------------------------------------------------
+// 1.2.8 sentence-completeness heuristics + adaptive endpoint decisions.
+//
+// SenseVoice appends sentence punctuation to partial hypotheses, so a period
+// alone is not proof of a finished sentence. These lightweight rules catch the
+// most common unfinished endings in Japanese/Korean (continuative particles /
+// connectors) and English (function words), while explicit finite/polite
+// endings count as strong completions. The optional Smart Turn ONNX model adds
+// an audio-side semantic signal at pause time; these text rules remain the
+// deterministic fallback when the model is unavailable.
+// ---------------------------------------------------------------------------
+const JA_CONTINUATION_ENDINGS = [
+  'ないで', 'ながら', 'けれども', 'けれど', 'について', 'として', 'によって', 'に対して', 'において',
+  'それで', 'ところで', 'なぜなら', '例えば', 'つまり', 'しかし', 'そして', 'だから', 'または', '及び',
+  'けど', 'から', 'ので', 'のに', 'たり', 'ても', 'でも', 'たら', 'なら', 'くて', 'つつ',
+  'て', 'で', 'が', 'し', 'ば', 'に', 'を', 'は', 'も', 'へ', 'や', 'と', 'ず'
+]
+const JA_FINAL_ENDINGS = [
+  'いらっしゃいませ', 'おやすみなさい', 'こんにちは', 'こんばんは',
+  'くださいね', 'ませんでした', 'でしょうか', 'ましょうか', 'ください', '下さい',
+  'でしょう', 'ましょう', 'でした', 'ました', 'ません', 'だった',
+  'です', 'ます', 'かった', 'なかった', 'なった', 'できた', 'べき', 'らしい', 'みたい',
+  'だ', 'た', 'ない', 'ある', 'いる', 'する', 'した', 'なる', 'できる',
+  'か', 'ね', 'よ', 'な', 'わ', 'の', 'ぞ', 'さ', 'そう', 'よう'
+]
+const KO_CONTINUATION_ENDINGS = [
+  '하지만', '그래서', '그런데', '그리고', '있으며', '하면서', '되면서', '어서', '아서', '여서', '해서',
+  '니까', '는데', '지만', '려고', '도록', '으며', '처럼', '보다', '까지', '부터', '에서', '으로', '하고',
+  '이고', '또는', '거나', '든지', '및',
+  '고', '서', '며', '면', '게', '은', '는', '을', '를', '의', '에', '로', '와', '과', '도', '만'
+]
+const KO_FINAL_ENDINGS = [
+  '겠습니다', '겠어요', '잖아요', '거든요', '는데요', '있습니까', '없습니까', '습니까', '입니다', '입니까',
+  '습니다', '갑니까', '합니다', '됩니까', '으세요', '네요', '군요', '구나',
+  '세요', '어요', '아요', '여요', '해요', '예요', '이에요', '니다',
+  '다', '라', '야', '어', '아', '요', '네', '죠'
+]
+const EN_INCOMPLETE_ENDINGS = new Set([
+  'and', 'but', 'or', 'so', 'because', 'if', 'when', 'while', 'that', 'which', 'who', 'whom', 'whose',
+  'to', 'of', 'in', 'on', 'at', 'for', 'with', 'from', 'by', 'as', 'the', 'a', 'an',
+  'is', 'are', 'was', 'were', 'be', 'been', 'being', 'am', 'will', 'would', 'could', 'can', 'should',
+  'may', 'might', 'must', 'have', 'has', 'had', 'do', 'does', 'did', 'not', 'very', 'more', 'than',
+  'into', 'about', 'after', 'before', 'between', 'over', 'under', 'my', 'your', 'his', 'her', 'their',
+  'our', 'its', 'this', 'these', 'those', 'there', 'here', 'also', 'then', 'just', 'only', 'like', 'such'
+])
+const TERMINAL_PUNCT_STRIP_PATTERN = /[\s.!?。！？…,，、;；:：~～"'”’)\]）】»]+$/u
+
+function stripTerminalPunctuation(text) {
+  return String(text || '').trim().replace(TERMINAL_PUNCT_STRIP_PATTERN, '').trim()
+}
+
+function detectScriptLanguage(text, hint) {
+  const value = String(text || '')
+  const h = String(hint || '').toLowerCase()
+  if (/[\uac00-\ud7af]/.test(value)) return 'ko'
+  if (/[\u3040-\u30ff]/.test(value)) return 'ja'
+  if (h === 'ja' || h === 'ko' || h === 'en' || h === 'zh' || h === 'yue') return h
+  if (/[A-Za-z]/.test(value)) return 'en'
+  if (/[\u3400-\u9fff]/.test(value)) return 'zh'
+  return ''
+}
+
+function endsWithAnySuffix(text, endings) {
+  for (const ending of endings) {
+    if (ending && text.endsWith(ending)) return true
+  }
+  return false
+}
+
+function lastLatinWord(text) {
+  const match = String(text || '').toLowerCase().match(/[a-z]+(?:['’-][a-z]+)*$/)
+  return match ? match[0] : ''
+}
+
+function endsWithContinuationFragment(text, languageHint) {
+  const raw = stripTerminalPunctuation(text)
+  if (!raw) return false
+  const language = detectScriptLanguage(raw, languageHint)
+  if (language === 'ja') return endsWithAnySuffix(raw, JA_CONTINUATION_ENDINGS)
+  if (language === 'ko') return endsWithAnySuffix(raw, KO_CONTINUATION_ENDINGS)
+  if (language === 'en') return EN_INCOMPLETE_ENDINGS.has(lastLatinWord(raw))
+  return false
+}
+
+function endsWithFinalEnding(text, languageHint) {
+  const raw = stripTerminalPunctuation(text)
+  if (!raw) return false
+  const language = detectScriptLanguage(raw, languageHint)
+  if (language === 'ja') return endsWithAnySuffix(raw, JA_FINAL_ENDINGS)
+  if (language === 'ko') return endsWithAnySuffix(raw, KO_FINAL_ENDINGS)
+  return false
+}
+
+function evaluateSentenceCompleteness(rawText, languageHint) {
+  const text = String(rawText || '').trim()
+  if (!text) {
+    return { tier: 'short', reason: 'empty', terminalPunctuation: false, strongEnding: false, language: '' }
+  }
+  const language = detectScriptLanguage(text, languageHint)
+  const terminalPunctuation = SENTENCE_END_PATTERN.test(text)
+  const units = countPreviewUnits(text)
+  const meaningfulEnough = units.cjk >= 4 || units.tokens >= 2 || units.meaningful >= 8
+  if (!meaningfulEnough) {
+    return { tier: 'short', reason: 'too_short', terminalPunctuation, strongEnding: false, language }
+  }
+  const stripped = stripTerminalPunctuation(text)
+  const finalEnding = endsWithFinalEnding(stripped, language)
+  // Explicit final/polite forms (e.g. Korean "갑니까", "있습니다") win over
+  // continuation suffixes they happen to contain; otherwise a continuation
+  // ending overrides an ASR-supplied trailing period.
+  if (!finalEnding && endsWithContinuationFragment(stripped, language)) {
+    return { tier: 'incomplete', reason: 'continuation', terminalPunctuation, strongEnding: false, language }
+  }
+  if (terminalPunctuation) {
+    // Japanese/Korean ASR punctuation is auto-generated on partials, so only
+    // an explicit finite/polite ending counts as a strong completion there.
+    const strongEnding = language === 'ja' || language === 'ko'
+      ? finalEnding
+      : Boolean(stripped)
+    return {
+      tier: 'complete',
+      reason: strongEnding ? 'punctuation_final' : 'punctuation',
+      terminalPunctuation: true,
+      strongEnding,
+      language
+    }
+  }
+  if (finalEnding) {
+    return { tier: 'complete', reason: 'final_ending', terminalPunctuation: false, strongEnding: true, language }
+  }
+  return { tier: 'unknown', reason: 'no_signal', terminalPunctuation: false, strongEnding: false, language }
+}
+
+function decideSilenceEndpoint(assessment, turnProb, silenceMs, vadSettings) {
+  const vs = vadSettings || REALTIME_VAD
+  const soft = Math.max(Number(vs.silenceEndMs) || 280, Number(vs.ambiguousSilenceEndMs) || 600)
+  const hard = Math.max(soft, Number(vs.incompleteSilenceEndMs) || 900)
+  const tier = (assessment && assessment.tier) || 'unknown'
+  const prob = Number.isFinite(turnProb) ? turnProb : null
+  const silence = Number(silenceMs) || 0
+  if (tier === 'complete' && assessment && assessment.strongEnding) {
+    return { finish: true, reason: 'silence_complete' }
+  }
+  if (tier === 'complete') {
+    if (prob !== null && prob < 0.35 && silence < hard) return { finish: false, reason: 'hold_turn_incomplete' }
+    if (prob === null && silence < soft) return { finish: false, reason: 'hold_complete_soft' }
+    return { finish: true, reason: 'silence_complete' }
+  }
+  if (tier === 'incomplete') {
+    if (prob !== null && prob >= 0.9) return { finish: true, reason: 'silence_turn_confident' }
+    if (silence >= hard) return { finish: true, reason: 'silence_incomplete_extended' }
+    return { finish: false, reason: 'hold_continuation' }
+  }
+  if (prob !== null && prob >= 0.5) return { finish: true, reason: 'silence_turn' }
+  if (silence >= soft) return { finish: true, reason: 'silence_ambiguous' }
+  return { finish: false, reason: 'hold_ambiguous' }
+}
+
+function shouldEarlyFinalizePartial(committedText, currentText, silenceMs, languageHint) {
   if ((Number(silenceMs) || 0) < EARLY_FINALIZE_MIN_SILENCE_MS) return false
-  return endsWithSentencePunctuation(committedText) || endsWithSentencePunctuation(currentText)
+  const committed = String(committedText || '').trim()
+  const current = String(currentText || '').trim()
+  if (!committed && !current) return false
+  // Prefer the newest/longest hypothesis: if ASR has already extended a stale
+  // punctuation-ending prefix ("The boy." -> "The boy ran"), the older prefix
+  // must not trigger an early cut.
+  const latest = current && committed
+    ? (current.length >= committed.length ? current : committed)
+    : (current || committed)
+  const assessment = evaluateSentenceCompleteness(latest, languageHint)
+  return assessment.tier === 'complete' && assessment.strongEnding
 }
 
 // 1.2.5 preview policy:
@@ -456,12 +640,33 @@ function canReuseSpeculativeTranslation(source, finalText, translation) {
 }
 
 
-function translationCacheKey(config, text) {
+function translationCacheKey(config, text, glossaryHash) {
   const normalized = normalizeComparableSource(text)
   if (!normalized) return ''
   const baseUrl = String((config && config.baseUrl) || '').trim().replace(/\/+$/, '')
   const model = String((config && config.model) || '').trim()
+  const glossary = String(glossaryHash || 'none').replace(/[^a-z0-9_-]/gi, '').slice(0, 24) || 'none'
+  return `v3|${TRANSLATION_TARGET_LANG}|p${TRANSLATION_PROMPT_VERSION}|${baseUrl}|${model}|g${glossary}|${normalized}`
+}
+
+// 1.2.8 keeps read-through compatibility with 1.2.4–1.2.7 cache keys so
+// existing translation-cache.sqlite rows (v2, no glossary hash) still hit
+// after upgrading when no glossary is configured. Old normalization was
+// NFKC-free; v3 uses NFKC, so compute the legacy form separately.
+function normalizeLegacyComparableSource(value) {
+  return String(value || '').toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, '')
+}
+
+function translationLegacyCacheKey(config, text) {
+  const normalized = normalizeLegacyComparableSource(text)
+  if (!normalized) return ''
+  const baseUrl = String((config && config.baseUrl) || '').trim().replace(/\/+$/, '')
+  const model = String((config && config.model) || '').trim()
   return `v2|${TRANSLATION_TARGET_LANG}|p${TRANSLATION_PROMPT_VERSION}|${baseUrl}|${model}|${normalized}`
+}
+
+function isPersistableCacheSource(text) {
+  return normalizeComparableSource(text).length >= MIN_PERSIST_CACHE_CHARS
 }
 
 function translationCacheMeta(config, text) {
@@ -633,6 +838,87 @@ async function translateStreamWithQwen(text, config, previousPair, timeoutMs, op
   }
 }
 
+// 1.2.8: coalesce concurrent translation requests for the same cache key
+// (partial clause / speculative / final can race on the same sentence). The
+// first caller owns the network request; later callers attach as listeners and
+// receive streamed deltas. Aborting one caller only cancels the shared request
+// when no listeners remain.
+function createTranslationSingleflight(translateFn) {
+  const inflight = new Map()
+  let anonymousSeq = 0
+  return function runSharedTranslation(key, source, config, previousPair, timeoutMs, options) {
+    const handlers = options || {}
+    const externalSignal = handlers.signal || null
+    const onDelta = typeof handlers.onDelta === 'function' ? handlers.onDelta : null
+    const onEvent = typeof handlers.onEvent === 'function' ? handlers.onEvent : null
+    const abortError = () => {
+      const error = new Error('翻译已取消')
+      error.name = 'AbortError'
+      return error
+    }
+    if (externalSignal && externalSignal.aborted) return Promise.reject(abortError())
+    const mapKey = key || `__anonymous:${++anonymousSeq}`
+    let entry = key ? inflight.get(key) : null
+    const joined = Boolean(entry)
+    if (!entry) {
+      const controller = new AbortController()
+      entry = { controller, listeners: new Set(), waiters: new Set(), promise: null }
+      if (key) inflight.set(key, entry)
+      entry.promise = Promise.resolve()
+        .then(() => translateFn(source, config, previousPair, timeoutMs, {
+          signal: controller.signal,
+          onDelta: accumulated => {
+            for (const listener of Array.from(entry.listeners)) {
+              try { listener(accumulated) } catch (error) { /* ignore listener errors */ }
+            }
+          }
+        }))
+        .finally(() => {
+          if (key && inflight.get(key) === entry) inflight.delete(key)
+        })
+      // Avoid unhandled rejection when every listener aborts before attaching.
+      entry.promise.catch(() => {})
+    }
+    if (joined && onEvent) {
+      try { onEvent({ type: 'join' }) } catch (error) { /* ignore */ }
+    }
+    const waiter = {}
+    entry.waiters.add(waiter)
+    if (onDelta) entry.listeners.add(onDelta)
+    return new Promise((resolve, reject) => {
+      let settled = false
+      const cleanup = () => {
+        if (onDelta) entry.listeners.delete(onDelta)
+        entry.waiters.delete(waiter)
+        if (externalSignal) externalSignal.removeEventListener('abort', onAbort)
+      }
+      const onAbort = () => {
+        if (settled) return
+        settled = true
+        cleanup()
+        if (onEvent) {
+          try { onEvent({ type: 'abort' }) } catch (error) { /* ignore */ }
+        }
+        if (entry.waiters.size === 0) {
+          try { entry.controller.abort() } catch (error) { /* ignore */ }
+        }
+        reject(abortError())
+      }
+      const finish = (fn, value) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        fn(value)
+      }
+      if (externalSignal) externalSignal.addEventListener('abort', onAbort, { once: true })
+      entry.promise.then(
+        result => finish(resolve, result),
+        error => finish(reject, error)
+      )
+    })
+  }
+}
+
 function createVadState() {
   return {
     carry: new Int16Array(0),
@@ -643,8 +929,23 @@ function createVadState() {
     speechMs: 0,
     totalMs: 0,
     noiseFloor: 0.003,
-    utterance: null
+    utterance: null,
+    pendingEnd: null,
+    extendedLogged: false
   }
+}
+
+function pickUtteranceEvaluationText(utt) {
+  if (!utt) return ''
+  const committed = String(utt.committedText || '').trim()
+  const hypothesis = String(utt.lastHypothesis || '').trim()
+  if (!hypothesis) return committed
+  if (!committed) return hypothesis
+  return hypothesis.length >= committed.length ? hypothesis : committed
+}
+
+function currentUtteranceAssessment(utt) {
+  return evaluateSentenceCompleteness(pickUtteranceEvaluationText(utt), utt && utt.language)
 }
 
 function frameRms(frame) {
@@ -701,6 +1002,35 @@ function createSubtitleEngine(options) {
     getConfig: () => sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG),
     log
   })
+  const semanticTurn = createSmartTurnDetector({
+    modelPath: isPackaged
+      ? path.join(resourcesPath, 'smart-turn', 'models', 'smart-turn-v3.2-int8.onnx')
+      : path.join(appDir, 'smart-turn', 'models', 'smart-turn-v3.2-int8.onnx'),
+    log
+  })
+  const runSharedTranslation = createTranslationSingleflight(
+    (source, config, prevPair, timeoutMs, handlers) => translateStreamPrepared(source, config, prevPair, timeoutMs, handlers)
+  )
+
+  async function lookupTranslationCache(cacheKey, sourceText, config, options) {
+    const sourceNorm = normalizeComparableSource(sourceText)
+    const entry = await translationCacheStore.lookup(cacheKey, sourceNorm, config, options)
+    if (entry) return entry
+    // Draft lookups are memory-only: never expand them into persistent reads.
+    if (options && options.memoryOnly) return null
+    // Legacy v2 rows were produced before glossary protection existed; only
+    // reuse them when no glossary terms are active.
+    if (translationDictionary.getGlossaryHash() !== 'none') return null
+    const legacyKey = translationLegacyCacheKey(config, sourceText)
+    if (!legacyKey) return null
+    const legacyNorm = normalizeLegacyComparableSource(sourceText)
+    const legacyEntry = await translationCacheStore.lookup(legacyKey, legacyNorm, config)
+    if (!legacyEntry || !legacyEntry.translation) return null
+    log(`translate cache migrated v2->v3 layer=${legacyEntry.layer} chars=${String(sourceText || '').length}`)
+    void translationCacheStore.store(cacheKey, legacyEntry.translation, translationCacheMeta(config, sourceText), config)
+      .catch(error => log('translate cache migrate store failed: ' + ((error && error.message) || error)))
+    return legacyEntry
+  }
 
   // Glossary terms are replaced with placeholders before the request and
   // restored in streamed deltas and the final result, so names/terms survive
@@ -823,6 +1153,7 @@ function createSubtitleEngine(options) {
       model: info.label,
       worker: info.model,
       language: sessionLanguage || 'auto',
+      smartTurn: semanticTurn.status(),
       engines: {
         sensevoice: { ready: slots.sensevoice.ready, loading: slots.sensevoice.loading, error: slots.sensevoice.error },
         whisper: { ready: slots.whisper.ready, loading: slots.whisper.loading, error: slots.whisper.error }
@@ -990,6 +1321,7 @@ function createSubtitleEngine(options) {
   function start() {
     if (stopping) return
     if (process.platform !== 'win32') return
+    void semanticTurn.load()
     spawnSlot('sensevoice')
     spawnSlot('whisper')
   }
@@ -1020,7 +1352,9 @@ function createSubtitleEngine(options) {
       slot.generation += 1
       slot.pending.clear()
     }
+    clearPendingEndpoint(vad)
     vad = createVadState()
+    try { semanticTurn.close() } catch (error) { /* ignore */ }
     try { translationCacheStore.close() } catch (error) { /* ignore */ }
   }
 
@@ -1322,7 +1656,14 @@ function createSubtitleEngine(options) {
       aborted: false,
       promise: null
     }
-    spec.promise = translateStreamPrepared(candidate, config, previousPair, 15000, { signal: controller.signal })
+    const glossaryHash = translationDictionary.getGlossaryHash()
+    const specCacheKey = translationCacheKey(config, candidate, glossaryHash)
+    spec.promise = runSharedTranslation(specCacheKey, candidate, config, previousPair, 15000, {
+      signal: controller.signal,
+      onEvent: event => {
+        if (event && event.type === 'join') log(`translate speculative shared join chars=${candidate.length}`)
+      }
+    })
       .then(translation => {
         if (spec.aborted) return ''
         spec.translation = translation
@@ -1345,6 +1686,7 @@ function createSubtitleEngine(options) {
     if (utt.musicMode) return
     const committed = utt.committedText
     const config = sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG)
+    const glossaryHash = translationDictionary.getGlossaryHash()
 
     if (isChinesePassThrough(committed, utt.language, config)) {
       if (committed === utt.translatingSource && utt.partialDone) return
@@ -1395,12 +1737,17 @@ function createSubtitleEngine(options) {
       return
     }
 
-    const cacheKey = translationCacheKey(config, source)
+    const cacheKey = translationCacheKey(config, source, glossaryHash)
     const lookupSeq = (utt.partialCacheSeq || 0) + 1
     utt.partialCacheSeq = lookupSeq
     let cachedEntry = null
     try {
-      cachedEntry = await translationCacheStore.lookup(cacheKey, normalizeComparableSource(source), config)
+      cachedEntry = await lookupTranslationCache(
+        cacheKey,
+        source,
+        config,
+        isDraft ? { memoryOnly: true } : undefined
+      )
     } catch (error) {
       log('translate partial cache lookup failed: ' + ((error && error.message) || error))
     }
@@ -1457,8 +1804,11 @@ function createSubtitleEngine(options) {
     let firstAt = 0
     let lastEmitAt = 0
 
-    translateStreamPrepared(source, config, previousPair, 15000, {
+    runSharedTranslation(cacheKey, source, config, previousPair, 15000, {
       signal: controller.signal,
+      onEvent: event => {
+        if (event && event.type === 'join') log(`translate partial shared join mode=${isDraft ? 'draft' : 'clause'} chars=${source.length}`)
+      },
       onDelta: accumulated => {
         if (controller.signal.aborted || !active || utt.epoch !== sessionId || utt.finalRequested || utt.finalDone) return
         if (!firstAt) firstAt = Date.now()
@@ -1472,8 +1822,14 @@ function createSubtitleEngine(options) {
     }).then(translation => {
       if (controller.signal.aborted || utt.translateController !== controller) return
       if (!active || utt.epoch !== sessionId || utt.finalRequested || utt.finalDone) return
-      void translationCacheStore.store(cacheKey, translation, translationCacheMeta(config, source), config)
-        .catch(error => log('translate partial cache store failed: ' + ((error && error.message) || error)))
+      const persist = !isDraft && isPersistableCacheSource(source)
+      void translationCacheStore.store(
+        cacheKey,
+        translation,
+        translationCacheMeta(config, source),
+        config,
+        persist ? undefined : { memoryOnly: true }
+      ).catch(error => log('translate partial cache store failed: ' + ((error && error.message) || error)))
       utt.partialTranslation = translation
       utt.partialDone = true
       utt.partialDraft = isDraft
@@ -1535,10 +1891,12 @@ function createSubtitleEngine(options) {
       finishUtteranceResult(utt, text, dictHit.translation, true, '')
       return
     }
-    const finalCacheKey = translationCacheKey(config, text)
+    const finalCacheKey = translationCacheKey(config, text, translationDictionary.getGlossaryHash())
+    const persistFinal = isPersistableCacheSource(text)
+    const finalStoreOptions = persistFinal ? undefined : { memoryOnly: true }
     let cachedEntry = null
     try {
-      cachedEntry = await translationCacheStore.lookup(finalCacheKey, normalizeComparableSource(text), config)
+      cachedEntry = await lookupTranslationCache(finalCacheKey, text, config)
     } catch (error) {
       log('translate final cache lookup failed: ' + ((error && error.message) || error))
     }
@@ -1563,7 +1921,7 @@ function createSubtitleEngine(options) {
       if (!active || utt.epoch !== sessionId || utt.finalDone || utt.discarded) return
       const specTranslation = speculative.done ? speculative.translation : ''
       if (canReuseSpeculativeTranslation(speculative.source, text, specTranslation)) {
-        void translationCacheStore.store(finalCacheKey, specTranslation, translationCacheMeta(config, text), config)
+        void translationCacheStore.store(finalCacheKey, specTranslation, translationCacheMeta(config, text), config, finalStoreOptions)
           .catch(error => log('translate final cache store failed: ' + ((error && error.message) || error)))
         previousPair = { source: text, translation: specTranslation }
         lastSource = text
@@ -1582,6 +1940,11 @@ function createSubtitleEngine(options) {
     // translation instead of paying for a duplicate final request.
     const reusePartial = canReusePartialTranslation(utt.translatingSource, text, utt.partialDone, utt.partialTranslation)
     if (reusePartial) {
+      // The partial may have been a memory-only early draft; persist the
+      // authoritative final under the final cache key so a repeated line can
+      // hit SQLite next time.
+      void translationCacheStore.store(finalCacheKey, utt.partialTranslation, translationCacheMeta(config, text), config, finalStoreOptions)
+        .catch(error => log('translate final cache store failed: ' + ((error && error.message) || error)))
       previousPair = { source: text, translation: utt.partialTranslation }
       lastSource = text
       log(`translate final reused partial chars=${text.length}`)
@@ -1596,8 +1959,11 @@ function createSubtitleEngine(options) {
     let firstAt = 0
     let lastEmitAt = 0
 
-    translateStreamPrepared(text, config, previousPair, 15000, {
+    runSharedTranslation(finalCacheKey, text, config, previousPair, 15000, {
       signal: controller.signal,
+      onEvent: event => {
+        if (event && event.type === 'join') log(`translate final shared join chars=${text.length}`)
+      },
       onDelta: accumulated => {
         if (controller.signal.aborted || !active || utt.epoch !== sessionId || utt.finalDone) return
         if (!firstAt) firstAt = Date.now()
@@ -1611,7 +1977,7 @@ function createSubtitleEngine(options) {
     }).then(translation => {
       if (controller.signal.aborted || utt.finalDone) return
       if (!active || utt.epoch !== sessionId) return
-      void translationCacheStore.store(finalCacheKey, translation, translationCacheMeta(config, text), config)
+      void translationCacheStore.store(finalCacheKey, translation, translationCacheMeta(config, text), config, finalStoreOptions)
         .catch(error => log('translate final cache store failed: ' + ((error && error.message) || error)))
       previousPair = { source: text, translation }
       lastSource = text
@@ -1670,15 +2036,14 @@ function createSubtitleEngine(options) {
       utt.displayedText = text
       emitOriginal(utt, text, false)
     }
-    // SenseVoice punctuation at the end of a partial is a good sentence
-    // boundary signal when either LocalAgreement has confirmed it or the
-    // audio has already been silent for a couple of frames. Finalize early
-    // instead of waiting for the full VAD silence timeout.
+    // 1.2.8: SenseVoice appends punctuation to partials, so early finalize
+    // now requires a strongly complete sentence (no continuation ending;
+    // finite/polite ending for ja/ko) instead of punctuation alone.
     if (state && state.utterance === utt && state.speaking &&
         durationMs >= REALTIME_VAD.minSpeechMs &&
-        shouldEarlyFinalizePartial(utt.committedText, text, state.silenceMs)) {
-      log(`sense early finalize chars=${text.length} silence=${Math.round(state.silenceMs || 0)}ms total=${Math.round(durationMs || 0)}ms`)
-      finishUtterance(state, false)
+        shouldEarlyFinalizePartial(utt.committedText, text, state.silenceMs, language)) {
+      log(`sense early finalize chars=${text.length} silence=${Math.round(state.silenceMs || 0)}ms total=${Math.round(durationMs || 0)}ms lang=${language || 'auto'}`)
+      finishUtterance(state, false, 'early_punct')
       return
     }
     // Chinese / Cantonese sources need no translation API call: show the
@@ -1798,13 +2163,17 @@ function createSubtitleEngine(options) {
     })
   }
 
-  function finishUtterance(state, carryOverTail) {
+  function finishUtterance(state, carryOverTail, reason) {
     if (!state.speaking) return
     const frames = state.frames
     const utt = state.utterance
     const speechMs = state.speechMs
     const totalMs = state.totalMs
-    if (utt) utt.durationMs = totalMs
+    const endReason = reason || (carryOverTail ? 'maxlen' : 'silence')
+    if (utt) {
+      utt.durationMs = totalMs
+      utt.endReason = endReason
+    }
     const vs = currentVadSettings()
     state.speaking = false
     state.frames = []
@@ -1812,6 +2181,9 @@ function createSubtitleEngine(options) {
     state.speechMs = 0
     state.totalMs = 0
     state.utterance = null
+    clearPendingEndpoint(state)
+    state.pendingEnd = null
+    state.extendedLogged = false
     state.preRoll = carryOverTail ? frames.slice(-TAIL_OVERLAP_FRAMES) : []
     if (speechMs < vs.minSpeechMs || frames.length < 2 || !utt) {
       if (utt) discardUtterance(utt)
@@ -1819,10 +2191,14 @@ function createSubtitleEngine(options) {
     }
     utt.finalRequested = true
     const pcm = concatFrames(frames)
-    log(`utterance ${Math.round(totalMs)}ms speech=${Math.round(speechMs)}ms samples=${pcm.length} engine=${utt.engine}`)
+    log(`utterance ${Math.round(totalMs)}ms speech=${Math.round(speechMs)}ms samples=${pcm.length} engine=${utt.engine} reason=${endReason}`)
     if (utt.engine === 'sensevoice') {
-      abortPartialTranslation(utt)
+      // Start the speculative request first so it can join an in-flight
+      // partial translation for the same key before we release partial's
+      // waiter; aborting the partial then no longer cancels the shared HTTP
+      // stream.
       startSpeculativeTranslation(utt)
+      abortPartialTranslation(utt)
       requestSlot(slots.sensevoice, 'decode', { pcm, partial: false }, 30000)
         .then(result => handleSenseFinal(utt, result))
         .catch(error => {
@@ -1867,6 +2243,75 @@ function createSubtitleEngine(options) {
       })
   }
 
+  function clearPendingEndpoint(state) {
+    const pending = state && state.pendingEnd
+    if (pending && pending.timer) {
+      clearTimeout(pending.timer)
+      pending.timer = null
+    }
+  }
+
+  function evaluatePendingEndpoint(state) {
+    if (!active || state !== vad || !state.speaking || !state.pendingEnd) return false
+    const pending = state.pendingEnd
+    const timedOut = !pending.smartSettled &&
+      (pending.timedOut || Date.now() - pending.startedAt >= SMART_TURN_TIMEOUT_MS)
+    if (!pending.smartSettled && !timedOut) return false
+    if (pending.timer) {
+      clearTimeout(pending.timer)
+      pending.timer = null
+    }
+    const assessment = currentUtteranceAssessment(state.utterance)
+    const turnProb = pending.smartSettled ? pending.smartProb : null
+    const decision = decideSilenceEndpoint(assessment, turnProb, state.silenceMs, currentVadSettings())
+    if (pending.lastDecision !== decision.reason) {
+      pending.lastDecision = decision.reason
+      log(`sense endpoint ${decision.finish ? 'finish' : 'hold'} reason=${decision.reason} tier=${assessment.tier} turn=${turnProb === null ? 'na' : Number(turnProb).toFixed(2)} silence=${Math.round(state.silenceMs)}ms total=${Math.round(state.totalMs)}ms`)
+    }
+    if (decision.finish) {
+      finishUtterance(state, false, decision.reason)
+      return true
+    }
+    return false
+  }
+
+  function startPauseEndpointCheck(state) {
+    const pending = {
+      startedAt: Date.now(),
+      smartSettled: false,
+      smartProb: null,
+      timedOut: false,
+      timer: null,
+      lastDecision: ''
+    }
+    const utt = state.utterance
+    const useTurnModel = Boolean(utt && utt.engine === 'sensevoice' && semanticTurn.canPredict())
+    if (useTurnModel) {
+      // Wake up even if no more audio frames arrive (e.g. capture stalls or a
+      // test feeds the whole clip at once): evaluate with the text fallback
+      // once the 220ms Smart Turn budget is spent.
+      pending.timer = setTimeout(() => {
+        pending.timer = null
+        if (state.pendingEnd !== pending || state !== vad) return
+        pending.timedOut = true
+        evaluatePendingEndpoint(state)
+      }, SMART_TURN_TIMEOUT_MS)
+      const pcm = concatFrames(state.frames)
+      semanticTurn.predict(pcm)
+        .then(prob => { pending.smartProb = prob })
+        .catch(() => { pending.smartProb = null })
+        .finally(() => {
+          pending.smartSettled = true
+          if (active && state === vad && state.pendingEnd === pending) {
+            evaluatePendingEndpoint(state)
+          }
+        })
+    } else {
+      pending.smartSettled = true
+    }
+    return pending
+  }
+
   function feedFrame(frame) {
     const vs = currentVadSettings()
     const rms = frameRms(frame)
@@ -1887,6 +2332,8 @@ function createSubtitleEngine(options) {
         vad.silenceMs = 0
         vad.speechMs = FRAME_MS
         vad.totalMs = vad.frames.length * FRAME_MS
+        vad.pendingEnd = null
+        vad.extendedLogged = false
         vad.utterance = createUtterance(engine)
       }
       return
@@ -1896,15 +2343,55 @@ function createSubtitleEngine(options) {
     if (isSpeech) {
       vad.speechMs += FRAME_MS
       vad.silenceMs = 0
+      // Speech resumed during a pause check: keep the same utterance and
+      // discard the pending endpoint decision (natural cross-pause merge).
+      if (vad.pendingEnd) {
+        clearPendingEndpoint(vad)
+        vad.pendingEnd = null
+      }
     } else {
       vad.silenceMs += FRAME_MS
     }
-    const endBySilence = vad.silenceMs >= vs.silenceEndMs && vad.speechMs >= vs.minSpeechMs
-    const endByLength = vad.totalMs >= vs.maxUtteranceMs && vad.speechMs >= vs.minSpeechMs
-    if (endBySilence || endByLength) {
-      const carryOverTail = endByLength && !endBySilence && vad.silenceMs < vs.silenceEndMs
-      finishUtterance(vad, carryOverTail)
-    } else if (vad.silenceMs >= 700 && vad.speechMs < vs.minSpeechMs) {
+
+    if (vad.silenceMs >= vs.silenceEndMs && vad.speechMs >= vs.minSpeechMs) {
+      // Whisper decodes only at utterance end, so there is no partial text to
+      // assess; keep its original short silence endpoint.
+      if (!vad.utterance || vad.utterance.engine !== 'sensevoice') {
+        finishUtterance(vad, false, 'silence')
+        return
+      }
+      if (!vad.pendingEnd) {
+        const assessment = currentUtteranceAssessment(vad.utterance)
+        if (assessment.tier === 'complete' && assessment.strongEnding) {
+          finishUtterance(vad, false, 'silence_complete')
+          return
+        }
+        vad.pendingEnd = startPauseEndpointCheck(vad)
+        log(`sense endpoint pause tier=${assessment.tier} reason=${assessment.reason} chars=${pickUtteranceEvaluationText(vad.utterance).length} silence=${Math.round(vad.silenceMs)}ms`)
+      }
+      if (evaluatePendingEndpoint(vad)) return
+      maybeRequestPartial(vad)
+      return
+    }
+
+    const totalCap = vs.maxUtteranceMs
+    if (vad.totalMs >= totalCap && vad.speechMs >= vs.minSpeechMs) {
+      const extendCap = Math.max(totalCap, Number(vs.maxUtteranceExtendMs) || totalCap)
+      const assessment = currentUtteranceAssessment(vad.utterance)
+      const canExtend = Boolean(vs.maxUtteranceExtendMs) && vad.totalMs < extendCap && assessment.tier === 'incomplete'
+      if (canExtend) {
+        if (!vad.extendedLogged) {
+          vad.extendedLogged = true
+          log(`sense extend reason=maxlen_incomplete total=${Math.round(vad.totalMs)}ms silence=${Math.round(vad.silenceMs)}ms chars=${pickUtteranceEvaluationText(vad.utterance).length}`)
+        }
+        maybeRequestPartial(vad)
+        return
+      }
+      const carryOverTail = vad.silenceMs < vs.silenceEndMs
+      finishUtterance(vad, carryOverTail, vad.extendedLogged ? 'maxlen_extended' : 'maxlen')
+      return
+    }
+    if (vad.silenceMs >= 700 && vad.speechMs < vs.minSpeechMs) {
       // A click or short noise burst: drop it.
       if (vad.utterance) discardUtterance(vad.utterance)
       vad.speaking = false
@@ -1914,6 +2401,9 @@ function createSubtitleEngine(options) {
       vad.silenceMs = 0
       vad.speechMs = 0
       vad.totalMs = 0
+      clearPendingEndpoint(vad)
+      vad.pendingEnd = null
+      vad.extendedLogged = false
     } else {
       maybeRequestPartial(vad)
     }
@@ -1978,6 +2468,7 @@ function createSubtitleEngine(options) {
     active = false
     sessionId += 1
     abortAllTranslations()
+    clearPendingEndpoint(vad)
     vad = createVadState()
     sessionLanguage = ''
     previousPair = null
@@ -2012,11 +2503,13 @@ function createSubtitleEngine(options) {
     pushAudio,
     resetSession,
     testTranslation,
-    getCacheStats: () => ({
-      ...translationCacheStore.stats(),
-      dictionary: translationDictionary.stats()
+    getCacheStats: async () => ({
+      ...(await translationCacheStore.stats()),
+      dictionary: translationDictionary.stats(),
+      smartTurn: semanticTurn.status()
     }),
     getDictionaryStats: () => translationDictionary.stats(),
+    getSmartTurnStatus: () => semanticTurn.status(),
     clearTranslationCache: () => translationCacheStore.clear()
   }
 }
@@ -2037,17 +2530,24 @@ module.exports = {
   isUsefulPreviewSource,
   hasUsefulPartialIncrement,
   normalizeComparableSource,
+  isPersistableCacheSource,
   canReusePartialTranslation,
   extractCompleteClauseSource,
   previewTranslationSource,
   previewTranslationSourceFor,
   isUsefulEarlyDraftSource,
   canReuseSpeculativeTranslation,
+  evaluateSentenceCompleteness,
+  decideSilenceEndpoint,
   REALTIME_VAD,
   endsWithSentencePunctuation,
   shouldEarlyFinalizePartial,
+  createTranslationSingleflight,
   createTranslationCache,
   translationCacheKey,
+  normalizeLegacyComparableSource,
+  translationLegacyCacheKey,
+  MIN_PERSIST_CACHE_CHARS,
   TRANSLATION_TARGET_LANG,
   TRANSLATION_PROMPT_VERSION,
   cleanTranslation

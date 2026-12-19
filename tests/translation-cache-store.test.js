@@ -36,15 +36,15 @@ function sampleMeta(extra) {
   }
 }
 
-function cacheKeyFor(baseUrl, model, text) {
-  return translationCacheKey({ baseUrl, model }, text)
+function cacheKeyFor(baseUrl, model, text, glossaryHash) {
+  return translationCacheKey({ baseUrl, model }, text, glossaryHash)
 }
 
-test('1.2.4 cache key is v2 and varies by endpoint, model, prompt version and normalized text', () => {
+test('1.2.8 cache key is v3 and varies by endpoint, model, glossary hash, prompt version and normalized text', () => {
   assert.equal(TRANSLATION_TARGET_LANG, 'zh-Hans')
   assert.equal(TRANSLATION_PROMPT_VERSION, 1)
   const base = cacheKeyFor('http://127.0.0.1:1234/v1/', 'hy-mt2-1.8b', '  Hello   world!  ')
-  assert.ok(base.startsWith('v2|zh-Hans|p1|http://127.0.0.1:1234/v1|hy-mt2-1.8b|'))
+  assert.ok(base.startsWith('v3|zh-Hans|p1|http://127.0.0.1:1234/v1|hy-mt2-1.8b|gnone|'))
   const same = cacheKeyFor('http://127.0.0.1:1234/v1', 'hy-mt2-1.8b', 'Hello world!')
   assert.equal(base, same)
   const otherModel = cacheKeyFor('http://127.0.0.1:1234/v1', 'qwen4-35b-a3b', 'Hello world!')
@@ -53,6 +53,15 @@ test('1.2.4 cache key is v2 and varies by endpoint, model, prompt version and no
   assert.notEqual(base, otherUrl)
   const otherText = cacheKeyFor('http://127.0.0.1:1234/v1', 'hy-mt2-1.8b', 'Hello there!')
   assert.notEqual(base, otherText)
+  const glossaryA = cacheKeyFor('http://127.0.0.1:1234/v1', 'hy-mt2-1.8b', 'Hello world!', 'abc123')
+  const glossaryB = cacheKeyFor('http://127.0.0.1:1234/v1', 'hy-mt2-1.8b', 'Hello world!', 'def456')
+  assert.ok(glossaryA.includes('|gabc123|'))
+  assert.notEqual(base, glossaryA)
+  assert.notEqual(glossaryA, glossaryB)
+  assert.equal(
+    cacheKeyFor('http://127.0.0.1:1234/v1', 'hy-mt2-1.8b', '５０％！'),
+    cacheKeyFor('http://127.0.0.1:1234/v1', 'hy-mt2-1.8b', '50%!')
+  )
 })
 
 test('1.2.4 sqlite store persists entries across reopen and guards source_norm collisions', () => {
@@ -65,6 +74,8 @@ test('1.2.4 sqlite store persists entries across reopen and guards source_norm c
   assert.equal(first.get(key, 'hello world'), '你好')
   assert.equal(first.get(key, 'different source'), '', 'source_norm mismatch must not hit')
   assert.equal(first.stats().entries, 1)
+  assert.equal(first.stats().cumulativeHits, 1)
+  assert.equal(first.stats().hitRows, 1)
   first.close()
 
   const second = createSqliteStore({ dbPath })
@@ -100,9 +111,37 @@ test('1.2.4 manager reuses persisted sqlite cache after a process-like restart',
   assert.equal(stats.hits.sqlite, 1)
   assert.equal(stats.hits.memory, 1)
   assert.equal(stats.sqlite.entries, 1)
+  assert.equal(stats.sqlite.cumulativeHits, 1)
+  assert.equal(stats.sqlite.hitRows, 1)
   assert.ok(stats.sqlite.fileBytes > 0)
   assert.ok(stats.memoryEntries >= 1)
   b.close()
+  removeDir(dir)
+})
+
+test('1.2.8 memoryOnly store/lookup keeps drafts and fragments out of persistent sqlite', async () => {
+  const dir = makeTmpDir('memory-only')
+  const cfg = () => ({ cacheBackend: 'sqlite', redisUrl: '' })
+  const key = cacheKeyFor('http://127.0.0.1:1234/v1', 'hy-mt2-1.8b', 'draft fragment')
+  const meta = sampleMeta({ sourceNorm: 'draftfragment', sourceText: 'draft fragment' })
+  const a = createTranslationCacheManager({ dataDir: dir, getConfig: cfg })
+  assert.equal(await a.store(key, '草稿译文', meta, undefined, { memoryOnly: true }), true)
+  const statsA = await a.stats()
+  assert.equal(statsA.sqlite.entries, 0)
+  assert.equal((await a.lookup(key, meta.sourceNorm, undefined, { memoryOnly: true })).layer, 'memory')
+  a.close()
+
+  const b = createTranslationCacheManager({ dataDir: dir, getConfig: cfg })
+  assert.equal(await b.lookup(key, meta.sourceNorm, undefined, { memoryOnly: true }), null)
+
+  // A persisted entry is readable normally, but memoryOnly lookups must not touch sqlite.
+  await b.store(key, '最终译文', meta)
+  assert.equal((await b.stats()).sqlite.entries, 1)
+  b.close()
+  const c = createTranslationCacheManager({ dataDir: dir, getConfig: cfg })
+  assert.equal(await c.lookup(key, meta.sourceNorm, undefined, { memoryOnly: true }), null)
+  assert.deepEqual(await c.lookup(key, meta.sourceNorm), { translation: '最终译文', layer: 'sqlite' })
+  c.close()
   removeDir(dir)
 })
 

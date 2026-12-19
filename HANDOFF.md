@@ -1,6 +1,6 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-18（1.2.7 已完成并发布 GitHub Release v1.2.7：内置短语包扩充到 825 条，ja 327 / ko 244 / en 254；候选上限 240→600；Windows 便携包与真实 ASR e2e 验证通过）
+最后更新：2026-12-19（1.2.8 已完成并发布：缓存统计异步修复/缓存 key v3 + v2 旧缓存读透迁移/草稿与碎片不落盘/同 key 单飞合并；断句完整度判断、自适应静音与软上限、Smart Turn v3.2 ONNX 语义端点；57/57 单测、真实多语言 e2e、持久化与旧缓存迁移 e2e、音乐回归、Windows 便携包探针通过）
 
 ## 0. 每轮迭代约定（必须执行）
 
@@ -8,6 +8,37 @@
 - 每轮结束必须同步更新：`HANDOFF.md`、`README.md`、`docs/wiki/` 对应架构/演进/测试文档、新增 `docs/wiki/releases/v<版本>.md`，并在 `docs/wiki/05-iteration-log.md` 追加一条本轮迭代记录（目标、改动、测试、产物、遗留）。
 - 旧版本产物与旧 Release 不覆盖、不删除；新版本使用新的 `release-x.y.z/` 目录与新的 artifactName。
 - 文档与提交中不得出现个人 API Key、内网翻译地址、Gitea 凭据或带个人配置的 `state.json`。
+
+### 本轮迭代：1.2.8（缓存可见性/质量治理 + 音频断句完整度判断 + Smart Turn 语义端点）— 已完成并发布 GitHub Release v1.2.8
+
+- 需求：用户反馈“翻译缓存感觉没用上、放了一段时间也没看到数据”，并要求优化音频断句规则、判断完整句子；确认按 1.2.8 方案执行（只做 Windows，保留 1.2.0–1.2.7 旧产物）。
+- 实现：
+  1. **缓存统计修复**：`getCacheStats` 改为 async 并 `await translationCacheStore.stats()`，返回 `{...storeStats, dictionary, smartTurn}`，修复 UI 永远显示 0；SQLite `stats()` 新增 `cumulativeHits`（`SUM(hit_count)`）与 `hitRows`（`hit_count>0` 行数）；设置弹窗打开期间每 2 秒静默刷新，显示“磁盘累计命中 X 次 / Y 条”。
+  2. **缓存治理与 key v3**：`v3|zh-Hans|p1|<baseUrl>|<model>|g<glossaryHash>|<normalized>`；`normalizeComparableSource` 增加 NFKC；新增 `getGlossaryHash()`（SHA-256 前 12 位，空为 `none`）；归一化长度 `<4` 不落持久化（`MIN_PERSIST_CACHE_CHARS=4`）；草稿 partial 仅 `{memoryOnly:true}` 读写内存 LRU，不落 SQLite/Redis；final 复用 speculative/partial 时写最终 key；最终句持久化。**旧缓存兼容**：无术语表（`g=none`）时 v3 未命中会回退按 v2 key 查询 SQLite/Redis，命中后读透返回并异步写入 v3（日志 `translate cache migrated v2->v3`），避免升级后旧缓存变死数据；有术语表时不复用 v2，防止绕过术语保护。
+  3. **单飞合并**：`createTranslationSingleflight` 合并同缓存 key 并发请求；finalizing SenseVoice 时先 `startSpeculativeTranslation` 再 `abortPartialTranslation`，speculative 可 join 在途 partial 并在其取消后继续请求。
+  4. **断句完整度**：新增 `evaluateSentenceCompleteness`、`decideSilenceEndpoint`、`pickUtteranceEvaluationText`、`currentUtteranceAssessment`；`shouldEarlyFinalizePartial` 改为取最长/最新 hypothesis 且仅 `complete && strongEnding` 提前收句；`REALTIME_VAD` 保留 `silenceEndMs=280`、`maxUtteranceMs=3400`、`partialIntervalMs=280`，新增 `maxUtteranceExtendMs=5200`、`ambiguousSilenceEndMs=600`、`incompleteSilenceEndMs=900`；SenseVoice 280ms 停顿后评估完整度：强完整句立即收句；否则 pending 等待 Smart Turn（220ms 预算，超时/不可用回退文本规则），未完成最长续 900ms、不确定 600ms 或 `turn>=0.5`、完整但弱结尾用 `prob<0.35` 延长；续接型且总长≥3400ms 可延至 5200ms，其余 3400ms 收句；语音恢复清除 pending 允许跨短停顿合并；Whisper 保持 280ms 静音端点。日/韩完整度规则增强（日文续接助词/连接词、终结形式与 `いらっしゃいませ` 等问候语；韩语终结形式优先于续接后缀）。`finishUtterance` 日志带 `reason=`。
+  5. **pending 端点 timer 修复**：新增 `clearPendingEndpoint`/`evaluatePendingEndpoint` 与 220ms `setTimeout` 唤醒，`.finally` 在预测完成后也触发评估，修复“整段音频一次性推送/音频帧停止时 pending 永不收句”导致的集成超时；stop/endCapture/finish/噪声丢弃/语音恢复均清理 timer。
+  6. **Smart Turn v3.2**：新建 `smart-turn.js`，`prepareTurnAudioWindow(pcm)` 取末尾最多 8s（128000 samples）Float32 前端补零、Int16/32768；懒加载 `onnxruntime-node@1.20.1`，`InferenceSession.create`，输入 `audio [1,128000]` float32，输出 `probability` 0..1 clamp，并发 `canPredict=false`，失败静默回退；模型 `soniqo/Smart-Turn-v3.2-ONNX` int8，BSD-2-Clause，11,123,370 bytes，SHA-256 `00CD131551E8D1E9011F31345EDB632A26116DD83E159782C4DDFF610718EA31`；`tools/fetch-smart-turn-model.js` 下载并校验；`smart-turn/models/` 随包 `extraResources` 到 `resources/smart-turn/models`；`getStatus().smartTurn` 与 `getSmartTurnStatus()` 暴露状态。
+  7. **UI/许可/打包**：缓存状态显示“磁盘累计命中 X 次 / Y 条”“语义断句 Smart Turn 已就绪/文本规则”；新增 `licenses/Smart-Turn-BSD-2-Clause.txt`，`THIRD_PARTY_NOTICES.md` 补充 Smart Turn 模型来源与许可；`package.json` 版本 1.2.8、`artifactName` 更新、新增 `model:fetch:smart-turn`；`build.files` 加 `smart-turn.js`；`.gitignore` 加 `release-1.2.8/`、`smart-turn/models/`。
+- 验证（全部通过）：
+  - 单测 **57/57 PASS**：`tests/music-classification.test.js tests/translation-scheduling.test.js tests/translation-cache-store.test.js tests/translation-dictionary.test.js tests/smart-turn.test.js`（新增覆盖完整度/端点决策/单飞/persistable/日文问候/async 统计/v3 key/cumulativeHits/memoryOnly/术语哈希/legacy key/音频窗口/模型降级/真实模型推理）。
+  - Smart Turn 模型实测（`smart-turn-probe.js`，load 51ms）：日/韩/英/日文测试 wav 在 25/50/70/85/100% 位置的概率，句末显著升高（如 `pack_ja` 70/85/100% = 0.174/0.009/0.966；`pack_en` 100% = 0.987；`ko_live` 100% = 0.956），句中停顿通常低，符合语义端点预期。
+  - 真实 SenseVoice + LM Studio `hy-mt2-1.8b` e2e：日文 `pack_ja.wav` 3 句 final 全短语包 exact（大家好/那么开始吧/今天就到这里），final 1976/4553/6927ms，reason `silence_complete`/`early_punct`/`silence_complete`，Smart Turn ready；英文 `pack_en.wav` 4 句全 `silence_complete`（1602/4002/6186/8678ms），requests=0 全 exact；韩语 `ko_live.wav` final 4105/7915/8090ms、requests=6、SQLite 2 条（长句 3424ms `maxlen`，短尾句 `silence_turn` turn=0.99 352ms）。
+  - 持久化缓存双会话 e2e（同 dataDir 新建第二个引擎）：run1 cold `requests=6 sqliteEntries=2 cumulativeHits=0 writes=2`；run2 warm `requests=4 sqliteEntries=2 cumulativeHits=2 hitRows=2 diskHits=2 memHits=0 writes=0`；`PASS_CHECKS` 全 true（草稿/短碎片不落盘）。
+  - 旧缓存 v2 读透迁移 e2e（预置 2 条 v2 韩语句子）：final 复用旧译文，`requests=4`，`sqlite entries=4 (2 v2 + 2 v3)`、`cumulativeHits=2`、`diskHits=2`、`writes=2`，日志 2 条 `translate cache migrated v2->v3 layer=sqlite`。
+  - 音乐/语音集成回归 **7/7 PASS**（`integration-128.js`，含 Whisper 纯音乐/英文翻译）。
+  - 便携 exe 干净 profile 探针 exit=0：`version=1.2.8`；SenseVoice + Whisper 双引擎 ready；`smartTurn={ready:true,error:"",threshold:0.5,model:"smart-turn-v3.2-int8.onnx"}`；`cacheBackend=sqlite/effective=sqlite`、内存/磁盘 0、0 命中；`dictionary={phrases:825,glossary:0,glossaryHash:"none",fuzzyCandidates:824}`；弹窗打开，缓存状态文案含“磁盘累计命中”“语义断句 Smart Turn 已就绪”；日志 `smart-turn ready ... loadMs=612`。证据 `release-1.2.8/verify/win-1.2.8-portable-probe.png(.log)`。
+  - 打包结构核对：`resources/smart-turn/models/{smart-turn-v3.2-int8.onnx,config.json,LICENSE}`；`app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v3` 仅含 `win32/x64`；`sherpa-onnx-node`、`sherpa-onnx-win-x64` 均在；`npm ls --depth=0` 干净。
+- 环境注意：
+  - 同进程先 `require('sherpa-onnx-node')` 再加载 `onnxruntime-node` 会报 `The operating system cannot run %1`；先 onnxruntime 后 sherpa 正常。真实应用主进程不 require sherpa（子进程加载），不影响运行；e2e 脚本需在顶部先 `require('onnxruntime-node')`。
+  - `node_modules/onnxruntime-node` 已装 1.20.1；Linux 交叉构建需 `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` 避免 postinstall 下载 CUDA 包（1.2.8 未重建多平台包）。
+- 产物：`release-1.2.8/TV-Atlas-1.2.8-win-x64.exe`，**427,040,301 bytes**，SHA-256 `7A8B6E5C65EFA942259AF557B878DACFABF8306F16DA8D27F7AD801181818E70`（含最后的 v2 读透迁移改动后重建；旧 1.2.0–1.2.7 产物全部保留）。
+- 发布：GitHub Release `v1.2.8`（发布详情回填）。
+- 遗留：
+  - 语义断句仅在 280ms 停顿后做一次 220ms 预算的 Smart Turn 预测；若模型加载/推理超时自动回退文本规则，不会阻塞字幕。
+  - Smart Turn 模型 int8 11.1MB 使便携包增大 ~8.2MB（418.8MB → 427.0MB）；非 Windows 未重新构建，仍沿用 1.2.0 多平台包（未包含 Smart Turn 资源与字幕引擎）。
+  - 旧 v2 缓存只在无术语表时读透迁移；配置了术语表时不复用旧行（避免绕过术语保护），旧行按 TTL/LRU 自然淘汰。
+  - 草稿预览/投机/短碎片仍可能发起模型请求（不落盘），完整句仍需等待 Smart Turn/文本判定的最长续接窗口（未完成最长 900ms），延迟与完整度存在权衡，后续可按语言进一步调参。
 
 ### 本轮迭代：1.2.7（内置短语包扩充到 825 条，候选上限 600）— 已完成并发布 GitHub Release v1.2.7
 

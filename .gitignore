@@ -10,6 +10,7 @@ release-1.2.4/
 release-1.2.5/
 release-1.2.6/
 release-1.2.7/
+release-1.2.8/
 data/
 test-shots/
 *.log
@@ -18,9 +19,10 @@ test-shots/
 .DS_Store
 Thumbs.db
 
-# 本地 Whisper / SenseVoice 模型（体积较大，使用 npm run model:fetch 下载）
+# 本地 Whisper / SenseVoice / Smart Turn 模型（体积较大，使用 npm run model:fetch 下载）
 whisper/models/
 sensevoice/models/
+smart-turn/models/
 
 # 环境变量与本机配置
 .env

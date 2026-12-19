@@ -17,6 +17,7 @@
 
 const fs = require('fs')
 const path = require('path')
+const crypto = require('crypto')
 
 const PACK_VERSION = 1
 const MAX_SOURCE_CHARS = 160
@@ -170,6 +171,7 @@ function createTranslationDictionary(options) {
   let invalidLines = 0
   let phrases = 0
   let glossaryCount = 0
+  let glossaryHash = 'none'
   let lastError = ''
 
   function addPhrase(entry, origin, overwrite) {
@@ -242,6 +244,7 @@ function createTranslationDictionary(options) {
     for (const file of user.glossaryFiles) loadFile(file, 'glossary', true)
     phrases = exact.size
     glossaryCount = glossary.length
+    glossaryHash = computeGlossaryHash()
     for (const row of exact.values()) {
       if (row.norm.length <= FUZZY_MAX_CHARS) fuzzyRows.push(row)
     }
@@ -360,12 +363,25 @@ function createTranslationDictionary(options) {
     return { text: out, restore, replaced: used.length }
   }
 
+  function computeGlossaryHash() {
+    if (!glossary.length) return 'none'
+    const canonical = glossary
+      .map(entry => [entry.term, entry.translation, entry.lang, Boolean(entry.caseSensitive)])
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+    return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex').slice(0, 12)
+  }
+
+  function getGlossaryHash() {
+    return glossaryHash
+  }
+
   function stats() {
     return {
       version: PACK_VERSION,
       enabled: enabled(),
       phrases,
       glossary: glossaryCount,
+      glossaryHash,
       fuzzyCandidates: fuzzyRows.length,
       hits: { ...hits },
       misses,
@@ -390,7 +406,7 @@ function createTranslationDictionary(options) {
 
   rebuild()
 
-  return { lookup, protect, stats, reload, resetStats, normalizeSource: normalizeDictionarySource }
+  return { lookup, protect, stats, getGlossaryHash, reload, resetStats, normalizeSource: normalizeDictionarySource }
 }
 
 module.exports = {

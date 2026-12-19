@@ -1,7 +1,7 @@
 {
   "name": "tv-atlas-win",
   "productName": "TV Atlas",
-  "version": "1.2.7",
+  "version": "1.2.8",
   "description": "Explore live TV from around the world on a rotatable globe — desktop/web port of dincercelik.tv-atlas, with low-latency Windows Chinese subtitles",
   "author": "TV Atlas port",
   "main": "main.js",
@@ -12,9 +12,10 @@
     "dist": "electron-builder --win portable --x64",
     "dist:linux": "electron-builder --linux AppImage --x64",
     "dist:mac": "electron-builder --mac zip --x64 --arm64",
-    "model:fetch": "node tools/fetch-whisper-model.js && node tools/fetch-sensevoice-model.js",
+    "model:fetch": "node tools/fetch-whisper-model.js && node tools/fetch-sensevoice-model.js && node tools/fetch-smart-turn-model.js",
     "model:fetch:whisper": "node tools/fetch-whisper-model.js",
     "model:fetch:sensevoice": "node tools/fetch-sensevoice-model.js",
+    "model:fetch:smart-turn": "node tools/fetch-smart-turn-model.js",
     "icons": "node tools/make-icon.js"
   },
   "devDependencies": {
@@ -34,6 +35,7 @@
       "preload.js",
       "login-preload.js",
       "subtitle.js",
+      "smart-turn.js",
       "translation-cache-store.js",
       "translation-dictionary.js",
       "dictionary/**/*",
@@ -74,6 +76,13 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "smart-turn/models",
+        "to": "smart-turn/models",
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "asarUnpack": [
@@ -98,7 +107,7 @@
       ]
     },
     "portable": {
-      "artifactName": "TV-Atlas-1.2.7-win-x64.exe",
+      "artifactName": "TV-Atlas-1.2.8-win-x64.exe",
       "requestExecutionLevel": "user",
       "useZip": true
     },
@@ -117,7 +126,7 @@
       ]
     },
     "appImage": {
-      "artifactName": "TV-Atlas-1.2.7-linux-x64.AppImage",
+      "artifactName": "TV-Atlas-1.2.8-linux-x64.AppImage",
       "compression": "gzip"
     },
     "mac": {
@@ -132,12 +141,13 @@
           ]
         }
       ],
-      "artifactName": "TV-Atlas-1.2.7-mac-${arch}.zip"
+      "artifactName": "TV-Atlas-1.2.8-mac-${arch}.zip"
     }
   },
   "dependencies": {
     "@huggingface/transformers": "3.4.2",
     "ioredis": "^6.2.0",
+    "onnxruntime-node": "1.20.1",
     "sherpa-onnx-node": "^2.0.4"
   }
 }

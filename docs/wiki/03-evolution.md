@@ -130,20 +130,32 @@
   - 版本升 1.2.7，三平台 artifactName 更新，`.gitignore` 加 `release-1.2.7/`；1.2.0–1.2.6 产物全部保留。
 - 验证：单测 47/47；短语包校验 `entries=825 duplicates=0 invalid=0`（ja 327 / ko 244 / en 254）；真实 SenseVoice + `hy-mt2-1.8b` e2e 用新增条目组成的日/韩/英音频：**最终句全部短语包精确命中**（英文 requests=0；日 requests=3、韩 requests=2 均为 early 草稿预览调用），最终结果日文 2003/4618/6952ms、韩文 1696/4492/6967ms、英文 1599/3984/6153/8644ms；Windows 1.2.7 便携包干净 profile 探针通过（`version=1.2.7`、双引擎 ready、`phrases=825, fuzzyCandidates=824, glossary=0`、设置页显示“短语包 825 条”）。
 - 产物：`release-1.2.7/TV-Atlas-1.2.7-win-x64.exe`（418,796,562 bytes，SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`），旧产物全部保留；已发布 GitHub Release `v1.2.7`；细节见 [releases/v1.2.7.md](releases/v1.2.7.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+## 阶段十二：1.2.8 — 缓存可见性治理 + 断句完整度与 Smart Turn 语义端点（已发布 GitHub Release v1.2.8）
+
+- 动因：用户反馈“翻译缓存感觉没用上、放了一段时间没看到数据”，并要求优化音频断句完整度；1.2.5 的固定 280ms 静音/3.4s 硬切会误切短句或截断长韩语句。
+- 改动：
+  - 缓存统计：`getCacheStats` 改 async await `stats()` 修复 UI 恒为 0；SQLite `stats()` 新增 `cumulativeHits`/`hitRows`；设置弹窗打开时每 2 秒刷新并显示“磁盘累计命中 X 次 / Y 条”。
+  - 缓存治理：key 升 v3（`v3|zh-Hans|p1|baseUrl|model|g<术语表哈希>|NFKC 归一化原文`）；草稿 partial 仅 `memoryOnly` 内存 LRU；归一化长度 <4 不落盘；speculative/partial 复用为 final 时补写最终 key；`createTranslationSingleflight` 合并同 key 并发请求；无术语表时读透旧 v2 行并异步迁移到 v3（有术语表时不复用旧行）。
+  - 断句：新增 `evaluateSentenceCompleteness`、`decideSilenceEndpoint`、`pickUtteranceEvaluationText`、`currentUtteranceAssessment`；强完整句 256ms 静音可提前收句；SenseVoice 280ms 停顿后按完整度进入 pending（未完成最长 900ms、不确定 600ms 或 Smart Turn≥0.5、完整弱结尾 `prob<0.35` 延长）；3.4s 改软上限，续接型 incomplete 可延至 5.2s；语音恢复清除 pending 合并短停顿；pending 增加 220ms `setTimeout` 唤醒修复音频停止时永不收句；日/韩终结与续接规则增强；Whisper 保持 600ms/5200ms 与 `silence` 端点。
+  - Smart Turn v3.2：新增 `smart-turn.js` 与 `tools/fetch-smart-turn-model.js`；`soniqo/Smart-Turn-v3.2-ONNX` int8（11.1MB，BSD-2-Clause，上游 pipecat-ai/smart-turn-v3），8s 音频窗口、`onnxruntime-node@1.20.1` 懒加载主进程；220ms 预算，失败/超时/并发占用自动回退文本规则；`LICENSE` 随包 + `licenses/Smart-Turn-BSD-2-Clause.txt` 入库并更新 `THIRD_PARTY_NOTICES.md`。
+  - 版本 1.2.8，`.gitignore` 加 `release-1.2.8/`、`smart-turn/models/`；1.2.0–1.2.7 产物与 Release 全部保留。
+- 验证：单测 **57/57**；音乐/语音集成 7/7；Smart Turn 真实 wav 概率探针（句末显著升高）；真实 SenseVoice + `hy-mt2-1.8b` e2e：日文 `pack_ja` 3 句 final 全短语包 exact（1976/4553/6927ms，收句 `silence_complete`/`early_punct`/`silence_complete`）、英文 `pack_en` 4 句全 exact 且 requests=0（1602/4002/6186/8678ms，全 `silence_complete`）、韩语 `ko_live` final 4105/7915/8090ms（长句 3424ms `maxlen`，短尾 `silence_turn` turn=0.99 352ms）；同音频双会话缓存 cold 6 请求/2 条落盘 → warm 4 请求/2 条磁盘命中/累计命中 2 次/0 写入；预置 v2 旧缓存样本升级后命中旧译文并自动迁移 v3（`entries=4`、`cumulativeHits=2`、`writes=2`）。
+- 产物：`release-1.2.8/TV-Atlas-1.2.8-win-x64.exe`（**427,040,301 bytes**，SHA-256 `7A8B6E5C65EFA942259AF557B878DACFABF8306F16DA8D27F7AD801181818E70`）；Windows 便携包干净 profile 探针 exit=0（`version=1.2.8`、双 ASR 与 Smart Turn ready、缓存状态显示累计命中/语义断句文案）；已发布 GitHub Release `v1.2.8`；细节见 [releases/v1.2.8.md](releases/v1.2.8.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+
 ## 后续路线
 
 | 优先级 | 方向 | 说明 |
 | --- | --- | --- |
-| 中 | 字幕延迟进一步优化 | 1.2.5 已实现尽早草稿预览 + 句末投机翻译，首条译文降至约 1.4–1.7s；剩余瓶颈为 3.4s 长句上限后的最终解码与最终翻译，可继续调研原生流式 Zipformer/Paraformer、部分解码并行化、语言感知断句与草稿/最终样式区分 |
+| 中 | 字幕延迟进一步优化 | 1.2.5 已实现尽早草稿预览 + 句末投机翻译，1.2.8 引入断句完整度 + Smart Turn 语义端点减少误切/长句截断；后续可评估按语言调 Smart Turn/续接上限、原生流式 Zipformer/Paraformer、部分解码并行化与草稿/最终样式区分 |
 | 中 | 更强模型可选档 | 调研 Rumble-2-Flash / FireRedASR2-CTC 作为句末修正或准确档（需先确认 sherpa-onnx-node 绑定支持）；翻译可试 Hy-MT2-7B 以质量优先；完整分句翻译已在 1.2.3 实现 |
 | 中 | 本地翻译模型选项 | 支持 llama.cpp / LM Studio 本地小模型，免外部翻译接口（参考 LiveTranslate）；1.2.2/1.2.3 已针对本机 LM Studio + hy-mt2 优化调度 |
 | 中 | 发布与多平台 | 1.2.2 已发布 GitHub Release；1.2.3/1.2.4 验收后决定是否创建 Release 并上传本地测试包，按需补齐 Linux/macOS 构建（字幕仍仅 Windows） |
 | 中 | 多平台字幕 | Linux（PipeWire/PulseAudio monitor）与 macOS（ScreenCaptureKit/BlackHole）音频采集与模型分发 |
 | 低 | HLS 预播放缓存 | 仅针对自有 HLS 播放器的可选延迟 1–2s 预翻译模式 |
-| 低 | 翻译缓存增强 | 1.2.4 完成 SQLite 默认 + 内存 LRU + 可选 Redis、命中统计与清空；1.2.6 完成内置短语包 + 术语表 + 短句近似匹配；1.2.7 内置短语包扩充到 825 条；后续可评估命中统计导出、短语包在线更新、按频道维度清理（语义向量匹配暂不采用以免误命中） |
+| 低 | 翻译缓存增强 | 1.2.4 完成 SQLite 默认 + 内存 LRU + 可选 Redis、命中统计与清空；1.2.6 完成内置短语包 + 术语表 + 短句近似匹配；1.2.7 内置短语包扩充到 825 条；1.2.8 修复统计并完成 v3 key/草稿与碎片不落盘/单飞/v2 读透迁移；后续可评估命中统计导出、短语包在线更新、按频道维度清理（语义向量匹配暂不采用以免误命中） |
 | 低 | 字幕导出 / 双语切换 | SRT 导出、仅中文/仅原文模式、字号/位置可调 |
 
-> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）、1.2.4（类 Redis 持久化 KV 翻译缓存）、1.2.5（草稿预览 + 句末投机翻译）为 Windows x64 本地测试构建；1.2.6（内置短语包 + 术语表）与 1.2.7（内置短语包扩充到 825 条）已发布 GitHub Release `v1.2.6`、`v1.2.7`，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md)、[releases/v1.2.5.md](releases/v1.2.5.md)、[releases/v1.2.6.md](releases/v1.2.6.md)、[releases/v1.2.7.md](releases/v1.2.7.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）、1.2.4（类 Redis 持久化 KV 翻译缓存）、1.2.5（草稿预览 + 句末投机翻译）为 Windows x64 本地测试构建；1.2.6（内置短语包 + 术语表）、1.2.7（内置短语包扩充到 825 条）、1.2.8（缓存治理 + 语义断句）已发布 GitHub Release `v1.2.6`、`v1.2.7`、`v1.2.8`，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md)、[releases/v1.2.5.md](releases/v1.2.5.md)、[releases/v1.2.6.md](releases/v1.2.6.md)、[releases/v1.2.7.md](releases/v1.2.7.md)、[releases/v1.2.8.md](releases/v1.2.8.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
 ## 版本兼容与数据
 

@@ -99,7 +99,8 @@
 - 默认配置无个人 API Key/内网地址；
 - 1.2.4 起探针额外检查 `subtitleCacheStats()` / `subtitleClearCache()` IPC 可调用，默认 `cacheBackend=sqlite`、`redisUrl=""`，字幕设置弹窗包含 `subtitleCacheBackend` / `subtitleRedisUrl` / `subtitleCacheState` / `subtitleCacheClearBtn`；
 - 1.2.5 起探针额外检查默认 `previewMode=early`，`#subtitlePreviewMode` 存在且选项为 `early` / `clause`；
-- 单文件便携 exe 与 `win-unpacked` 均能 fork 子进程加载两个模型。
+- 1.2.8 起探针额外检查 `subtitleState().smartTurn.ready===true`（模型 `smart-turn-v3.2-int8.onnx`）、`cacheStats` 含 `sqlite.cumulativeHits/hitRows` 与 `smartTurn`、设置弹窗缓存状态文本包含“磁盘累计命中”与“语义断句 Smart Turn 已就绪”。
+- 单文件便携 exe 与 `win-unpacked` 均能 fork 子进程加载两个模型；`onnxruntime-node` 主进程加载 Smart Turn，若测试脚本在父进程也用 `sherpa-onnx-node` 读 wav，必须先 `require('onnxruntime-node')` 再 require sherpa。
 
 ### 1.2.6 短语包 / 术语表测试结果（2026-12-18）
 
@@ -122,20 +123,41 @@
   - 韩文 `pack_ko.wav`（“수고하셨습니다. 오늘은 여기까지입니다. 다음 시간에 만나요.”）：最终三句全部 `dictionary hit layer=exact`（辛苦了 / 今天就到这里 / 下期见；第三句 ASR 输出带问号仍命中），最终结果 1696 / 4492 / 6967ms；`requests=2` 均为草稿预览。
   - 英文 `pack_en.wav`（4 句：“Hello everyone. Welcome back to the show. Thanks for joining us. See you in the next video.”）：最终四句全部精确命中，**`requests=0`**，最终结果 1599 / 3984 / 6153 / 8644ms。
 - 打包与探针：`release-1.2.7/TV-Atlas-1.2.7-win-x64.exe`（418,796,562 bytes，SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`）干净 profile 探针 exit=0：`version=1.2.7`、SenseVoice + Whisper 双引擎 ready、`previewMode=early`、`cacheBackend=sqlite`、`dictionaryEnabled=true`、`cacheStats.dictionary = {phrases:825, glossary:0, fuzzyCandidates:824, lastError:""}`、弹窗复选框默认勾选、设置页缓存状态显示“短语包 825 条 · 命中 0（精确 0）”；证据 `release-1.2.7/verify/win-1.2.7-portable-probe.png(.log)`。
+### 1.2.8 缓存治理 / 断句完整度 / Smart Turn 测试结果（2026-12-19）
+
+- 单元测试：`node --test tests/music-classification.test.js tests/translation-scheduling.test.js tests/translation-cache-store.test.js tests/translation-dictionary.test.js tests/smart-turn.test.js` → **57/57 PASS**。新增覆盖：`evaluateSentenceCompleteness` / `decideSilenceEndpoint`（完整/未完成/不确定、日/韩规则、英文虚词结尾）、`shouldEarlyFinalizePartial` 最长/最新假设与强完整句门槛、`isPersistableCacheSource` 长度下限、`createTranslationSingleflight` 合并并发、`getCacheStats` async 返回、v3 key（NFKC + 术语哈希）、legacy v2 key 形状、SQLite `cumulativeHits`/`hitRows`、`memoryOnly` 读写、术语表哈希；`tests/smart-turn.test.js` 新增音频窗口构建、缺失模型降级与真实模型推理 3 条。
+- Smart Turn 真实音频概率探针（`%TEMP%\smart-turn-probe.js`，模型加载 51ms）：
+  - `test_wavs_ja.wav` 25/50/70/85/100% = 0.072/0.107/0.982/0.990/0.991；
+  - `ko_live.wav` = 0.013/0.008/0.772/0.795/0.956；
+  - `pack_en.wav` = 0.513/0.979/0.733/0.008/0.987；
+  - `pack_ja.wav` = 0.064/0.106/0.174/0.009/0.966。
+- 真实 SenseVoice + LM Studio `hy-mt2-1.8b` e2e：
+  - 日文 `pack_ja.wav`（3 句，`pack-ja-128c.txt`）：final 全部 `dictionary hit layer=exact`（大家好 / 那么开始吧 / 今天就到这里），finalTimes **1976 / 4553 / 6927ms**，requests=3（草稿预览）；收句 reason `silence_complete` / `early_punct` / `silence_complete`；Smart Turn ready。
+  - 英文 `pack_en.wav`（4 句，`pack-en-128.txt`）：全部 `silence_complete`，finalTimes **1602 / 4002 / 6186 / 8678ms**，requests=0，全部短语包 exact。
+  - 韩语 `ko_live.wav`（3 句，`ko-live-128.txt`）：finalTimes **4105 / 7915 / 8090ms**，requests=6，SQLite 落盘 2 条（长句 3424ms `reason=maxlen`；短尾 3 字句 `silence_turn`，turn=0.99，352ms；草稿/短碎片不落盘）；Smart Turn ready。
+- 持久化缓存双会话 e2e（`e2e-cache-128.js`，同 dataDir 新建第二个引擎，`ko_live.wav`）：
+  - cold：`requests=6 sqliteEntries=2 cumulativeHits=0 hitRows=0 writes=2`；
+  - warm：`requests=4 sqliteEntries=2 cumulativeHits=2 hitRows=2 diskHits=2 memHits=0 writes=0`，`PASS_CHECKS` 全 true（coldHadRequests / coldSqliteEntries=2 / warmDiskHits=2 / warmCumulativeHits=2 / warmHitRows=2 / warmFewerRequests）。
+- 旧 v2 缓存读透迁移 e2e（`e2e-legacy-128.js`，预置 2 条 v2 韩语译文行）：final 复用旧译文，requests=4，`sqlite entries=4 (2 v2 + 2 v3)`、`cumulativeHits=2`、`hitRows=2`、`diskHits=2`、`writes=2`；日志 2 条 `translate cache migrated v2->v3 layer=sqlite`；`PASS_CHECKS` 全 true。
+- 音乐/语音集成回归（`integration-128.js`）**7/7 PASS**：A 纯音乐 final“音乐”0 翻译请求且有 preview；B 中文非音乐；C 英文翻译；D 音乐+人声非音乐；E Whisper 纯音乐；F Whisper 英文翻译。期间发现并修复 pending 端点无 timer 唤醒导致音频停止后不收句的问题。
+- 便携 exe 干净 profile 探针：exit=0；`version=1.2.8`；SenseVoice + Whisper 双引擎 ready；`smartTurn={ready:true,loading:false,error:"",threshold:0.5,lastMs:0,model:"smart-turn-v3.2-int8.onnx"}`；`cacheStats` backend/effective=sqlite、memoryEntries=0、sqlite `{entries:0,fileBytes:57496,cumulativeHits:0,hitRows:0}`、dictionary `{phrases:825,glossary:0,glossaryHash:"none",fuzzyCandidates:824}`；弹窗打开，复选框默认勾选，缓存状态文本含“SQLite 本地持久化 · 内存 0 条 · 磁盘 0 条 · 0.05 MB · 命中 0（内存 0 / 磁盘 0）· 未命中 0 · 短语包 825 条 · 命中 0（精确 0） · 语义断句 Smart Turn 已就绪”；日志 `smart-turn ready ... loadMs=612`。证据 `release-1.2.8/verify/win-1.2.8-portable-probe.png(.log)`。
+- 打包结构核对：`resources/smart-turn/models/{smart-turn-v3.2-int8.onnx(11,123,370),config.json(1079),LICENSE(1406)}`；`app.asar.unpacked/node_modules/onnxruntime-node/bin/napi-v3` 仅 `win32/x64`；`sherpa-onnx-node`、`sherpa-onnx-win-x64` 均在；`npm ls --depth=0` 干净（含 `onnxruntime-node@1.20.1`）。
+- 注意：便携 exe 探针日志是追加写，重跑前先清空旧 `.png.log` 再取单次记录；1.2.8 的 `.png.log` 已整理为单次干净运行。
+
 ## 3. 打包检查
 
 ```powershell
-# Windows（当前 package.json 版本 1.2.5）
+# Windows（当前 package.json 版本 1.2.8）
 npm run dist
-# 产物：dist\TV-Atlas-1.2.5-win-x64.exe
+# 产物：dist\TV-Atlas-1.2.8-win-x64.exe
 # 保留旧版时指定独立输出目录：
-npx electron-builder --win portable --x64 --config.directories.output=release-1.2.5
+npx electron-builder --win portable --x64 --config.directories.output=release-1.2.8
 ```
 
-- `extraResources`：`sensevoice/models/sense-voice` → `resources/sensevoice/models/sense-voice`；`whisper/models` → `resources/whisper/models`。
-- `asarUnpack`：两个 worker 脚本 + `node_modules/**`（含 `sherpa-onnx-node`、`sherpa-onnx-win-x64`、`onnxruntime-node`、`ioredis`）；`build.files` 包含 `translation-cache-store.js`（1.2.4 新增）。
-- 检查 `win-unpacked/resources` 下模型与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes；1.2.4 为 418,778,011 bytes；1.2.5 为 418,780,247 bytes（SHA-256 `2A43EDDE8D67DFFCE6DE9E2220FDF8D364498EC2BF1DCA1F3C94E37C21547003`）；1.2.6 为 418,788,471 bytes（SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`）；1.2.7 为 418,796,562 bytes（SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`）。
-- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/`、`release-1.2.2/`、`release-1.2.3/`、`release-1.2.4/` **不要删除或覆盖**；1.2.5 输出到 `release-1.2.5/`（已加入 `.gitignore`）。
+- `extraResources`：`sensevoice/models/sense-voice` → `resources/sensevoice/models/sense-voice`；`whisper/models` → `resources/whisper/models`；`smart-turn/models` → `resources/smart-turn/models`（1.2.8 新增）。
+- `asarUnpack`：两个 worker 脚本 + `node_modules/**`（含 `sherpa-onnx-node`、`sherpa-onnx-win-x64`、`onnxruntime-node`、`ioredis`）；`build.files` 包含 `translation-cache-store.js`（1.2.4）、`smart-turn.js`（1.2.8）。
+- 检查 `win-unpacked/resources` 下模型（含 `smart-turn/models/LICENSE`）与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes；1.2.4 为 418,778,011 bytes；1.2.5 为 418,780,247 bytes（SHA-256 `2A43EDDE8D67DFFCE6DE9E2220FDF8D364498EC2BF1DCA1F3C94E37C21547003`）；1.2.6 为 418,788,471 bytes（SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`）；1.2.7 为 418,796,562 bytes（SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`）；1.2.8 为 **427,040,301 bytes**（SHA-256 `7A8B6E5C65EFA942259AF557B878DACFABF8306F16DA8D27F7AD801181818E70`，增量约 8.2MB 主要为 Smart Turn int8 模型与 onnxruntime-node win32 运行时）。
+- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/`、`release-1.2.2/`、`release-1.2.3/`、`release-1.2.4/`、`release-1.2.5/`、`release-1.2.6/`、`release-1.2.7/` **不要删除或覆盖**；1.2.8 输出到 `release-1.2.8/`（已加入 `.gitignore`）。
 
 ### Linux / macOS 交叉构建（2026-12-18 实际流程）
 
@@ -187,14 +209,15 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 5. 内网 Gitea 镜像已删除（2026-12-18 释放空间），只维护 GitHub Release；历史记录中的 Gitea Release id 不再有效。
 6. 用 GitHub API 与匿名页面验证 Release 与附件状态（本次 `state=uploaded`、size 与本地一致）。
 7. 更新 `HANDOFF.md`、`README.md` 与 `docs/wiki/releases/v1.2.0.md` 的最终发布记录。
-8. 已发布记录（2026-12-18）：`v1.2.2` Release id `487399501`，Windows 资产 id `899365663`（`state=uploaded`，418,619,203 bytes）；`v1.2.6` Release id `487915766`，tag 指向 `f1482be`，Windows 资产 id `901184585`（`state=uploaded`，418,788,471 bytes，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.6/TV-Atlas-1.2.6-win-x64.exe>）；`v1.2.7` Release id `487998884`，tag 指向 `54c5981`，Windows 资产 id `901423886`（`state=uploaded`，418,796,562 bytes，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.7/TV-Atlas-1.2.7-win-x64.exe>）；1.2.1、1.2.3、1.2.4、1.2.5 仍为本地测试构建（未创建 tag / Release）；未构建 Linux / macOS 1.2.4+。
+8. 已发布记录（2026-12-18）：`v1.2.2` Release id `487399501`，Windows 资产 id `899365663`（`state=uploaded`，418,619,203 bytes）；`v1.2.6` Release id `487915766`，tag 指向 `f1482be`，Windows 资产 id `901184585`（`state=uploaded`，418,788,471 bytes，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.6/TV-Atlas-1.2.6-win-x64.exe>）；`v1.2.7` Release id `487998884`，tag 指向 `54c5981`，Windows 资产 id `901423886`（`state=uploaded`，418,796,562 bytes，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.7/TV-Atlas-1.2.7-win-x64.exe>）；1.2.1、1.2.3、1.2.4、1.2.5 仍为本地测试构建（未创建 tag / Release）；未构建 Linux / macOS 1.2.4+。`v1.2.8`（2026-12-19）已发布 Windows 便携包，详见 [releases/v1.2.8.md](releases/v1.2.8.md)（发布 ID/资产 ID 回填在 HANDOFF 与 Release 文档）。
 9. 推送注意：本机 `github.com:443` HTTPS 被重置、`api.github.com:443` 与 SSH 22 可用；可用 API 创建临时 repo deploy key 后 `git push ssh://git@github.com/fuermos/tv-atlas-extended.git main:main`，推送后删除临时 key。上传大文件继续用 `uploads.github.com` + `curl --limit-rate 8M -H "Expect:" --http1.1 -4`。
 10. 1.2.5 / 1.2.6 已按同一流程推送 `main`；1.2.3 起的本地测试构建默认不创建 tag/Release，需用户确认后再发。
 
 ## 5. 已知限制与回滚
 
 - 若打包版 Electron `fork` 子进程失败（例如 Electron fuse 禁用 RunAsNode 或杀软拦截），状态栏会显示“启动失败/已退出”，字幕不可用；可回到 1.1.3 exe（保留在 `dist`/`release-dist`）。排查方向：`subtitle.log`、`TV_ATLAS_DEBUG=1`。
-- 部分解码误识别与小语种回退见 [02-technology-options.md](02-technology-options.md) 第 5 节。
+- 部分解码误识别与小语种回退见 [02-technology-options.md](02-technology-options.md) 第 7 节。
 - 日志与状态文件只在本机 `%APPDATA%\TV Atlas\`；不要将含个人接口地址/Key 的 `state.json` 或带旧配置的 exe 上传发布。
 - 1.2.4 持久化缓存文件 `<dataDir>/translation-cache.sqlite`（及 `-wal`/`-shm`）包含识别原文与译文；默认保留 30 天 / 50,000 条 / 50MB，可在字幕设置点“清空翻译缓存”或切换“仅内存”。不要擅自删除用户缓存或 `.corrupt-<ts>` 备份。
-- SQLite 不可用/不可写时 manager 自动回退内存（`stats.effective=memory`），不阻断字幕；损坏库改名保留后重建空库；Redis 不可用时 30 秒内跳过并回退本地 SQLite。回滚旧版本只需换回旧 exe，旧版不读取该 SQLite 文件，互不影响。
+- SQLite 不可用/不可写时 manager 自动回退内存（`stats.effective=memory`），不阻断字幕；损坏库改名保留后重建空库；Redis 不可用时 30 秒内跳过并回退本地 SQLite。回滚旧版本只需换回旧 exe，旧版不读取该 SQLite 文件，互不影响。1.2.8 旧 v2 行在无术语表时可读透迁移到 v3（首次命中的旧行会异步多写一条 v3 行，随后新行参与后续命中）；配置术语表时旧 v2 行不再命中，按 TTL/LRU 自然淘汰，不自动删除用户缓存文件。
+- 1.2.8 Smart Turn 模型缺失/损坏时 `smartTurn.ready=false` 且 `error` 有值，端点自动回退文本规则，字幕仍可用；重新执行 `npm run model:fetch:smart-turn` 并重新构建即可恢复。卸载/回滚只需换回 1.2.7 或旧 exe。

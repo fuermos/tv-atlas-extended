@@ -6,9 +6,9 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [01-architecture.md](01-architecture.md) | 当前桌面端、Web 版整体架构；1.2.7 低延迟字幕管线、纯音乐识别、完整分句/尽早草稿预览、句末投机翻译、内存 LRU + SQLite/可选 Redis 持久化缓存、内置短语包（825 条）/术语表本地优先查找与 IPC 事件 |
-| [02-technology-options.md](02-technology-options.md) | 字幕延迟问题的技术选型、GitHub 调研对比、为何采用 SenseVoice + LocalAgreement + 流式翻译，以及完整分句/提前收句/持久化 KV 缓存/草稿预览与投机翻译取舍、开源翻译字典/记忆库技术评估 |
-| [03-evolution.md](03-evolution.md) | 从 Web/Docker 到多平台桌面端、1.1.3 Whisper 字幕、1.2.0 低延迟字幕、1.2.1 纯音乐识别、1.2.2 hy-mt2 翻译调度、1.2.3 完整分句与翻译缓存、1.2.4 持久化 KV 缓存、1.2.5 草稿预览与句末投机翻译、1.2.6 内置短语包与术语表、1.2.7 内置短语包扩充到 825 条的演进路线 |
+| [01-architecture.md](01-architecture.md) | 当前桌面端、Web 版整体架构；1.2.8 低延迟字幕管线、纯音乐识别、完整分句/尽早草稿预览、句末投机翻译、内存 LRU + SQLite/可选 Redis 持久化缓存（v3 key + v2 读透迁移）、断句完整度与 Smart Turn 语义端点、内置短语包（825 条）/术语表本地优先查找与 IPC 事件 |
+| [02-technology-options.md](02-technology-options.md) | 字幕延迟问题的技术选型、GitHub 调研对比、为何采用 SenseVoice + LocalAgreement + 流式翻译，以及完整分句/提前收句/持久化 KV 缓存/草稿预览与投机翻译、开源翻译字典/记忆库技术评估、1.2.8 缓存治理与断句完整度/Smart Turn 取舍 |
+| [03-evolution.md](03-evolution.md) | 从 Web/Docker 到多平台桌面端、1.1.3 Whisper 字幕、1.2.0 低延迟字幕、1.2.1 纯音乐识别、1.2.2 hy-mt2 翻译调度、1.2.3 完整分句与翻译缓存、1.2.4 持久化 KV 缓存、1.2.5 草稿预览与句末投机翻译、1.2.6 内置短语包与术语表、1.2.7 内置短语包扩充到 825 条、1.2.8 缓存治理与语义断句的演进路线 |
 | [04-testing-and-release.md](04-testing-and-release.md) | 音频测试桩、启动探针、打包/发布检查清单、已知限制 |
 | [05-iteration-log.md](05-iteration-log.md) | 每轮迭代记录：问题排查、改动、关键取舍、验证、产物与遗留（后续迭代按模板追加） |
 | [releases/v1.1.3.md](releases/v1.1.3.md) | 1.1.3：多平台桌面端 + Windows Whisper 实时字幕 |
@@ -20,17 +20,19 @@
 | [releases/v1.2.5.md](releases/v1.2.5.md) | 1.2.5：无标点语言尽早草稿预览、256ms 提前收句门槛、句末投机翻译与复用（Windows 本地测试构建） |
 | [releases/v1.2.6.md](releases/v1.2.6.md) | 1.2.6：内置短语包 + 术语表 + 短句近似/重复音折叠匹配，翻译链路本地优先（已发布 GitHub Release） |
 | [releases/v1.2.7.md](releases/v1.2.7.md) | 1.2.7：内置短语包扩充到 825 条（ja 327 / ko 244 / en 254），短句近似候选上限 600（Windows，已发布 GitHub Release） |
+| [releases/v1.2.8.md](releases/v1.2.8.md) | 1.2.8：缓存统计修复/缓存 key v3 与 v2 读透迁移/草稿与碎片不落盘/单飞合并；断句完整度 + Smart Turn v3.2 语义端点（Windows，已发布 GitHub Release） |
 
 ## 项目定位与许可
 
 - 上游：[dincercelik/omarchy-tv-atlas](https://github.com/dincercelik/omarchy-tv-atlas)（MIT），其上游为 [AksharP5/omarchy-radio-atlas](https://github.com/AksharP5/omarchy-radio-atlas)（MIT）。
 - 本仓库：非官方扩展版 **TV Atlas Extended**，整体以 MIT 许可发布，保留上游版权与许可声明（`LICENSE-upstream-MIT.txt`）。
-- 第三方组件与模型许可见仓库根目录 `THIRD_PARTY_NOTICES.md`；SenseVoice/FunASR 模型权重协议全文见 `licenses/FunASR-MODEL_LICENSE.txt`。
+- 第三方组件与模型许可见仓库根目录 `THIRD_PARTY_NOTICES.md`；SenseVoice/FunASR 模型权重协议全文见 `licenses/FunASR-MODEL_LICENSE.txt`，Smart Turn 模型 BSD-2-Clause 全文见 `licenses/Smart-Turn-BSD-2-Clause.txt`。
 - 公开发布仓库：<https://github.com/fuermos/tv-atlas-extended>。内网镜像不写入公开文档，凭据与个人 API Key 一律不进入仓库。
 
 ## 当前状态（2026-12）
 
-- 最新版本：**1.2.7**（已发布 GitHub Release `v1.2.7`，Windows x64 便携单文件，把内置短语包从 155 条扩充到 **825 条**（ja 327 / ko 244 / en 254），短句近似候选上限 240→600，其余沿用 1.2.6 的“短语包 → 本地 KV 缓存 → LLM”链路）；**1.2.6** 为内置短语包 + 术语表 + 重复音折叠/短句近似匹配（已发布 GitHub Release `v1.2.6`）；**1.2.5** 为无标点语言尽早草稿预览 + 句末投机翻译；**1.2.4** 为持久化类 Redis KV 翻译缓存（SQLite 默认 + 内存 LRU + 可选 Redis）；**1.2.3** 为完整分句翻译/提前收句/内存 LRU；**1.2.2** 已发布 GitHub Release `v1.2.2`；多平台发布版仍为 **1.2.0**（Windows x64 便携单文件 + Linux x64 AppImage + macOS x64 / arm64 zip）。
+- 最新版本：**1.2.8**（已发布 GitHub Release `v1.2.8`，Windows x64 便携单文件：修复缓存统计异步 bug，SQLite 累计命中/命中条目统计与弹窗 2 秒自动刷新；缓存 key v3（NFKC + 术语表哈希）、草稿 partial 仅内存、归一化 <4 字不落盘、同 key 单飞合并、无术语表时读透旧 v2 缓存并异步迁移；断句完整度判断 + 自适应静音 280/600/900ms + 软上限 3.4s 可延至 5.2s + Smart Turn v3.2 int8 语义端点（220ms 预算，失败回退文本规则））；**1.2.7** 为内置短语包 825 条（ja 327 / ko 244 / en 254）；**1.2.6** 为内置短语包 + 术语表 + 重复音折叠/短句近似匹配（已发布 GitHub Release `v1.2.6`）；**1.2.5** 为无标点语言尽早草稿预览 + 句末投机翻译；**1.2.4** 为持久化类 Redis KV 翻译缓存（SQLite 默认 + 内存 LRU + 可选 Redis）；**1.2.3** 为完整分句翻译/提前收句/内存 LRU；**1.2.2** 已发布 GitHub Release `v1.2.2`；多平台发布版仍为 **1.2.0**（Windows x64 便携单文件 + Linux x64 AppImage + macOS x64 / arm64 zip）。
+- 1.2.8 验证：单测 57/57（新增缓存治理/完整度/端点决策/单飞/Smart Turn 推理等）；Smart Turn 模型真实 wav 概率探针句末显著升高；真实 SenseVoice + `hy-mt2-1.8b` e2e 日文 `pack_ja` 3 句 final 全短语包 exact（1976/4553/6927ms）、英文 `pack_en` 4 句全 exact 且 requests=0（1602/4002/6186/8678ms）、韩语 `ko_live` 3 句 4105/7915/8090ms（尾部短句 `silence_turn` turn=0.99）；双会话持久化 e2e cold 6 请求/2 条落盘 → warm 4 请求/2 条磁盘命中/累计命中 2 次/0 写入；预置 v2 旧缓存升级后命中旧译文并迁移 v3；音乐/语音集成 7/7；1.2.8 便携 exe 干净 profile 探针通过（`version=1.2.8`、双引擎与 Smart Turn ready、缓存状态含“磁盘累计命中 / 语义断句 Smart Turn 已就绪”）。
 - 1.2.7 验证：单测 47/47（新增 1 条扩充包抽样与长句近似测试）；短语包校验 `entries=825 duplicates=0 invalid=0`（ja 327 / ko 244 / en 254）；真实 SenseVoice + `hy-mt2-1.8b` e2e 用新增条目组成的日/韩/英音频，最终句全部短语包精确命中（英文 requests=0；日 requests=3、韩 requests=2 均为草稿预览调用）；1.2.7 便携 exe 干净 profile 探针通过（`version=1.2.7`、双引擎 ready、`dictionaryEnabled=true`、`phrases=825, fuzzyCandidates=824, glossary=0`、设置页显示“短语包 825 条”）。
 - 1.2.6 验证：单测 46/46（新增 12 条字典测试 + 1 条开关默认值）；短语包校验 155 条、0 重复、0 非法；真实 SenseVoice + `hy-mt2-1.8b` e2e 日文样例 **0 次翻译请求**、三句本地命中、最终 1340/3767/6978ms，韩语样例首条译文 1273ms、仅 1 次被丢弃的请求（第三句经重复音折叠命中）；1.2.6 便携 exe 干净 profile 探针通过（`version=1.2.6`、双引擎 ready、`dictionaryEnabled=true`、`phrases=155`、复选框默认勾选）。
 - 1.2.5 验证：单测 33/33（新增 4 条预览门控/投机复用/previewMode/参数测试）；音乐/语音集成 7/7；真实 SenseVoice + `hy-mt2-1.8b` e2e 日文首条译文 4485→1690ms（-62%）、韩语 4000→1374ms（-66%），最终译文与 1.2.4 一致；`clause` 与英文回归正常；1.2.5 便携 exe 干净 profile 探针通过（`version=1.2.5`、默认 `previewMode=early`、预览下拉正常）。

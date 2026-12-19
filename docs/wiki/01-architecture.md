@@ -12,9 +12,11 @@
 │      ├─ 配置 sanitize / IPC 事件 / 日志 dataDir/subtitle.log       │
 │      ├─ 16 kHz PCM 32ms 能量 VAD / 会话与历史上下文                 │
 │      ├─ 双引擎调度：SenseVoice（实时） / Whisper（准确回退）        │
+│      ├─ 断句完整度 + Smart Turn v3.2 ONNX 语义端点（1.2.8）         │
 │      ├─ 流式翻译：OpenAI 兼容 /chat/completions (stream:true)        │
 │      ├─ 翻译缓存：内存 LRU 512 → SQLite（node:sqlite）/ 可选 Redis   │
-│      └─ 子进程管理：child_process.fork × 2（独立进程隔离 DLL）      │
+│      │   （v3 key、草稿/碎片不落盘、v2 读透迁移、同 key 单飞）       │
+│      └─ 子进程管理：child_process.fork × 2（独立进程隔离 DLL）       │
 └───────────┬──────────────────────────────────┬─────────────────────┘
             │ IPC (preload.js / window.TA)      │ fork + advanced IPC
             ▼                                   ▼
@@ -32,23 +34,27 @@
 
 Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与渲染层的地球仪/频道/播放功能，不包含桌面端的 YouTube 登录窗口和实时字幕。
 
-## 2. 实时字幕数据流（1.2.7）
+## 2. 实时字幕数据流（1.2.8）
 
 1. **音频采集（渲染层）**
    - `getDisplayMedia({ video: true, audio: true })`，主进程 `setDisplayMediaRequestHandler` 在 Windows 上返回系统 `loopback` 音频源。
    - 丢弃视频轨，`AudioContext({ sampleRate: 16000 })` + `ScriptProcessor(4096)` 转 16 kHz 单声道 PCM（Int16），经 `TA.subtitleAudio(buffer)` 发到主进程。
 2. **分帧与 VAD（主进程 `subtitle.js`）**
    - 32 ms 帧（512 samples），带 RMS 能量阈值和自适应噪声底；预卷帧保证句首辅音不丢。
-   - 实时模式（SenseVoice）：`preRollFrames=4`、`minSpeechMs=180`、`silenceEndMs=280`（1.2.3 由 340 收紧）、`maxUtteranceMs=3400`（1.2.5 实测 2800ms 会截断长句丢上下文，保留 3400ms）；超长句切断时保留最后 ~160 ms（5 帧）重叠帧并继续下一句。
-   - 准确模式（Whisper）：`preRollFrames=7`、`silenceEndMs=600`、`maxUtteranceMs=5200`，沿用 1.1.3 的整句切分。
+   - 实时模式（SenseVoice，1.2.8 参数）：`preRollFrames=4`、`minSpeechMs=180`、`partialIntervalMs=280`、基础 `silenceEndMs=280`、`maxUtteranceMs=3400`（软上限）、`maxUtteranceExtendMs=5200`、`ambiguousSilenceEndMs=600`、`incompleteSilenceEndMs=900`；超长句切断时保留最后 ~160 ms（5 帧）重叠帧并继续下一句。
+   - 准确模式（Whisper）：`preRollFrames=7`、`silenceEndMs=600`、`maxUtteranceMs=5200`，沿用整句切分；无部分文本可评估，停顿后直接以 `reason=silence` 收句（不进入 Smart Turn/完整度决策）。
 3. **增量识别（SenseVoice 子进程）**
    - 一句开始后，累计语音 ≥ `minPartialMs=420ms` 且距上次请求 ≥ `partialIntervalMs=280ms`（1.2.3 由 360 收紧）时，把当前整句前缀（含预卷）发给子进程做 `partial` 解码。
    - 解码返回文本、语言标签（`<|zh|>`、`<|en|>` 等）与 SenseVoice 事件标签（`event`，如 `<|Speech|>` / `<|BGM|>`）；按顺序串行处理，同一句只保留一个在途请求，若前一请求占用则等下一帧再触发。
    - **纯音乐识别（1.2.1）**：`event === BGM` 且文本为空 / 噪声 / 极短碎片（如 `The.`、`我.`、`。`）时判定为纯音乐，不送入翻译；连续两次部分命中可提前显示“音乐”预览并停止该句后续部分解码，句末最终解码仍会兜底（若恢复出完整人声则按正常语音处理）。`event` 为 BGM 但带完整人声句子时仍正常识别翻译，避免把“带背景音乐的人声”误判为纯音乐。
    - Whisper 准确档：Whisper 转写后用 SenseVoice 子进程对同一段 PCM 做事件/短文本分类；纯音乐同样只输出“音乐”且不触发翻译。
    - **LocalAgreement**：把当前部分假设与上一次假设取最长公共前缀，英文按单词边界截断，得到只增不减的 `committedText`（稳定前缀）。两个相邻假设一致的部分才送入翻译，降低识别抖动。1.2.3 修复 SenseVoice 给每个 partial 自动补句末标点导致的假句号滞留：若新 agreement 恰为 `committedText` 去掉末尾句末标点的结果，则将 `committedText` 收缩到 agreement，允许前缀继续增长。
-   - **句末提前收句（1.2.3；1.2.5 门槛调至 256ms）**：SenseVoice 部分结果到达时，若当前静音已达 `EARLY_FINALIZE_MIN_SILENCE_MS=256ms`（8 帧）且 `committedText` 或当前 partial 以句末标点 `.!?。！？…` 结束，则立即触发 `finishUtterance(state, false)` 做最终解码（日志 `sense early finalize`），不等满 `silenceEndMs=280ms` 或 3.4s 切句；1.2.3 的 224ms 门槛在 1.2.5 异步翻译负载下实测会误切日文短句，故调至 256ms；无静音门槛的版本实测会误切，故保留静音门槛。
-   - 句末静音/超长触发 `partial:false` 最终解码；**发起最终解码前先调用 `startSpeculativeTranslation`**，用 `lastHypothesis || committedText` 并行发起投机翻译（1.2.5）；最终文本与 speculative 候选规范化一致时在 `finalizeUtteranceTextAsync` 中直接复用其译文（`translate final speculative reused`），否则取消并走常规最终翻译；最终文本覆盖显示。
+   - **句末提前收句（1.2.3；1.2.5 门槛调至 256ms；1.2.8 仅强完整句触发）**：SenseVoice 部分结果到达时，`shouldEarlyFinalizePartial` 取最长/最新 hypothesis，仅当当前静音已达 `EARLY_FINALIZE_MIN_SILENCE_MS=256ms`（8 帧）、文本评估为 `complete && strongEnding`（句末标点或明确的日/韩终结形式，且非续接助词/连接词/英文虚词结尾）时立即触发 `finishUtterance(state, false)`（日志 `sense early finalize` / `reason=early_punct`），不再仅凭一个自动补出的句号误切未说完的半句。
+   - **停顿端点评估与续接（1.2.8）**：静音到达基础 280ms 时，先对当前文本做 `evaluateSentenceCompleteness`：
+     - 强完整句（`complete && strongEnding`）立即收句（`reason=silence_complete`）。
+     - 其余情况进入 pending（记录 `startPauseEndpointCheck` 预算），调用 Smart Turn 语义端点检测（预算 220ms；加载中/超时/不可用则回退文本规则）并配合 `evaluatePendingEndpoint` + 220ms `setTimeout` 唤醒（修复音频帧一次性推送/停止时 pending 永不收句的问题）：`incomplete` 最长续等 900ms（`incompleteSilenceEndMs`）；`ambiguous` 最长续等 600ms（`ambiguousSilenceEndMs`）或 Smart Turn `prob>=0.5`；`complete` 但弱结尾仅在 `prob<0.35` 时延长；续接型 incomplete 且总长≥3400ms 可延至 `maxUtteranceExtendMs=5200`，其他在 3400ms 收句（日志 `sense extend reason=maxlen_incomplete` / `utterance ... reason=maxlen|maxlen_extended`）。
+     - 语音恢复时清除 pending 计时器与标记，允许跨短停顿/气口合并；`finishUtterance` 重置 pending，日志带 `reason=`（`early_punct` / `silence_complete` / `silence_turn` / `silence_turn_confident` / `silence_incomplete_extended` / `silence_ambiguous` / `silence_incomplete` / `maxlen` / `maxlen_extended` 等）。stop/endCapture/噪声丢弃同时清理 pending timer。
+   - 句末静音/超长触发 `partial:false` 最终解码；**发起最终解码前先调用 `startSpeculativeTranslation`**，用 `lastHypothesis || committedText` 并行发起投机翻译（1.2.5）；1.2.8 调整顺序为先启动 speculative 再 `abortPartialTranslation`，使 speculative 可 join 正在进行的 partial 单飞请求并在 partial 取消后继续完成；最终文本与 speculative 候选规范化一致时在 `finalizeUtteranceTextAsync` 中直接复用其译文（`translate final speculative reused`），否则取消并走常规最终翻译；最终文本覆盖显示。
    - 中文/粤语：部分文本若已是中文，直接作为译文预览/最终译文，不调用翻译接口。
 4. **流式翻译（主进程 → OpenAI 兼容接口）**
    - 请求 `/chat/completions`：`stream:true`、`temperature:0`、`max_tokens:140`、`chat_template_kwargs:{enable_thinking:false}`，系统提示要求“只翻译当前内容、不脑补后半句、只输出简体中文”，并携带上一句原文/译文作为上下文。
@@ -58,11 +64,13 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
    - **完整分句部分翻译（1.2.3）**：`previewTranslationSource` 先调用 `extractCompleteClauseSource` 从稳定前缀提取已经闭合的分句（分隔符 `, ， 、 ; ； : ： . ! ? 。 ！ ？ …`；英文标点要求后接空白/引号/结尾，CJK/全角直接成立，忽略数字小数点）作为部分翻译原文。**位于整段 `committedText` 末尾的句末标点不作为分句边界**（SenseVoice 会给每个 partial 自动补句号，避免翻译未说完的半句）；内部已闭合分句（如 `Hello everyone,`）正常送译；没有标点的长句仅在 ≥12 英文/数字词或 ≥24 CJK 单位时兜底整段预览翻译；其余情况等待句末最终翻译。
    - **部分翻译门控（1.2.2）**：英文首次至少 2 词（或 ≥8 字符），非 ASCII 文本中 CJK/假名/谚文至少 4 个单位；后续稳定前缀仅在新增 ≥2 个英文/数字词或 ≥3 个 CJK 单位时才重译（标点/空白/单个词增量跳过）；未达门槛时保留上次已翻译前缀，等待累计增长。中文/粤语直通路径不受门控影响。
    - **流式卡顿替换（1.2.2）**：旧部分请求在途且已有可见译文（`partialTranslation` 非空）、新稳定前缀达到门槛且旧请求已启动 ≥120ms 时，立即 `abort` 旧请求并发起最新前缀请求；旧回调通过 `AbortSignal` + controller 身份校验，避免晚到译文回写覆盖新译文。同一前缀失败后会记录 `partialFailedSource`，前缀增长前不重复刷失败请求。
-   - **持久化翻译结果缓存（1.2.4；取代 1.2.3 纯内存 512 条 LRU）**：独立模块 `translation-cache-store.js` 提供三层存储，`createTranslationCacheManager` 统一调度：
+   - **持久化翻译结果缓存（1.2.4；1.2.8 缓存治理与 v3 key）**：独立模块 `translation-cache-store.js` 提供三层存储，`createTranslationCacheManager` 统一调度：
      - **内存 LRU 512 条**（前端热缓存，命中返回 `layer=memory`）。
-     - **SQLite 持久化 KV（默认）**：Electron 45 内置 Node 24 的 `node:sqlite`（零原生依赖、无需 rebuild），文件 `<dataDir>/translation-cache.sqlite`；`PRAGMA journal_mode=WAL`、`synchronous=NORMAL`、`busy_timeout=3000`；表 `translation_cache(key PK, source_norm, source_text, translation, model, base_url, target_lang, prompt_version, created_at, last_hit_at, hit_count)` + `last_hit_at` 索引。默认上限 TTL 30 天、最多 50,000 条、文件+WAL+SHM 共 50MB；写入时 `ON CONFLICT(key) DO UPDATE`，每 64 次写入执行 maintenance（删除过期、按 `last_hit_at` 保留最近条目、超体积时按最旧 10% 批次裁剪并 `wal_checkpoint(TRUNCATE)`）；打开时也会维护一次。只保存成功非空译文；读取时校验 `source_norm` 防止归一化碰撞错误命中；损坏库（头部不是 SQLite）及 `-wal`/`-shm` 改名为 `.corrupt-<时间戳>` 保留，不自动删除并重建空库；`node:sqlite` 不可用（或 dataDir 不可写）时自动回退纯内存并在 stats 中报告 `effective=memory`。
+     - **SQLite 持久化 KV（默认）**：Electron 45 内置 Node 24 的 `node:sqlite`（零原生依赖、无需 rebuild），文件 `<dataDir>/translation-cache.sqlite`；`PRAGMA journal_mode=WAL`、`synchronous=NORMAL`、`busy_timeout=3000`；表 `translation_cache(key PK, source_norm, source_text, translation, model, base_url, target_lang, prompt_version, created_at, last_hit_at, hit_count)` + `last_hit_at` 索引。默认上限 TTL 30 天、最多 50,000 条、文件+WAL+SHM 共 50MB；写入时 `ON CONFLICT(key) DO UPDATE`，每 64 次写入执行 maintenance（删除过期、按 `last_hit_at` 保留最近条目、超体积时按最旧 10% 批次裁剪并 `wal_checkpoint(TRUNCATE)`）；打开时也会维护一次。只保存成功非空译文；读取时校验 `source_norm` 防止归一化碰撞错误命中；损坏库（头部不是 SQLite）及 `-wal`/`-shm` 改名为 `.corrupt-<时间戳>` 保留，不自动删除并重建空库；`node:sqlite` 不可用（或 dataDir 不可写）时自动回退纯内存并在 stats 中报告 `effective=memory`。1.2.8 `stats()` 新增 `cumulativeHits`（`SUM(hit_count)`）与 `hitRows`（`hit_count>0` 的行数），`getCacheStats` async await 后返回，修复 UI 永远显示 0。
      - **可选 Redis 后端**：`cacheBackend=redis` + `redisUrl`（仅允许 `redis:` / `rediss:`，存入 `state.json`、不写日志）；懒加载 `ioredis@6.2.0`，`lazyConnect`、连接超时 800ms、单次命令超时 180ms；key=`tvatlas:tr:v1:` + sha256(缓存 key)，值直接存译文字符串并带 `EX` TTL（默认 30 天）；查询先 memory 再 Redis 再本地 SQLite；写入同时写 Redis 与本地 SQLite 作为断线兜底；Redis 失败后 30 秒内跳过 Redis，直接使用内存+SQLite；`clear()` 用 SCAN+DEL 删除本前缀 keys。
-     - **缓存 key 与失效**：`v2|zh-Hans|p1|baseUrl(去尾斜杠)|model|normalizeComparableSource(text)`（`TRANSLATION_TARGET_LANG='zh-Hans'`、`TRANSLATION_PROMPT_VERSION=1`；改提示词/目标语言时递增版本）；接口地址、模型、目标语言、提示词版本任一变化自然隔离；忽略大小写/空白/标点，不含 API Key 与上一句上下文以最大化重复命中率。
+     - **缓存 key 与失效（1.2.8 升 v3）**：`v3|zh-Hans|p1|baseUrl(去尾斜杠)|model|g<glossaryHash>|<normalizeComparableSource(text)>`（`TRANSLATION_TARGET_LANG='zh-Hans'`、`TRANSLATION_PROMPT_VERSION=1`；改提示词/目标语言时递增版本）；`normalizeComparableSource` 增加 `NFKC` 归一化；`glossaryHash` 取自 `translation-dictionary.getGlossaryHash()`（SHA-256 前 12 位，无术语表为 `none`）；接口地址、模型、目标语言、提示词版本、术语表内容任一变化自然隔离；忽略大小写/空白/标点，不含 API Key 与上一句上下文以最大化重复命中率。
+     - **治理规则（1.2.8）**：草稿 partial（`isDraft`）只以 `{memoryOnly:true}` 读写内存 LRU，不落 SQLite/Redis；`isPersistableCacheSource` 要求归一化长度 ≥4（`MIN_PERSIST_CACHE_CHARS=4`），避免“去죠。”类 3 字碎片和一次性半句污染 SQLite；speculative/partial 被 final 复用时由 final 写入最终 key 持久化；`createTranslationSingleflight` 合并相同 key 的并发翻译请求（流式回调共享，每个调用方仍收到增量）；1.2.8 调整 speculative 与 abort partial 顺序使 speculative 可 join 在途 partial 请求。
+     - **旧缓存读透迁移（1.2.8）**：v3 未命中且当前无术语表（`glossaryHash==='none'`）时，按 1.2.4–1.2.7 的 v2 key（旧归一化不含 NFKC）再查 SQLite/Redis，命中即复用旧译文并异步写入 v3（日志 `translate cache migrated v2->v3 layer=...`）；配置了术语表时不复用 v2，避免绕过术语保护。旧行保留不删除，按 TTL/LRU 自然淘汰。
      - **异步查询与生命周期**：`maybeStartPartialTranslation` 与 `finalizeUtteranceTextAsync` 异步查缓存，并带 `finalRequested` / `partialCacheSeq` / 会话 epoch 等校验，丢弃或切换会话后旧查询不会回写；最终翻译用 `finalTranslationStarted` 防重复启动；`resetSession` 不清缓存；`stop()` 关闭 SQLite/Redis 连接；`clearTranslationCache()` 清空三层并重置统计，SQLite 执行 `VACUUM` + `wal_checkpoint(TRUNCATE)` 收缩文件。缓存命中分别记录 `translate partial cache hit ... layer=...` / `translate final cache hit ... layer=...`。
      - 隐私边界：SQLite 文件含识别原文与译文；设置里提供“清空翻译缓存”与“仅内存（不落盘）”切换。`node:sqlite` 在开发用 Node 22/24 会输出 ExperimentalWarning，属正常现象；缓存仅在 Electron 主进程访问，无跨进程写竞争。
    - **关于真正的 LLM KV cache**：由 LM Studio/llama.cpp 服务端管理，OpenAI 兼容接口不能直接控制；系统提示词与上下文格式保持固定前缀便于服务端自行复用；应用层结果缓存（内存+SQLite/Redis）等价实现“同样内容不二次请求翻译”，两者互补。
@@ -83,7 +91,7 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 | `subtitleState()` | `subtitle:state` | 获取引擎状态 |
 | `subtitleGetConfig()` / `subtitleSetConfig(config)` | `subtitle:get-config` / `subtitle:set-config` | 读取/保存字幕配置；保存后 `sanitize`、保存状态并 `resetSession` |
 | `subtitleTest(config)` | `subtitle:test` | 测试翻译接口连通性（非流式） |
-| `subtitleCacheStats()` | `subtitle:cache-stats` | 读取缓存后端、有效后端、条目/文件大小、Redis 状态、命中/未命中统计（1.2.4） |
+| `subtitleCacheStats()` | `subtitle:cache-stats` | 读取缓存后端、有效后端、条目/文件大小、Redis 状态、`cumulativeHits`/`hitRows` 命中统计、短语包/术语表与 Smart Turn 状态（1.2.4；1.2.8 改 async 并修复） |
 | `subtitleClearCache()` | `subtitle:cache-clear` | 清空内存、SQLite、Redis 本前缀缓存并重置统计（1.2.4） |
 | `subtitleStartCapture()` / `subtitleStopCapture()` | `subtitle:start` / `subtitle:stop` | 开始/结束字幕会话 |
 | `subtitleAudio(buffer)` | `subtitle:audio` | 发送 Int16 PCM |
@@ -92,7 +100,7 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 
 | 事件 | 载荷 | 说明 |
 | --- | --- | --- |
-| `subtitle-status` | `{available, loading, ready, error, active, engine, model, worker, language, engines}` | 任一引擎加载/失败/启动/停止时广播 |
+| `subtitle-status` | `{available, loading, ready, error, active, engine, model, worker, language, engines, smartTurn}` | 任一引擎加载/失败/启动/停止时广播；1.2.8 起含 `smartTurn` 状态 |
 | `subtitle-original` | `{id, original, stableOriginal, language, final, music?, ts}` | 部分或最终原文（带行 id）；纯音乐预览带 `music: true` |
 | `subtitle-translation` | `{id, translation, translated, done, error, music?, provisional?, ts}` | 流式增量译文；1.2.5 起部分/草稿译文带 `provisional` |
 | `subtitle-result` | `{id, original, translation, translated, error, language, final, music?, ts}` 或 `{id, discard:true, final:false, ts}` | 一句最终结果；纯音乐结果 `music: true`、原文/译文均为“音乐”；`discard:true` 表示丢弃噪声/失败行，渲染层移除对应字幕行 |
@@ -119,12 +127,15 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 
 改为 `child_process.fork`（`serialization: 'advanced'`，支持 Int16Array 结构化传输）分别启动两个子进程后，两个引擎可同时就绪、互不影响；任一引擎崩溃也不会拖垮主进程。子进程通过环境变量 `TV_ATLAS_WORKER_DATA` 接收模型路径，退出/异常时主进程按最多 3 次、间隔 1.5 秒自动重启。
 
+**1.2.8 Smart Turn 与原生库加载顺序**：Smart Turn 使用 `onnxruntime-node@1.20.1`，在 Electron 主进程懒加载（不启动第三个子进程）；主进程不 `require('sherpa-onnx-node')`（SenseVoice 子进程才加载），所以不会与 sherpa 的 `onnxruntime.dll` 冲突。实测在同一 Node/Electron 主进程里若先 `require('sherpa-onnx-node')` 再加载 `onnxruntime-node`，会报 `onnxruntime_binding.node ... The operating system cannot run %1`；反过来先 onnxruntime 后 sherpa 正常。因此 e2e/探针脚本如需在父进程用 sherpa 读 wav，必须在文件顶部先 `require('onnxruntime-node')`；真实应用无此问题。Smart Turn 加载失败或推理异常只记录状态并回退文本+VAD 规则，不影响字幕。
+
 ## 5. 打包与运行时路径
 
-- 开发：`appDir` 下直接读取 `sensevoice/models/sense-voice`、`whisper/models` 和 worker 脚本。
+- 开发：`appDir` 下直接读取 `sensevoice/models/sense-voice`、`whisper/models`、`smart-turn/models` 和 worker 脚本。
 - 打包（electron-builder，asar 开启）：
   - `subtitle-sensevoice-worker.js`、`subtitle-whisper-worker.js`、`node_modules/**` 解包到 `resources/app.asar.unpacked/`；
-  - `sensevoice/models/sense-voice/**`、`whisper/models/**` 放入 `resources/` 作为 `extraResources`；
-  - 主进程在 packaged 模式下用 `app.asar.unpacked` 下的 worker 路径 fork 子进程，子进程自然从其同级 `node_modules` 解析原生依赖。
-- 日志：`%APPDATA%\TV Atlas\subtitle.log`（追加写，超过 1 MB 清空重写），记录引擎加载耗时、每句音频长度、部分/最终解码耗时、翻译耗时与首 token 延迟；1.2.3 新增 `sense early finalize chars=... silence=...ms total=...ms`、`translate partial cache hit ...`、`translate final cache hit ...` 等日志；1.2.4 缓存命中日志带 `layer=memory|sqlite|redis`，SQLite 初始化/降级/损坏恢复也会写日志（不含 Redis URL）。
+  - `sensevoice/models/sense-voice/**`、`whisper/models/**`、`smart-turn/models/**` 放入 `resources/` 作为 `extraResources`（`resources/sensevoice/models/sense-voice`、`resources/whisper/models`、`resources/smart-turn/models`）；
+  - `build.files` 包含 `smart-turn.js`（1.2.8 新增）；`onnxruntime-node` 的 darwin/linux 二进制通过 files 排除规则不进入 Windows 包，仅保留 `win32/x64`；
+  - 主进程在 packaged 模式下用 `app.asar.unpacked` 下的 worker 路径 fork 子进程，子进程自然从其同级 `node_modules` 解析原生依赖；Smart Turn 以 `resourcesPath/smart-turn/models/...` 加载模型。
+- 日志：`%APPDATA%\TV Atlas\subtitle.log`（追加写，超过 1 MB 清空重写），记录引擎加载耗时、每句音频长度、部分/最终解码耗时、翻译耗时与首 token 延迟；1.2.3 新增 `sense early finalize chars=... silence=...ms total=...ms`、`translate partial cache hit ...`、`translate final cache hit ...` 等日志；1.2.4 缓存命中日志带 `layer=memory|sqlite|redis`，SQLite 初始化/降级/损坏恢复也会写日志（不含 Redis URL）；1.2.8 新增 `smart-turn ready model=... loadMs=...`、`sense endpoint ...`、`utterance ... reason=...`、`translate cache migrated v2->v3 ...` 等日志。
 - 缓存文件：`%APPDATA%\TV Atlas\translation-cache.sqlite` 及 `-wal`/`-shm`，损坏恢复时旁侧保留 `.corrupt-<时间戳>` 备份；仅 Windows 字幕启用时使用。

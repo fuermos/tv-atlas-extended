@@ -2,25 +2,36 @@
 
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
 const {
+  createSubtitleEngine,
   buildTranslationBody,
   countPreviewUnits,
   isUsefulPreviewSource,
   hasUsefulPartialIncrement,
   normalizeComparableSource,
+  isPersistableCacheSource,
   canReusePartialTranslation,
   extractCompleteClauseSource,
   previewTranslationSource,
   previewTranslationSourceFor,
   isUsefulEarlyDraftSource,
   canReuseSpeculativeTranslation,
+  evaluateSentenceCompleteness,
+  decideSilenceEndpoint,
   sanitizeSubtitleConfig,
   DEFAULT_SUBTITLE_CONFIG,
   REALTIME_VAD,
   endsWithSentencePunctuation,
   shouldEarlyFinalizePartial,
+  createTranslationSingleflight,
   createTranslationCache,
   translationCacheKey,
+  normalizeLegacyComparableSource,
+  translationLegacyCacheKey,
+  MIN_PERSIST_CACHE_CHARS,
   cleanTranslation
 } = require('../subtitle')
 
@@ -71,6 +82,8 @@ test('normalizeComparableSource ignores case, whitespace and punctuation for fin
     normalizeComparableSource('And presented him with 50 pieces of gold')
   )
   assert.equal(normalizeComparableSource('...'), '')
+  // 1.2.8: NFKC folds full-width digits/Latin into the same cache-normalized form.
+  assert.equal(normalizeComparableSource('５０％ OFF！'), normalizeComparableSource('50% off!'))
 })
 
 test('canReusePartialTranslation only reuses a finished translation for the same text', () => {
@@ -160,12 +173,146 @@ test('endsWithSentencePunctuation requires a meaningful sentence', () => {
   assert.equal(endsWithSentencePunctuation('......'), false)
 })
 
-test('shouldEarlyFinalizePartial uses stable prefix or terminal punctuation during brief silence', () => {
+test('shouldEarlyFinalizePartial only early-cuts strongly complete latest hypotheses', () => {
   assert.equal(shouldEarlyFinalizePartial('The boy.', 'The boy ran', 0), false)
-  assert.equal(shouldEarlyFinalizePartial('The boy.', 'The boy ran', 224), false)
-  assert.equal(shouldEarlyFinalizePartial('The boy.', 'The boy ran', 256), true)
+  assert.equal(shouldEarlyFinalizePartial('The boy.', 'The boy ran', 256), false, 'an extended unfinished hypothesis must not cut on the stale period')
+  assert.equal(shouldEarlyFinalizePartial('The boy.', '', 256), true)
   assert.equal(shouldEarlyFinalizePartial('The boy ran', 'The boy ran home.', 224), false)
   assert.equal(shouldEarlyFinalizePartial('The boy ran', 'The boy ran home.', 256), true)
+  assert.equal(shouldEarlyFinalizePartial('And presented him with.', '', 256), false)
+  // SenseVoice auto-periods partials; Japanese/Korean need a finite ending.
+  assert.equal(shouldEarlyFinalizePartial('うちの中学は弁当制で。', '', 256, 'ja'), false)
+  assert.equal(shouldEarlyFinalizePartial('今日はここまでです。', '', 256, 'ja'), true)
+  assert.equal(shouldEarlyFinalizePartial('학교에 가고.', '', 256, 'ko'), false)
+  assert.equal(shouldEarlyFinalizePartial('오늘은 여기까지입니다.', '', 256, 'ko'), true)
+  assert.equal(shouldEarlyFinalizePartial('누가 진짜.', '', 256, 'ko'), false)
+})
+
+test('evaluateSentenceCompleteness classifies punctuation, final forms and continuation endings', () => {
+  const enComplete = evaluateSentenceCompleteness('The boy ran home.')
+  assert.equal(enComplete.tier, 'complete')
+  assert.equal(enComplete.strongEnding, true)
+  const enContinuation = evaluateSentenceCompleteness('And presented him with.')
+  assert.equal(enContinuation.tier, 'incomplete')
+  assert.equal(enContinuation.reason, 'continuation')
+  const shortEn = evaluateSentenceCompleteness('The.')
+  assert.equal(shortEn.tier, 'short')
+
+  const jaComplete = evaluateSentenceCompleteness('今日はここまでです。', 'ja')
+  assert.equal(jaComplete.tier, 'complete')
+  assert.equal(jaComplete.strongEnding, true)
+  const jaContinuation = evaluateSentenceCompleteness('うちの中学は弁当制で。', 'ja')
+  assert.equal(jaContinuation.tier, 'incomplete')
+  const jaNoPunctComplete = evaluateSentenceCompleteness('ありがとうございました', 'ja')
+  assert.equal(jaNoPunctComplete.tier, 'complete')
+  // Lexicalized greetings end in a particle kana but are complete sentences.
+  const jaGreeting = evaluateSentenceCompleteness('みなさん、こんにちは。', 'ja')
+  assert.equal(jaGreeting.tier, 'complete')
+  assert.equal(jaGreeting.strongEnding, true)
+  assert.equal(evaluateSentenceCompleteness('それでは', 'ja').tier, 'incomplete')
+  const jaPunctAuto = evaluateSentenceCompleteness('누가 진짜.', 'ko')
+  assert.equal(jaPunctAuto.tier, 'complete')
+  assert.equal(jaPunctAuto.strongEnding, false, 'Korean partial with auto-period but no finite ending is weak')
+
+  const koComplete = evaluateSentenceCompleteness('오늘은 여기까지입니다.', 'ko')
+  assert.equal(koComplete.tier, 'complete')
+  assert.equal(koComplete.strongEnding, true)
+  const koQuestion = evaluateSentenceCompleteness('어디에 갑니까?', 'ko')
+  assert.equal(koQuestion.tier, 'complete')
+  assert.equal(koQuestion.strongEnding, true)
+  const koContinuation = evaluateSentenceCompleteness('학교에 가고.', 'ko')
+  assert.equal(koContinuation.tier, 'incomplete')
+  const koPlainFinal = evaluateSentenceCompleteness('학교에 간다', 'ko')
+  assert.equal(koPlainFinal.tier, 'complete')
+  assert.equal(koPlainFinal.strongEnding, true)
+})
+
+test('decideSilenceEndpoint waits on continuations, uses Smart Turn on ambiguity and caps waits', () => {
+  const vs = REALTIME_VAD
+  const complete = evaluateSentenceCompleteness('The boy ran home.')
+  const incomplete = evaluateSentenceCompleteness('And presented him with.')
+  const weakComplete = evaluateSentenceCompleteness('누가 진짜.', 'ko')
+  assert.deepEqual(decideSilenceEndpoint(complete, 0.1, 280, vs), { finish: true, reason: 'silence_complete' })
+  assert.equal(decideSilenceEndpoint(incomplete, 0.2, 500, vs).finish, false)
+  assert.equal(decideSilenceEndpoint(incomplete, 0.2, 900, vs).reason, 'silence_incomplete_extended')
+  assert.equal(decideSilenceEndpoint(incomplete, 0.95, 300, vs).reason, 'silence_turn_confident')
+  assert.equal(decideSilenceEndpoint(weakComplete, 0.8, 320, vs).reason, 'silence_complete')
+  assert.equal(decideSilenceEndpoint(weakComplete, 0.2, 320, vs).finish, false)
+  assert.equal(decideSilenceEndpoint(weakComplete, null, 320, vs).finish, false)
+  assert.equal(decideSilenceEndpoint(weakComplete, null, 600, vs).reason, 'silence_complete')
+  const unknown = { tier: 'unknown', strongEnding: false }
+  assert.equal(decideSilenceEndpoint(unknown, 0.7, 300, vs).reason, 'silence_turn')
+  assert.equal(decideSilenceEndpoint(unknown, 0.4, 300, vs).finish, false)
+  assert.equal(decideSilenceEndpoint(unknown, 0.4, 600, vs).reason, 'silence_ambiguous')
+  assert.equal(decideSilenceEndpoint(unknown, null, 300, vs).finish, false)
+  assert.equal(decideSilenceEndpoint(unknown, null, 600, vs).finish, true)
+})
+
+test('isPersistableCacheSource filters tiny ASR fragments', () => {
+  assert.equal(MIN_PERSIST_CACHE_CHARS, 4)
+  assert.equal(isPersistableCacheSource('The.'), false)
+  assert.equal(isPersistableCacheSource('は。'), false)
+  assert.equal(isPersistableCacheSource('嗯.'), false)
+  assert.equal(isPersistableCacheSource('Hello there'), true)
+  assert.equal(isPersistableCacheSource('안녕하세요'), true)
+  assert.equal(isPersistableCacheSource('...'), false)
+})
+
+test('createTranslationSingleflight coalesces same-key calls and aborts only when all listeners leave', async () => {
+  let calls = 0
+  let captured = null
+  let release = null
+  const run = createTranslationSingleflight((source, config, prev, timeoutMs, handlers) => {
+    calls += 1
+    captured = handlers
+    return new Promise((resolve, reject) => {
+      release = resolve
+      handlers.signal.addEventListener('abort', () => {
+        const error = new Error('aborted')
+        error.name = 'AbortError'
+        reject(error)
+      }, { once: true })
+    })
+  })
+  const deltas = []
+  const events = []
+  const p1 = run('key-1', 'Hello there', {}, null, 1000, { onDelta: value => deltas.push('one:' + value) })
+  const p2 = run('key-1', 'Hello there', {}, null, 1000, {
+    onDelta: value => deltas.push('two:' + value),
+    onEvent: event => events.push(event.type)
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls, 1)
+  captured.onDelta('你好')
+  release('你好呀')
+  assert.equal(await p1, '你好呀')
+  assert.equal(await p2, '你好呀')
+  assert.ok(deltas.includes('one:你好'))
+  assert.ok(deltas.includes('two:你好'))
+  assert.ok(events.includes('join'))
+
+  let secondAbortedSignal = null
+  const run2 = createTranslationSingleflight((source, config, prev, timeoutMs, handlers) => {
+    secondAbortedSignal = handlers.signal
+    return new Promise((resolve, reject) => {
+      handlers.signal.addEventListener('abort', () => {
+        const error = new Error('aborted')
+        error.name = 'AbortError'
+        reject(error)
+      }, { once: true })
+    })
+  })
+  const c1 = new AbortController()
+  const c2 = new AbortController()
+  const a = run2('key-2', 'Sentence', {}, null, 1000, { signal: c1.signal })
+  const b = run2('key-2', 'Sentence', {}, null, 1000, { signal: c2.signal })
+  await new Promise(resolve => setImmediate(resolve))
+  c1.abort()
+  await assert.rejects(a, error => error && error.name === 'AbortError')
+  assert.equal(secondAbortedSignal.aborted, false)
+  c2.abort()
+  await assert.rejects(b, error => error && error.name === 'AbortError')
+  assert.equal(secondAbortedSignal.aborted, true)
 })
 
 test('early preview translates unpunctuated Korean/Japanese prefixes as drafts; clause mode keeps 1.2.4 gating', () => {
@@ -232,9 +379,12 @@ test('dictionaryEnabled defaults to true and can be turned off', () => {
   assert.equal(sanitizeSubtitleConfig({ model: 'hy-mt2-1.8b' }, legacy).dictionaryEnabled, true)
 })
 
-test('realtime VAD keeps the 3400ms safety cap and 280ms silence endpoint', () => {
+test('realtime VAD keeps 3400ms soft cap, 5200ms extend cap and adaptive pause endpoints', () => {
   assert.equal(REALTIME_VAD.maxUtteranceMs, 3400)
+  assert.equal(REALTIME_VAD.maxUtteranceExtendMs, 5200)
   assert.equal(REALTIME_VAD.silenceEndMs, 280)
+  assert.equal(REALTIME_VAD.ambiguousSilenceEndMs, 600)
+  assert.equal(REALTIME_VAD.incompleteSilenceEndMs, 900)
   assert.equal(REALTIME_VAD.partialIntervalMs, 280)
 })
 
@@ -244,8 +394,18 @@ test('translation cache is LRU-bounded and keyed by endpoint/model/normalized te
   const key1 = translationCacheKey(cfg, 'Hello there!')
   const key2 = translationCacheKey(cfg, 'hello there')
   assert.equal(key1, key2)
+  assert.ok(key1.startsWith('v3|zh-Hans|p1|http://127.0.0.1:1234/v1|hy-mt2-1.8b|gnone|'))
   assert.notEqual(key1, translationCacheKey(cfg, 'Good evening'))
   assert.notEqual(key1, translationCacheKey({ ...cfg, model: 'other' }, 'Hello there!'))
+  assert.notEqual(key1, translationCacheKey(cfg, 'Hello there!', 'abc123def456'), 'glossary hash is part of the cache key')
+  assert.equal(translationCacheKey(cfg, '５０％！'), translationCacheKey(cfg, '50%!'))
+  // 1.2.8 legacy read-through key matches the 1.2.4–1.2.7 v2 shape.
+  assert.equal(
+    translationLegacyCacheKey(cfg, 'Hello there!'),
+    'v2|zh-Hans|p1|http://127.0.0.1:1234/v1|hy-mt2-1.8b|hellothere'
+  )
+  assert.equal(normalizeLegacyComparableSource('  Hello,   WORLD! '), 'helloworld')
+  assert.notEqual(normalizeLegacyComparableSource('５０％'), normalizeComparableSource('５０％'))
   cache.set(key1, '你好')
   cache.set(key2, '你好呀')
   assert.equal(cache.size, 1)
@@ -262,4 +422,32 @@ test('translation cache is LRU-bounded and keyed by endpoint/model/normalized te
   assert.equal(cache.get(key3), '')
   cache.clear()
   assert.equal(cache.size, 0)
+})
+test('1.2.8 getCacheStats awaits the async store stats and includes dictionary + Smart Turn state', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-stats-test-'))
+  const appDir = path.join(__dirname, '..')
+  const engine = createSubtitleEngine({
+    appDir,
+    resourcesPath: appDir,
+    isPackaged: false,
+    dataDir,
+    getConfig: () => ({}),
+    sendToRenderer: () => {}
+  })
+  try {
+    const stats = await engine.getCacheStats()
+    assert.equal(stats.backend, 'sqlite')
+    assert.equal(stats.effective, 'sqlite')
+    assert.equal(typeof stats.sqlite.entries, 'number')
+    assert.equal(stats.sqlite.entries, 0)
+    assert.equal(stats.sqlite.cumulativeHits, 0)
+    assert.equal(stats.sqlite.hitRows, 0)
+    assert.equal(stats.dictionary.phrases, 825)
+    assert.equal(stats.dictionary.glossaryHash, 'none')
+    assert.equal(typeof stats.smartTurn.ready, 'boolean')
+    assert.equal(stats.smartTurn.model, 'smart-turn-v3.2-int8.onnx')
+  } finally {
+    engine.stop()
+    fs.rmSync(dataDir, { recursive: true, force: true })
+  }
 })

@@ -162,6 +162,11 @@ function createSqliteStore(options) {
             last_hit_at = excluded.last_hit_at
         `),
         count: db.prepare('SELECT COUNT(*) AS n FROM translation_cache'),
+        hitStats: db.prepare(`
+          SELECT COALESCE(SUM(hit_count), 0) AS hits,
+                 COALESCE(SUM(CASE WHEN hit_count > 0 THEN 1 ELSE 0 END), 0) AS hit_rows
+          FROM translation_cache
+        `),
         clear: db.prepare('DELETE FROM translation_cache'),
         deleteExpired: db.prepare('DELETE FROM translation_cache WHERE last_hit_at < ?'),
         trimEntries: db.prepare(`
@@ -281,7 +286,14 @@ function createSqliteStore(options) {
     },
     stats() {
       const entries = countEntries()
-      return { entries, fileBytes: sqliteFileBytes(dbPath), maxEntries, ttlMs, maxBytes }
+      let cumulativeHits = 0
+      let hitRows = 0
+      try {
+        const row = stmts.hitStats.get()
+        cumulativeHits = Number(row && row.hits) || 0
+        hitRows = Number(row && row.hit_rows) || 0
+      } catch (error) { /* stats must never fail the UI */ }
+      return { entries, fileBytes: sqliteFileBytes(dbPath), cumulativeHits, hitRows, maxEntries, ttlMs, maxBytes }
     },
     maintenance,
     close() {
@@ -546,14 +558,20 @@ function createTranslationCacheManager(options) {
   }
 
   return {
-    async lookup(key, sourceNorm, cfgIn) {
+    async lookup(key, sourceNorm, cfgIn, optsIn) {
       if (!key || closed) return null
       const cfg = cfgIn || readConfig()
+      const opts = optsIn && typeof optsIn === 'object' ? optsIn : {}
+      const memoryOnly = opts.memoryOnly === true
       syncConfig(cfg)
       const cached = memory.get(key)
       if (cached) {
         hits.memory += 1
         return { translation: cached, layer: 'memory' }
+      }
+      if (memoryOnly) {
+        misses += 1
+        return null
       }
       const backend = backendOf(cfg)
       if (backend === 'redis') {
@@ -582,13 +600,15 @@ function createTranslationCacheManager(options) {
       misses += 1
       return null
     },
-    async store(key, translation, meta, cfgIn) {
+    async store(key, translation, meta, cfgIn, optsIn) {
       if (!key || closed) return false
       const value = String(translation || '').trim()
       if (!value) return false
       const cfg = cfgIn || readConfig()
+      const opts = optsIn && typeof optsIn === 'object' ? optsIn : {}
       syncConfig(cfg)
       memory.set(key, value)
+      if (opts.memoryOnly === true) return true
       const backend = backendOf(cfg)
       if (backend === 'memory') return true
       // Memory always stored the value; SQLite/Redis failures still count as a partial success.

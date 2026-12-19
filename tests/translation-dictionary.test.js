@@ -218,3 +218,33 @@ test('stats track exact/fuzzy hits and misses', () => {
   dict.resetStats()
   assert.equal(dict.stats().hits.exact, 0)
 })
+
+test('1.2.8 glossary hash is stable and changes with glossary content', () => {
+  const dir = tempDir('tv-dict-gloss-')
+  const dictEmpty = createTranslationDictionary({
+    builtinPackPath: '',
+    builtinGlossaryPath: '',
+    userDictionaryDir: ''
+  })
+  assert.equal(dictEmpty.getGlossaryHash(), 'none')
+  assert.equal(dictEmpty.stats().glossaryHash, 'none')
+
+  writePack(dir, 'glossary.jsonl', [JSON.stringify({ term: '東京', translation: '东京', lang: 'ja' })])
+  const dictA = createTranslationDictionary({
+    builtinPackPath: '',
+    builtinGlossaryPath: '',
+    userDictionaryDir: dir
+  })
+  const hashA = dictA.getGlossaryHash()
+  assert.match(hashA, /^[0-9a-f]{12}$/)
+  assert.equal(dictA.stats().glossary, 1)
+  assert.equal(dictA.stats().glossaryHash, hashA)
+
+  writePack(dir, 'glossary.jsonl', [JSON.stringify({ term: '大阪', translation: '大阪', lang: 'ja' })])
+  const dictB = createTranslationDictionary({
+    builtinPackPath: '',
+    builtinGlossaryPath: '',
+    userDictionaryDir: dir
+  })
+  assert.notEqual(dictB.getGlossaryHash(), hashA)
+})

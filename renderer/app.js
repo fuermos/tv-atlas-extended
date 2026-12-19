@@ -1157,6 +1157,7 @@
   let subtitleLineSeq = 0
   let subtitleEngine = { available: false, loading: true, ready: false, error: '', active: false, engine: '', model: '' }
   let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early', dictionaryEnabled: true }
+  let subtitleCachePollTimer = null
 
   function canUseSubtitles() {
     return typeof TA.subtitleStartCapture === 'function' &&
@@ -1664,6 +1665,9 @@
     if (stats.sqlite) {
       const mb = Math.max(0, Number(stats.sqlite.fileBytes || 0)) / 1024 / 1024
       parts.push(`磁盘 ${stats.sqlite.entries || 0} 条 · ${mb.toFixed(2)} MB`)
+      const cumulativeHits = Number(stats.sqlite.cumulativeHits || 0)
+      const hitRows = Number(stats.sqlite.hitRows || 0)
+      if (cumulativeHits > 0) parts.push(`磁盘累计命中 ${cumulativeHits} 次 / ${hitRows} 条`)
     }
     if (backend === 'redis') {
       if (stats.redis && stats.redis.connected) parts.push('Redis 已连接')
@@ -1690,20 +1694,40 @@
         parts.push(dictText)
       }
     }
+    if (stats.smartTurn && typeof stats.smartTurn === 'object') {
+      parts.push(stats.smartTurn.ready ? '语义断句 Smart Turn 已就绪' : '语义断句 文本规则')
+    }
     return `${label} · ${parts.join(' · ')}`
   }
 
-  async function refreshSubtitleCacheState() {
+  async function refreshSubtitleCacheState(silent) {
     if (!el.subtitleCacheState || typeof TA.subtitleCacheStats !== 'function') return
-    el.subtitleCacheState.textContent = '读取中…'
-    el.subtitleCacheState.className = 'sub-engine-state'
+    if (silent !== true) {
+      el.subtitleCacheState.textContent = '读取中…'
+      el.subtitleCacheState.className = 'sub-engine-state'
+    }
     try {
       const stats = await TA.subtitleCacheStats()
       el.subtitleCacheState.textContent = formatSubtitleCacheStats(stats)
       el.subtitleCacheState.className = 'sub-engine-state'
     } catch (error) {
+      if (silent === true) return
       el.subtitleCacheState.textContent = '缓存状态读取失败：' + subtitleErrorText(error)
       el.subtitleCacheState.className = 'sub-engine-state error'
+    }
+  }
+
+  function startSubtitleCachePolling() {
+    stopSubtitleCachePolling()
+    subtitleCachePollTimer = setInterval(() => {
+      if (el.subtitleModal && !el.subtitleModal.hidden) void refreshSubtitleCacheState(true)
+    }, 2000)
+  }
+
+  function stopSubtitleCachePolling() {
+    if (subtitleCachePollTimer) {
+      clearInterval(subtitleCachePollTimer)
+      subtitleCachePollTimer = null
     }
   }
 
@@ -1731,17 +1755,22 @@
 
   function openSubtitleSettings() {
     if (!canUseSubtitles()) return
+    const show = () => {
+      el.subtitleModal.hidden = false
+      startSubtitleCachePolling()
+    }
     TA.subtitleGetConfig().then(config => {
       if (config && typeof config === 'object') subtitleConfig = Object.assign({}, subtitleConfig, config)
       fillSubtitleModal()
-      el.subtitleModal.hidden = false
+      show()
     }).catch(() => {
       fillSubtitleModal()
-      el.subtitleModal.hidden = false
+      show()
     })
   }
 
   function closeSubtitleSettings() {
+    stopSubtitleCachePolling()
     el.subtitleModal.hidden = true
   }
 

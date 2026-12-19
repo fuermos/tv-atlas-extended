@@ -35,8 +35,9 @@
 | sherpa-onnx / sherpa-onnx-node | 本地 SenseVoice 推理引擎（1.2.0+） | Apache-2.0（https://github.com/k2-fsa/sherpa-onnx） |
 | ioredis | 可选 Redis 翻译缓存客户端（1.2.4+，仅 Redis 模式懒加载） | MIT（https://github.com/redis/ioredis） |
 | SenseVoiceSmall 模型（sherpa-onnx 转换版 `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17`） | 本地实时语音识别（中 / 英 / 日 / 韩 / 粤，1.2.0+） | 模型权重遵循 FunASR Model Open Source License Agreement v1.1（FunAudioLLM / SenseVoiceSmall 官方权重，Alibaba Group 版权所有）；ONNX 转换产物来自 https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17 |
+| Smart Turn v3.2 ONNX 模型（`soniqo/Smart-Turn-v3.2-ONNX` int8；上游 `pipecat-ai/smart-turn-v3`） | 语义断句 / 句末完整度判断（1.2.8+） | BSD-2-Clause（许可全文见 [`licenses/Smart-Turn-BSD-2-Clause.txt`](licenses/Smart-Turn-BSD-2-Clause.txt)，并随模型打包到 `resources/smart-turn/models/LICENSE`；模型页 https://huggingface.co/soniqo/Smart-Turn-v3.2-ONNX，上游 https://github.com/pipecat-ai/smart-turn） |
 
-Whisper 与 SenseVoice 模型文件不提交到 Git 仓库，可通过 `npm run model:fetch` 下载到本地（分别使用 `npm run model:fetch:whisper`、`npm run model:fetch:sensevoice`）。若分发包含模型的二进制安装包，请一并附上相应许可文本。
+Whisper、SenseVoice 与 Smart Turn 模型文件不提交到 Git 仓库，可通过 `npm run model:fetch` 下载到本地（分别使用 `npm run model:fetch:whisper`、`npm run model:fetch:sensevoice`、`npm run model:fetch:smart-turn`）。若分发包含模型的二进制安装包，请一并附上相应许可文本。
 
 ### SenseVoice / FunASR 模型许可说明
 
