@@ -140,7 +140,7 @@
   - Smart Turn v3.2：新增 `smart-turn.js` 与 `tools/fetch-smart-turn-model.js`；`soniqo/Smart-Turn-v3.2-ONNX` int8（11.1MB，BSD-2-Clause，上游 pipecat-ai/smart-turn-v3），8s 音频窗口、`onnxruntime-node@1.20.1` 懒加载主进程；220ms 预算，失败/超时/并发占用自动回退文本规则；`LICENSE` 随包 + `licenses/Smart-Turn-BSD-2-Clause.txt` 入库并更新 `THIRD_PARTY_NOTICES.md`。
   - 版本 1.2.8，`.gitignore` 加 `release-1.2.8/`、`smart-turn/models/`；1.2.0–1.2.7 产物与 Release 全部保留。
 - 验证：单测 **57/57**；音乐/语音集成 7/7；Smart Turn 真实 wav 概率探针（句末显著升高）；真实 SenseVoice + `hy-mt2-1.8b` e2e：日文 `pack_ja` 3 句 final 全短语包 exact（1976/4553/6927ms，收句 `silence_complete`/`early_punct`/`silence_complete`）、英文 `pack_en` 4 句全 exact 且 requests=0（1602/4002/6186/8678ms，全 `silence_complete`）、韩语 `ko_live` final 4105/7915/8090ms（长句 3424ms `maxlen`，短尾 `silence_turn` turn=0.99 352ms）；同音频双会话缓存 cold 6 请求/2 条落盘 → warm 4 请求/2 条磁盘命中/累计命中 2 次/0 写入；预置 v2 旧缓存样本升级后命中旧译文并自动迁移 v3（`entries=4`、`cumulativeHits=2`、`writes=2`）。
-- 产物：`release-1.2.8/TV-Atlas-1.2.8-win-x64.exe`（**427,040,301 bytes**，SHA-256 `7A8B6E5C65EFA942259AF557B878DACFABF8306F16DA8D27F7AD801181818E70`）；Windows 便携包干净 profile 探针 exit=0（`version=1.2.8`、双 ASR 与 Smart Turn ready、缓存状态显示累计命中/语义断句文案）；已发布 GitHub Release `v1.2.8`；细节见 [releases/v1.2.8.md](releases/v1.2.8.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+- 产物：`release-1.2.8/TV-Atlas-1.2.8-win-x64.exe`（**427,040,301 bytes**，SHA-256 `7A8B6E5C65EFA942259AF557B878DACFABF8306F16DA8D27F7AD801181818E70`）；Windows 便携包干净 profile 探针 exit=0（`version=1.2.8`、双 ASR 与 Smart Turn ready、缓存状态显示累计命中/语义断句文案）；已发布 GitHub Release `v1.2.8`（release id `488762872`，tag 指向 `262f849`，资产 id `904337900`）；细节见 [releases/v1.2.8.md](releases/v1.2.8.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
 ## 后续路线
 

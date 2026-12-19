@@ -33,7 +33,7 @@
   - 同进程先 `require('sherpa-onnx-node')` 再加载 `onnxruntime-node` 会报 `The operating system cannot run %1`；先 onnxruntime 后 sherpa 正常。真实应用主进程不 require sherpa（子进程加载），不影响运行；e2e 脚本需在顶部先 `require('onnxruntime-node')`。
   - `node_modules/onnxruntime-node` 已装 1.20.1；Linux 交叉构建需 `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` 避免 postinstall 下载 CUDA 包（1.2.8 未重建多平台包）。
 - 产物：`release-1.2.8/TV-Atlas-1.2.8-win-x64.exe`，**427,040,301 bytes**，SHA-256 `7A8B6E5C65EFA942259AF557B878DACFABF8306F16DA8D27F7AD801181818E70`（含最后的 v2 读透迁移改动后重建；旧 1.2.0–1.2.7 产物全部保留）。
-- 发布：GitHub Release `v1.2.8`（发布详情回填）。
+- 发布：GitHub Release `v1.2.8`（release id `488762872`，tag 指向 `262f849`，tag ref sha `262f849bacd8c88b2f7d3b2e49a7cfce8a6beccb`），资产 `TV-Atlas-1.2.8-win-x64.exe`（asset id `904337900`，`state=uploaded`，427,040,301 bytes，API digest `sha256:7a8b6e5c...818e70` 与本地一致）；下载地址 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.8/TV-Atlas-1.2.8-win-x64.exe>。
 - 遗留：
   - 语义断句仅在 280ms 停顿后做一次 220ms 预算的 Smart Turn 预测；若模型加载/推理超时自动回退文本规则，不会阻塞字幕。
   - Smart Turn 模型 int8 11.1MB 使便携包增大 ~8.2MB（418.8MB → 427.0MB）；非 Windows 未重新构建，仍沿用 1.2.0 多平台包（未包含 Smart Turn 资源与字幕引擎）。

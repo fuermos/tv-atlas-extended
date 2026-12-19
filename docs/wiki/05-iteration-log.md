@@ -64,7 +64,7 @@
 ### 产物与遗留
 
 - Windows x64：`release-1.2.8/TV-Atlas-1.2.8-win-x64.exe`，427,040,301 bytes，SHA-256 `7A8B6E5C65EFA942259AF557B878DACFABF8306F16DA8D27F7AD801181818E70`；`release-1.2.8/verify/win-1.2.8-portable-probe.{png,png.log}`；旧 1.2.0–1.2.7 目录与 Release 全部保留。
-- 发布：GitHub Release `v1.2.8`（发布 ID/资产 ID 回填在 HANDOFF 与 [releases/v1.2.8.md](releases/v1.2.8.md)）。
+- 发布：GitHub Release `v1.2.8`（release id `488762872`，tag 指向 `262f849`，资产 `TV-Atlas-1.2.8-win-x64.exe` asset id `904337900`，`state=uploaded`，427,040,301 bytes，API digest 与本地 SHA-256 一致；下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.8/TV-Atlas-1.2.8-win-x64.exe>）。
 - 遗留：未构建 Linux/macOS 1.2.8；语义断句阈值与续接窗口为经验值，后续可按语言细化；旧 v2 行有术语表时不命中；Smart Turn 缺失时回退文本规则（功能仍可用但语义端点失效）。
 
 ## 1.2.7 详细记录（2026-12-18）
