@@ -23,7 +23,7 @@
   - 默认配置真实 LM Studio 冒烟：`testTranslation()` 使用 `DEFAULT_SUBTITLE_CONFIG`，返回 `{ok:true, model:"hy-mt2-1.8b", ms:430, translation:"大家好，欢迎观看直播。"}`（未显式传模型名，证明走默认值）。
   - Windows 1.2.9 便携包干净 profile 探针 exit=0：`version=1.2.9`；`cfg.model="hy-mt2-1.8b"`、`state.config.model="hy-mt2-1.8b"`、弹窗模型输入框 `#subtitleModel` 值为 `hy-mt2-1.8b`（`modelDefaultOk=true`）；`subtitleTest(cfg)` 返回 `{ok:true, model:"hy-mt2-1.8b", ms:499, translation:"大家好，欢迎观看直播。"}`；双 ASR 与 Smart Turn ready；缓存统计/短语包/文案正常；证据 `release-1.2.9/verify/win-1.2.9-portable-probe.png(.log)`。
 - 产物：`release-1.2.9/TV-Atlas-1.2.9-win-x64.exe`，**427,040,296 bytes**，SHA-256 `482539B3E0D96167421D9C2F596B743032E8D722CA14B4043249114B0B3CE988`（旧 1.2.0–1.2.8 产物全部保留）。
-- 发布：GitHub Release `v1.2.9`（发布详情回填）。
+- 发布：GitHub Release `v1.2.9` 已发布：release id `489139880`，tag `v1.2.9` 指向提交 `316105a`，Windows 资产 `TV-Atlas-1.2.9-win-x64.exe` asset id `906233872`（`state=uploaded`，427,040,296 bytes，API digest `sha256:482539b3e0d96167421d9c2f596b743032e8d722ca14b4043249114b0b3ce988` 与本地一致），下载地址 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.9/TV-Atlas-1.2.9-win-x64.exe>；1.2.0–1.2.8 旧 Release 与资产全部保留。
 - 遗留/说明：
   - 已有 `state.json` 中已保存过 `model` 的用户不强制覆盖（避免静默改掉用户自定义模型）；如果旧配置里已经存了 `qwen3-4b-instruct-2507`，在字幕设置里把模型名改成 `hy-mt2-1.8b` 保存，或换用全新用户目录/便携干净配置即可。
   - 未构建 Linux/macOS 1.2.9（1.2.0 多平台包保持现状；实时字幕仍仅 Windows）。
