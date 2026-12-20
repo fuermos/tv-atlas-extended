@@ -19,6 +19,7 @@ const { createCore, VERSION } = require(path.join(__dirname, 'server', 'core.js'
 const {
   createSubtitleEngine,
   sanitizeSubtitleConfig,
+  migrateLegacySubtitleDefaults,
   DEFAULT_SUBTITLE_CONFIG
 } = require(path.join(__dirname, 'subtitle.js'))
 const { formatSubtitleHistory, subtitleExportExtension } = require(path.join(__dirname, 'subtitle-export.js'))
@@ -164,7 +165,10 @@ function loadState() {
       if (['system', 'dark', 'light'].includes(parsed.settings.theme)) {
         base.settings.theme = parsed.settings.theme
       }
-      base.settings.subtitles = sanitizeSubtitleConfig(parsed.settings.subtitles, base.settings.subtitles)
+      base.settings.subtitles = sanitizeSubtitleConfig(
+        migrateLegacySubtitleDefaults(parsed.settings.subtitles),
+        base.settings.subtitles
+      )
     }
   } catch (error) {
     if (error && error.code !== 'ENOENT') console.warn('Saved state could not be loaded:', error.message)

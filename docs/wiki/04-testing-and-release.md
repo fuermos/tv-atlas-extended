@@ -173,20 +173,29 @@
 - 构建环境备注：远端 Docker `node:20-slim` 不包含 1.2.4+ 单测依赖的 `node:22` `node:sqlite`，首次在容器跑 `npm test` 有 9 条 SQLite 相关失败（64/73），因此远端交叉构建仅构建不跑测试；本地 Windows Node 22 全量 73/73 通过，CI workflow 使用 Node 22 可跑全量测试。
 - 构建产物（见下表）：Windows exe **427,059,819 bytes**，Linux AppImage **375,392,705 bytes**，macOS x64 zip **363,280,231 bytes**，macOS arm64 zip **359,129,395 bytes**；四者 GitHub API 上传后 digest 与本地 SHA-256 核对一致。
 
+### 1.2.12 旧配置默认翻译模型迁移测试结果（2026-12-20）
+
+- 单元测试：`node --test` → **74/74 PASS**（本地 Windows Node 22）。新增 1 条迁移单测覆盖：`DEFAULT_SUBTITLE_CONFIG.model === 'hy-mt3-1.8b'` 且 `defaultsVersion === 2`；无版本旧配置 `hy-mt2-1.8b` / `qwen3-4b-instruct-2507`（含大小写/空白）迁移到 `hy-mt3-1.8b`；旧 loopback `http://127.0.0.1:1234/v1` 迁移到 `http://192.168.0.3:1234/v1`；自定义模型保留；写入 `defaultsVersion:2` 后手动改回 `hy-mt2-1.8b` 保留；`sanitizeSubtitleConfig({model:'hy-mt2-1.8b'}, DEFAULT_SUBTITLE_CONFIG)` 保留。
+- Windows 1.2.12 便携包旧配置迁移探针（`release-1.2.12/verify/win-1.2.12-legacy-migration-probe.png(.log)`，独立 `--user-data-dir` 预置旧 `state.json`）：`version="1.2.12"`；`configFromApp.baseUrl="http://192.168.0.3:1234/v1"`、`configFromApp.model="hy-mt3-1.8b"`、`defaultsVersion=2`；打开字幕设置 `modalHidden=false`、`subtitleModel.value="hy-mt3-1.8b"`、`subtitleBaseUrl.value="http://192.168.0.3:1234/v1"`（截图目视确认）；随后在 UI 手动保存 `hy-mt2-1.8b`，返回 `manualSaveAfterMigration.model="hy-mt2-1.8b"` / `defaultsVersion=2`，profile `state.json` 为 `model=hy-mt2-1.8b, defaultsVersion=2`，验证一次性迁移与手动选择保留。
+- Windows 1.2.12 便携包干净 profile 探针（`release-1.2.12/verify/win-1.2.12-clean-probe.png(.log)`）：`version="1.2.12"`，默认配置/弹窗均为 `hy-mt3-1.8b` + `http://192.168.0.3:1234/v1` + `defaultsVersion=2`。
+- Linux 1.2.12 AppImage 远端 headless 探针（`release-1.2.12/verify/linux-1.2.12-headless.png(.log)`，`--appimage-extract` + `--ozone-platform=headless`）：`LINUX_PROBE_EXIT=0`；预置旧配置启动后 `[exec]` 输出 `version="1.2.12"`、`config.baseUrl="http://192.168.0.3:1234/v1"`、`config.model="hy-mt3-1.8b"`、`config.defaultsVersion=2`；`STATE_AFTER` 读取 profile `state.json` 同样为 `baseUrl=http://192.168.0.3:1234/v1, model=hy-mt3-1.8b, defaultsVersion=2`；主窗口截图目视正常。Linux 不启用字幕（设置弹窗不可打开，`modalHidden=true`/输入框空），不影响迁移断言。
+- macOS 1.2.12 zip 结构验证（x64 / arm64）：`TV-Atlas-1.2.12-mac-x64.zip`、`TV-Atlas-1.2.12-mac-arm64.zip` `unzip -tq` 均 “No errors detected”；`file` 主程序分别为 `Mach-O 64-bit x86_64` / `Mach-O 64-bit arm64`；`Info.plist` `CFBundleShortVersionString` 与 `CFBundleVersion` 均为 `1.2.12`；Resources 含 `app.asar`、`app.asar.unpacked` 及 `sensevoice`/`whisper`/`smart-turn` 模型目录；本地 `@electron/asar` 解出两包 `app.asar` 均验证 `package.json` 版本 `1.2.12`、包含 `updater.js` 与 `renderer/app.js`、`subtitle.js` 含 `SUBTITLE_CONFIG_VERSION = 2` / `migrateLegacySubtitleDefaults` / 默认 `hy-mt3-1.8b`、`main.js` 调用迁移函数。未在真实 macOS 设备上执行 GUI 启动/替换升级。
+- 构建产物：Windows exe **427,060,146 bytes**，Linux AppImage **375,392,686 bytes**，macOS x64 zip **363,280,508 bytes**，macOS arm64 zip **359,129,672 bytes**；本地 SHA-256 见下表。
+
 ## 3. 打包检查
 
 ```powershell
-# Windows（当前 package.json 版本 1.2.11）
+# Windows（当前 package.json 版本 1.2.12）
 npm run dist
-# 产物：dist\TV-Atlas-1.2.11-win-x64.exe
+# 产物：dist\TV-Atlas-1.2.12-win-x64.exe
 # 保留旧版时指定独立输出目录：
-npx electron-builder --win portable --x64 --config.directories.output=release-1.2.11
+npx electron-builder --win portable --x64 --config.directories.output=release-1.2.12
 ```
 
 - `extraResources`：`sensevoice/models/sense-voice` → `resources/sensevoice/models/sense-voice`；`whisper/models` → `resources/whisper/models`；`smart-turn/models` → `resources/smart-turn/models`（1.2.8 新增）。
 - `asarUnpack`：两个 worker 脚本 + `node_modules/**`（含 `sherpa-onnx-node`、`sherpa-onnx-win-x64`、`onnxruntime-node`、`ioredis`）；`build.files` 包含 `translation-cache-store.js`（1.2.4）、`smart-turn.js`（1.2.8）、`subtitle-export.js`（1.2.10）、`updater.js`（1.2.11）。
-- 检查 `win-unpacked/resources` 下模型（含 `smart-turn/models/LICENSE`）与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes；1.2.4 为 418,778,011 bytes；1.2.5 为 418,780,247 bytes（SHA-256 `2A43EDDE8D67DFFCE6DE9E2220FDF8D364498EC2BF1DCA1F3C94E37C21547003`）；1.2.6 为 418,788,471 bytes（SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`）；1.2.7 为 418,796,562 bytes（SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`）；1.2.8 为 **427,040,301 bytes**（SHA-256 `7A8B6E5C65EFA942259AF557B878DACFABF8306F16DA8D27F7AD801181818E70`，增量约 8.2MB 主要为 Smart Turn int8 模型与 onnxruntime-node win32 运行时）；1.2.9 为 **427,040,296 bytes**（SHA-256 `482539B3E0D96167421D9C2F596B743032E8D722CA14B4043249114B0B3CE988`，仅默认模型与版本元数据变化，体积基本一致）；1.2.10 为 **427,047,082 bytes**（SHA-256 `73B3EE34EA236412C3F1BF74654D960056CFDFE542B42EEB64D048D39DF38DC6`，新增悬浮窗资源/导出模块，体积 +6.8KB）；1.2.11 为 **427,059,819 bytes**（SHA-256 `8F9BBD671F337434DD6FFC03FDCCE44792B97932EDCA49BD6B7A1B06ABCADF59`，新增更新器/更新弹窗 UI，体积 +12.7KB）。
-- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/`、`release-1.2.2/`、`release-1.2.3/`、`release-1.2.4/`、`release-1.2.5/`、`release-1.2.6/`、`release-1.2.7/`、`release-1.2.8/`、`release-1.2.9/`、`release-1.2.10/` **不要删除或覆盖**；1.2.11 输出到 `release-1.2.11/`（已加入 `.gitignore`）。
+- 检查 `win-unpacked/resources` 下模型（含 `smart-turn/models/LICENSE`）与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes；1.2.4 为 418,778,011 bytes；1.2.5 为 418,780,247 bytes（SHA-256 `2A43EDDE8D67DFFCE6DE9E2220FDF8D364498EC2BF1DCA1F3C94E37C21547003`）；1.2.6 为 418,788,471 bytes（SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`）；1.2.7 为 418,796,562 bytes（SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`）；1.2.8 为 **427,040,301 bytes**（SHA-256 `7A8B6E5C65EFA942259AF557B878DACFABF8306F16DA8D27F7AD801181818E70`，增量约 8.2MB 主要为 Smart Turn int8 模型与 onnxruntime-node win32 运行时）；1.2.9 为 **427,040,296 bytes**（SHA-256 `482539B3E0D96167421D9C2F596B743032E8D722CA14B4043249114B0B3CE988`，仅默认模型与版本元数据变化，体积基本一致）；1.2.10 为 **427,047,082 bytes**（SHA-256 `73B3EE34EA236412C3F1BF74654D960056CFDFE542B42EEB64D048D39DF38DC6`，新增悬浮窗资源/导出模块，体积 +6.8KB）；1.2.11 为 **427,059,819 bytes**（SHA-256 `8F9BBD671F337434DD6FFC03FDCCE44792B97932EDCA49BD6B7A1B06ABCADF59`，新增更新器/更新弹窗 UI，体积 +12.7KB）；1.2.12 为 **427,060,146 bytes**（SHA-256 `EC8D962D6E9817847BDEE6F7953D42DA40A9E55FF78197EB513EE319E5D7A9F1`，新增默认模型版本迁移，体积 +327 bytes）。
+- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/`、`release-1.2.2/`、`release-1.2.3/`、`release-1.2.4/`、`release-1.2.5/`、`release-1.2.6/`、`release-1.2.7/`、`release-1.2.8/`、`release-1.2.9/`、`release-1.2.10/`、`release-1.2.11/` **不要删除或覆盖**；1.2.12 输出到 `release-1.2.12/`（已加入 `.gitignore`）。
 - 1.2.11 多平台产物（本地 `release-1.2.11/` 与 GitHub Release `v1.2.11`）：
   | 文件 | 大小（bytes） | SHA-256 |
   | --- | ---: | --- |
@@ -194,6 +203,13 @@ npx electron-builder --win portable --x64 --config.directories.output=release-1.
   | `TV-Atlas-1.2.11-linux-x64.AppImage` | 375,392,705 | `8F7A77F6A451A69572541E6140B277F9980B0071BCB1BABF44FFAECA537CA178` |
   | `TV-Atlas-1.2.11-mac-x64.zip` | 363,280,231 | `9187970DD7939BA623239E5C946B4892CC998047C4E4F800CB0DD2C9F71CC632` |
   | `TV-Atlas-1.2.11-mac-arm64.zip` | 359,129,395 | `804DE9E36B353E5718D61FF0D092FB0DCC6F893DADCD94CD678C70352F753214` |
+- 1.2.12 多平台产物（本地 `release-1.2.12/`，GitHub Release `v1.2.12` 发布中）：
+  | 文件 | 大小（bytes） | SHA-256 |
+  | --- | ---: | --- |
+  | `TV-Atlas-1.2.12-win-x64.exe` | 427,060,146 | `EC8D962D6E9817847BDEE6F7953D42DA40A9E55FF78197EB513EE319E5D7A9F1` |
+  | `TV-Atlas-1.2.12-linux-x64.AppImage` | 375,392,686 | `D5854231D7AC23212FCBB5C842086CB50C9BAB0CE881B54A2F77E995F653A0FA` |
+  | `TV-Atlas-1.2.12-mac-x64.zip` | 363,280,508 | `2782D638677363F0875F16475E344F702FD4CCC9D3B458C20ED3678634393FC5` |
+  | `TV-Atlas-1.2.12-mac-arm64.zip` | 359,129,672 | `FE199F25377F0FC868C467FF5FA64B7186CD4DF977B9EF49F8CB07A3CFF631BB` |
 - GitHub Actions：`.github/workflows/build-release.yml`（`workflow_dispatch`，输入 `release_tag` 可选）包含 windows-x64 / linux-x64 / macos 三个 job，统一执行 `npm ci`、`npm run model:fetch`、`npm test`、electron-builder 与 artifact 上传；填写 `release_tag` 时额外 `gh release upload --clobber` 上传到已有 Release。本次实际发布包由本机 Windows + 远端 Docker 交叉构建产出，workflow 留作后续统一 CI 复现入口。
 
 ### Linux / macOS 交叉构建（2026-12-18 实际流程）
@@ -229,6 +245,17 @@ docker run --rm \
   ```
 - 注意：容器 Node 20 不含 `node:sqlite`，1.2.4+ 的 `tests/translation-cache-store.test.js` 等会失败（本环境实测 64/73），因此交叉构建容器内不跑完整 `npm test`；测试在本地 Node 22 全量 73/73 通过。后续统一使用 GitHub Actions（Node 22）时可执行全量测试。
 - 产物从远端 `dist/` 下载到本地 `release-1.2.11/`，对四个文件重算 SHA-256 并与远端 `sha256sum` 完全一致；Linux AppImage 在远端 `--appimage-extract` 后 headless 探针通过（截图与日志见 `release-1.2.11/verify/linux-1.2.11-headless.png(.log)`）；macOS zip 在远端做 `unzip -tq`、`file` 架构、`Info.plist` 版本与 Resources 模型检查，本地抽取 app.asar 校验 `updater.js` 与 `package.json` 版本。
+
+### 1.2.12 Linux / macOS 交叉构建记录
+
+- 在远端 `192.168.0.50` 新建 `/tmp/tv120-build/proj-1.2.12`（旧 `/tmp/tv120-build` 已被系统清理，不涉及旧发布包：四平台 1.2.11 产物已保存在本机 `release-1.2.11/`）。上传源码包 `tv-atlas-1.2.12-src.tgz`（含 `smart-turn/models` 11MB，排除 `node_modules`/`release-*`/`dist`/本地 ASR 模型），并从本机补传 `sensevoice/models/sense-voice`（229M）与 `whisper/models/onnx-community`（77M）。
+- 容器命令与 1.2.11 相同（`node:20-slim`，挂载 `/tmp/tv120-build/proj-1.2.12:/proj`，`ONNXRUNTIME_NODE_INSTALL_CUDA=skip`、镜像加速、`CSC_IDENTITY_AUTO_DISCOVERY=false`）：
+  ```bash
+  npm install --no-audit --no-fund
+  npx electron-builder --linux AppImage --x64
+  npx electron-builder --mac zip --x64 --arm64
+  ```
+- 产物从远端 `dist/` 下载到本地 `release-1.2.12/`：Linux AppImage 375,392,686 bytes、macOS x64 zip 363,280,508 bytes、macOS arm64 zip 359,129,672 bytes（与 1.2.11 相比仅几个字节差异，符合仅迁移逻辑/版本元数据改动）；Linux 在远端 `--appimage-extract` 后执行旧配置迁移 headless 探针，`[exec]` 与 `STATE_AFTER` 均确认 `192.168.0.3` / `hy-mt3-1.8b` / `defaultsVersion:2`；macOS 两包在本地做 `unzip -tq`、`file` 架构、`Info.plist` 版本、资源目录与 `app.asar` 解包检查（版本、`updater.js`、迁移函数和默认模型均存在）。
 
 Linux 包可无显示环境验证：
 
@@ -274,3 +301,4 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 - SQLite 不可用/不可写时 manager 自动回退内存（`stats.effective=memory`），不阻断字幕；损坏库改名保留后重建空库；Redis 不可用时 30 秒内跳过并回退本地 SQLite。回滚旧版本只需换回旧 exe，旧版不读取该 SQLite 文件，互不影响。1.2.8 旧 v2 行在无术语表时可读透迁移到 v3（首次命中的旧行会异步多写一条 v3 行，随后新行参与后续命中）；配置术语表时旧 v2 行不再命中，按 TTL/LRU 自然淘汰，不自动删除用户缓存文件。
 - 1.2.8 Smart Turn 模型缺失/损坏时 `smartTurn.ready=false` 且 `error` 有值，端点自动回退文本规则，字幕仍可用；重新执行 `npm run model:fetch:smart-turn` 并重新构建即可恢复。卸载/回滚只需换回 1.2.7 或旧 exe。
 - 1.2.11 一键升级：Windows 依赖 PowerShell helper 在当前进程退出后启动下载的新版便携 exe（日志 `<userData>/updates/upgrade.log`）；Linux 自动替换依赖运行在 AppImage 且 `APPIMAGE` 环境变量存在，旧文件保留为 `.bak-<version>-<timestamp>`；macOS 自动替换要求 `.app` 父目录可写且不在 `/Volumes`/AppTranslocation，否则进入 manual 状态定位 zip 由用户手动替换；所有平台安装包均未签名/公证。GitHub API 未认证限额约 60 次/小时，超出时更新器回退 releases.atom（无 digest 校验）。1.2.11 之前的版本没有更新器，需手动下载 1.2.11 一次。
+- 1.2.12 默认翻译模型迁移仅在读取旧配置（无 `defaultsVersion` 或 `<2`）时执行一次，只映射 `hy-mt2-1.8b` 与 `qwen3-4b-instruct-2507` 到 `hy-mt3-1.8b`；自定义模型以及迁移后手动选回 `hy-mt2-1.8b`（保存后 `defaultsVersion:2`）不会被再次覆盖。缓存 key 含模型名，迁移后不复用旧模型缓存、也不主动删除旧缓存；旧 `state.json` 若已有其他自定义模型，升级只新增 `defaultsVersion` 字段。

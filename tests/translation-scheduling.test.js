@@ -22,6 +22,8 @@ const {
   evaluateSentenceCompleteness,
   decideSilenceEndpoint,
   sanitizeSubtitleConfig,
+  migrateLegacySubtitleDefaults,
+  SUBTITLE_CONFIG_VERSION,
   DEFAULT_SUBTITLE_CONFIG,
   REALTIME_VAD,
   endsWithSentencePunctuation,
@@ -382,6 +384,33 @@ test('default translation model is hy-mt3-1.8b and LAN endpoint migrates legacy 
   assert.equal(sanitizeSubtitleConfig({ baseUrl: 'http://localhost:1234/v1' }, DEFAULT_SUBTITLE_CONFIG).baseUrl, 'http://192.168.0.3:1234/v1')
   assert.equal(sanitizeSubtitleConfig({ baseUrl: 'http://127.0.0.1:12345/v1' }, DEFAULT_SUBTITLE_CONFIG).baseUrl, 'http://127.0.0.1:12345/v1')
   assert.equal(sanitizeSubtitleConfig({ baseUrl: 'http://192.168.0.50:1234/v1' }, DEFAULT_SUBTITLE_CONFIG).baseUrl, 'http://192.168.0.50:1234/v1')
+})
+
+test('legacy default models migrate to hy-mt3-1.8b once and manual choices persist', () => {
+  assert.equal(SUBTITLE_CONFIG_VERSION, 2)
+  assert.equal(DEFAULT_SUBTITLE_CONFIG.defaultsVersion, 2)
+  assert.equal(sanitizeSubtitleConfig({}, DEFAULT_SUBTITLE_CONFIG).defaultsVersion, 2)
+
+  for (const legacyModel of ['hy-mt2-1.8b', 'qwen3-4b-instruct-2507', ' HY-MT2-1.8B ']) {
+    const migrated = migrateLegacySubtitleDefaults({
+      baseUrl: 'http://127.0.0.1:1234/v1',
+      model: legacyModel,
+      apiKey: ''
+    })
+    assert.equal(migrated.model, 'hy-mt3-1.8b')
+    assert.equal(migrated.defaultsVersion, 2)
+    const sanitized = sanitizeSubtitleConfig(migrated, DEFAULT_SUBTITLE_CONFIG)
+    assert.equal(sanitized.model, 'hy-mt3-1.8b')
+    assert.equal(sanitized.baseUrl, 'http://192.168.0.3:1234/v1')
+    assert.equal(sanitized.defaultsVersion, 2)
+  }
+
+  // 自定义模型不会被默认迁移覆盖。
+  assert.equal(migrateLegacySubtitleDefaults({ model: 'custom-model' }).model, 'custom-model')
+  // 已经完成迁移（defaultsVersion: 2）后，用户显式保存 hy-mt2 应保留，不再被强制覆盖。
+  const manual = migrateLegacySubtitleDefaults({ model: 'hy-mt2-1.8b', defaultsVersion: 2 })
+  assert.equal(manual.model, 'hy-mt2-1.8b')
+  assert.equal(sanitizeSubtitleConfig({ model: 'hy-mt2-1.8b' }, DEFAULT_SUBTITLE_CONFIG).model, 'hy-mt2-1.8b')
 })
 
 test('overlay settings default off and sanitize font size and opacity', () => {

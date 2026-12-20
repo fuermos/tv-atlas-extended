@@ -1,6 +1,6 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-20（1.2.11 多平台打包与 GitHub 一键升级：新增 `updater.js`、四平台 1.2.11 包、更新按钮/弹窗与三平台安装 helper、`.github/workflows/build-release.yml`；单测 73/73；已提交推送并发布 GitHub Release v1.2.11，发布元数据见 1.2.11 段落）
+最后更新：2026-12-20（1.2.12 修复旧配置默认翻译模型未切到 hy-mt3-1.8b：读取旧 state 时按 defaultsVersion 一次性迁移历史默认模型 hy-mt2-1.8b / qwen3-4b-instruct-2507 → hy-mt3-1.8b，并保留迁移后的手动选择；单测 74/74，四平台 1.2.12 包已构建验证，准备发布 GitHub Release v1.2.12）
 
 ## 0. 每轮迭代约定（必须执行）
 
@@ -8,6 +8,32 @@
 - 每轮结束必须同步更新：`HANDOFF.md`、`README.md`、`docs/wiki/` 对应架构/演进/测试文档、新增 `docs/wiki/releases/v<版本>.md`，并在 `docs/wiki/05-iteration-log.md` 追加一条本轮迭代记录（目标、改动、测试、产物、遗留）。
 - 旧版本产物与旧 Release 不覆盖、不删除；新版本使用新的 `release-x.y.z/` 目录与新的 artifactName。
 - 文档与提交中不得出现个人 API Key、Gitea 凭据或带个人配置的 `state.json`；局域网翻译默认地址仅按用户明确要求记录（1.2.10 起为 `192.168.0.3:1234/v1`）。
+
+### 本轮迭代：1.2.12（修复旧配置默认翻译模型未切到 hy-mt3-1.8b）— 进行中
+
+- 需求：用户反馈“hy-mt3-1.8b 模型用这个，目前默认配置还是旧的”。
+- 排查：
+  - 源码 `subtitle.js` 的 `DEFAULT_SUBTITLE_CONFIG.model` 已是 `hy-mt3-1.8b`、`baseUrl` 已是 `http://192.168.0.3:1234/v1`；1.2.10/1.2.11 打包的 app.asar 内默认配置也是 `hy-mt3-1.8b`；本机 `%APPDATA%\TV Atlas\state.json` 与 `subtitle.log` 已是 `hy-mt3-1.8b`。
+  - 根因：1.2.10 只迁移了旧 loopback 地址，没有迁移旧 `state.json` 里已保存的历史默认模型（1.2.9 默认 `hy-mt2-1.8b`、1.2.0–1.2.8 默认 `qwen3-4b-instruct-2507`）；`sanitizeSubtitleConfig` 对已保存模型原样保留。因此从 1.2.9 及更早升级且保留旧配置的用户，界面上仍显示/使用旧模型，看起来“默认配置还是旧的”。1.2.9/1.2.10 文档也写明了旧配置已保存模型名保留，未做迁移。
+- 本轮方案（1.2.12）：
+  1. 在 `subtitle.js` 增加 `SUBTITLE_CONFIG_VERSION = 2`、`LEGACY_DEFAULT_MODELS`（`hy-mt2-1.8b`、`qwen3-4b-instruct-2507`）与 `migrateLegacySubtitleDefaults(config)`：当配置缺少 `defaultsVersion` 或版本 < 2 时，把历史默认模型映射到 `DEFAULT_SUBTITLE_CONFIG.model`（`hy-mt3-1.8b`），其他自定义模型保留；迁移后写入 `defaultsVersion: 2`。
+  2. `sanitizeSubtitleConfig` 输出并保留 `defaultsVersion`；`main.js` 的 `loadState()` 在 sanitize 前调用 `migrateLegacySubtitleDefaults(parsed.settings.subtitles)`，确保旧配置升级/重启后显示并使用 `hy-mt3-1.8b`。
+  3. 迁移只针对没有 `defaultsVersion: 2` 的旧配置；迁移后用户在设置中显式改回 `hy-mt2-1.8b` 并保存会保留（`defaultsVersion: 2` 已写入配置），不会每次启动都被强制覆盖。
+  4. 补单测：默认配置/版本；旧 `hy-mt2-1.8b`、`qwen3-4b-instruct-2507` 迁移；自定义模型保留；`defaultsVersion:2` 后手动选 `hy-mt2-1.8b` 保留；`sanitizeSubtitleConfig` 设置保存路径保留。
+  5. 版本 1.2.12，构建 Windows / Linux / macOS 四平台包并发布 GitHub Release `v1.2.12`（保证 1.2.11 应用内更新器在三个平台都能找到对应资产）；同步 README、HANDOFF、wiki 架构/选型/演进/测试/迭代记录与 `docs/wiki/releases/v1.2.12.md`。
+- 验证结果（2026-12-20）：
+  - 单测：本地 Node 22 `node --test` → **74/74 PASS**（73 + 新增 1 条旧默认模型迁移单测）。新单测覆盖：默认配置 `model=hy-mt3-1.8b` / `defaultsVersion=2`；无版本旧配置 `hy-mt2-1.8b`、`qwen3-4b-instruct-2507`（含大小写/空白）迁移到 `hy-mt3-1.8b`；旧 loopback `:1234/v1` 地址迁移仍生效；自定义模型保留；写入 `defaultsVersion:2` 后手动改回 `hy-mt2-1.8b` 并保存会保留；`sanitizeSubtitleConfig({model:'hy-mt2-1.8b'}, DEFAULT_SUBTITLE_CONFIG)` 保留。
+  - Windows 1.2.12 便携包旧配置迁移探针（`release-1.2.12/verify/win-1.2.12-legacy-migration-probe.png(.log)`）：预置旧 `state.json`（`baseUrl=http://127.0.0.1:1234/v1`, `model=hy-mt2-1.8b`, 无 `defaultsVersion`）后启动便携 exe，经 CDP 读取：`version="1.2.12"`、`configFromApp.baseUrl="http://192.168.0.3:1234/v1"`、`configFromApp.model="hy-mt3-1.8b"`、`defaultsVersion=2`；点击字幕设置后 `modalHidden=false`、模型输入框 `hy-mt3-1.8b`、接口输入框 `http://192.168.0.3:1234/v1`（截图目视确认）；随后在 UI 手动改回 `hy-mt2-1.8b` 保存，`manualSaveAfterMigration.model="hy-mt2-1.8b"` 且 `defaultsVersion=2`，profile `state.json` 最终 `model=hy-mt2-1.8b, defaultsVersion=2`，证明迁移只执行一次、不覆盖迁移后的手动选择。
+  - Windows 1.2.12 便携包干净 profile 探针（`release-1.2.12/verify/win-1.2.12-clean-probe.png(.log)`）：`version="1.2.12"`，默认配置/设置弹窗均为 `model="hy-mt3-1.8b"`、`baseUrl="http://192.168.0.3:1234/v1"`、`defaultsVersion=2`。
+  - Linux 1.2.12 AppImage 远端 headless 探针（`release-1.2.12/verify/linux-1.2.12-headless.png(.log)`）：`LINUX_PROBE_EXIT=0`；预置同一旧配置后启动，`[exec]` 输出 `version="1.2.12"`、`config.baseUrl="http://192.168.0.3:1234/v1"`、`config.model="hy-mt3-1.8b"`、`config.defaultsVersion=2`；`STATE_AFTER` 的 `state.json` 同样为 `192.168.0.3` / `hy-mt3-1.8b` / `defaultsVersion: 2`；主窗口截图目视正常。注：Linux 不启用字幕（`canUseSubtitles()` 仅 Windows 为 true），设置弹窗不可打开，故 `modalHidden=true`/输入框为空，不影响配置迁移验证。
+  - macOS 1.2.12 zip 结构验证（x64 / arm64）：两个 zip `unzip -tq` 均 “No errors detected”；主程序 `file` 分别为 `Mach-O 64-bit x86_64` / `Mach-O 64-bit arm64`；`Info.plist` `CFBundleShortVersionString` 与 `CFBundleVersion` 均为 `1.2.12`；Resources 含 `app.asar`、`app.asar.unpacked` 与 `smart-turn`/`whisper`/`sensevoice`；本地 `@electron/asar` 解出两包 `app.asar` 均验证：`package.json` 版本 `1.2.12`、包含 `updater.js` 与 `renderer/app.js`、`subtitle.js` 含 `SUBTITLE_CONFIG_VERSION = 2` / `migrateLegacySubtitleDefaults` / 默认 `hy-mt3-1.8b`，`main.js` 调用迁移函数。未在真实 macOS 设备上执行 GUI 启动/替换升级。
+- 产物（四平台，均本地保留在 `release-1.2.12/`；旧 `release-1.2.0`–`release-1.2.11` 与旧 Release 全部保留）：
+  - `TV-Atlas-1.2.12-win-x64.exe`：**427,060,146 bytes**，SHA-256 `EC8D962D6E9817847BDEE6F7953D42DA40A9E55FF78197EB513EE319E5D7A9F1`
+  - `TV-Atlas-1.2.12-linux-x64.AppImage`：**375,392,686 bytes**，SHA-256 `D5854231D7AC23212FCBB5C842086CB50C9BAB0CE881B54A2F77E995F653A0FA`
+  - `TV-Atlas-1.2.12-mac-x64.zip`：**363,280,508 bytes**，SHA-256 `2782D638677363F0875F16475E344F702FD4CCC9D3B458C20ED3678634393FC5`
+  - `TV-Atlas-1.2.12-mac-arm64.zip`：**359,129,672 bytes**，SHA-256 `FE199F25377F0FC868C467FF5FA64B7186CD4DF977B9EF49F8CB07A3CFF631BB`
+- 发布状态：待提交推送 `main` 并创建 GitHub Release `v1.2.12`；发布后回填 release id/asset id 与发布链接。
+- 遗留/说明：保持 1.2.11 的限制（无签名/公证、无差分下载、API 限流回退 Atom、macOS 自动替换未实机验证、Linux/macOS 实时字幕未启用）；1.2.12 仅新增一次性默认模型迁移，缓存 key（含模型名，因此从 hy-mt2 迁移到 hy-mt3 后旧 hy-mt2 缓存不会复用）、断句、翻译参数与 UI 行为不变。
 
 ### 本轮迭代：1.2.11（多系统版本打包 + GitHub 一键升级）— 已完成并发布 GitHub Release v1.2.11
 

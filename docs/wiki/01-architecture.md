@@ -118,10 +118,11 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 
 ### 配置项（`DEFAULT_SUBTITLE_CONFIG`）
 
-`{ baseUrl: 'http://192.168.0.3:1234/v1', apiKey: '', model: 'hy-mt3-1.8b', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early', dictionaryEnabled: true, cacheBackend: 'sqlite', redisUrl: '', overlayEnabled: false, overlayFontSize: 24, overlayOpacity: 0.85 }`
+`{ baseUrl: 'http://192.168.0.3:1234/v1', apiKey: '', model: 'hy-mt3-1.8b', defaultsVersion: 2, sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early', dictionaryEnabled: true, cacheBackend: 'sqlite', redisUrl: '', overlayEnabled: false, overlayFontSize: 24, overlayOpacity: 0.85 }`
 
 - `baseUrl`: 1.2.10 起默认 `http://192.168.0.3:1234/v1`（共享局域网 LM Studio，使用方无需显卡/本地模型）；旧配置若仍为 `127.0.0.1` / `localhost` / `[::1]` 且端口路径为 `:1234/v1` 的旧默认值，`sanitizeSubtitleConfig` 会迁移到新默认；其他自定义主机/端口保留。
-- `model`: 1.2.10 起默认 `hy-mt3-1.8b`（1.2.9 默认 `hy-mt2-1.8b`；1.2.0–1.2.8 默认 `qwen3-4b-instruct-2507`）；旧配置缺省或空字符串时自动补默认模型，已保存的用户自定义模型名保持不变。
+- `model`: 1.2.10 起默认 `hy-mt3-1.8b`（1.2.9 默认 `hy-mt2-1.8b`；1.2.0–1.2.8 默认 `qwen3-4b-instruct-2507`）；旧配置缺省或空字符串时自动补默认模型。1.2.12 起 `loadState()` 会先调用 `migrateLegacySubtitleDefaults`，对没有 `defaultsVersion: 2` 的旧配置一次性将历史默认模型（`hy-mt2-1.8b` / `qwen3-4b-instruct-2507`）迁移到当前默认 `hy-mt3-1.8b`；其他自定义模型保留，迁移后用户在设置里手动改回 `hy-mt2-1.8b` 保存会保留（版本已为 2，不再重复迁移）。
+- `defaultsVersion`: 1.2.12 新增，`DEFAULT_SUBTITLE_CONFIG` 为 `2`（`SUBTITLE_CONFIG_VERSION`）；表示配置已按第 2 版默认值完成迁移。旧配置缺省或 `< 2` 时执行一次性历史默认模型迁移并写入 `2`，`sanitizeSubtitleConfig` 输出保留该字段；后续若默认模型再次变化，可升版本号并在迁移函数中追加规则。
 - `overlayEnabled` / `overlayFontSize`（14–40） / `overlayOpacity`（0.3–1，界面 30–100%）: 1.2.10 新增悬浮字幕窗配置，默认关闭、24px、85%；窗口位置尺寸存 `state.settings.overlayBounds`。
 
 - `engine`: `auto` | `realtime` | `accurate`，1.2.0 新增。
@@ -130,7 +131,7 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 - `cacheBackend`: `sqlite`（默认，本地持久化）| `memory`（仅内存不落盘）| `redis`（共享 Redis，失败回退内存+SQLite），1.2.4 新增。
 - `redisUrl`: 可空；非空时必须为 `redis:` 或 `rediss:` 地址，仅 Redis 模式使用，不写日志，1.2.4 新增。
 - `dictionaryEnabled`: 默认 `true`；关闭后不查短语包/术语表，直接走 KV 缓存与 LLM，1.2.6 新增；旧配置缺省补 `true`。
-- `sanitizeSubtitleConfig` 校验协议（http/https）、长度、语言代码、引擎枚举、预览模式枚举、缓存后端枚举、Redis URL 协议与 `dictionaryEnabled` 布尔值、悬浮窗字号/透明度范围，并迁移旧回路 LM Studio 默认地址，防止非法配置；旧 `state.json` 缺省字段自动补齐为默认模型 `hy-mt3-1.8b`（1.2.10+）、默认地址 `http://192.168.0.3:1234/v1`、`previewMode: 'early'`、`dictionaryEnabled: true`、`cacheBackend: 'sqlite'` / 空字符串、`overlayEnabled:false` / `overlayFontSize:24` / `overlayOpacity:0.85`。
+- `sanitizeSubtitleConfig` 校验协议（http/https）、长度、语言代码、引擎枚举、预览模式枚举、缓存后端枚举、Redis URL 协议与 `dictionaryEnabled` 布尔值、悬浮窗字号/透明度范围，并迁移旧回路 LM Studio 默认地址，防止非法配置；旧 `state.json` 缺省字段自动补齐为默认模型 `hy-mt3-1.8b`（1.2.10+）、默认地址 `http://192.168.0.3:1234/v1`、`previewMode: 'early'`、`dictionaryEnabled: true`、`cacheBackend: 'sqlite'` / 空字符串、`overlayEnabled:false` / `overlayFontSize:24` / `overlayOpacity:0.85`。1.2.12 起 `main.js` 的 `loadState()` 先调用 `migrateLegacySubtitleDefaults(parsed.settings.subtitles)` 再 sanitize（输出保留 `defaultsVersion`）。
 
 ## 4. 为什么两个 ASR 引擎用独立子进程
 
@@ -174,4 +175,14 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 - **多平台构建与 CI**：
   - `package.json` 的 `build` 已含 Windows portable x64、Linux AppImage x64、macOS zip x64/arm64 三个 target，artifactName 统一为 `TV-Atlas-<version>-<platformKey>.<ext>`，与 updater 命名规则一一对应；`build.files` 包含 `updater.js`。
   - 新增 `.github/workflows/build-release.yml`（`workflow_dispatch`）：Windows/Linux/macOS 三 job 并行，`npm ci`（跳过 onnxruntime CUDA 下载）→ `npm run model:fetch` → `npm test` → electron-builder 构建并上传 artifact；可选输入 `release_tag` 时通过 `gh release upload --clobber` 上传到已有 Release。
-  - 本地无 Docker 时使用远端服务器 `node:20-slim` 容器交叉构建 Linux/macOS（设置 `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` 与镜像变量）；容器 Node 20 不含 `node:sqlite`，不在此容器跑 SQLite 单测（本地 Node 22/Electron 24 通过全部 73 条单测）。
+  - 本地无 Docker 时使用远端服务器 `node:20-slim` 容器交叉构建 Linux/macOS（设置 `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` 与镜像变量）；容器 Node 20 不含 `node:sqlite`，不在此容器跑 SQLite 单测（本地 Node 22 通过全部单测，当前 74 条）。
+
+## 7. 默认翻译配置版本迁移（1.2.12）
+
+- `subtitle.js` 定义 `SUBTITLE_CONFIG_VERSION = 2`、`LEGACY_DEFAULT_MODELS = new Set(['hy-mt2-1.8b', 'qwen3-4b-instruct-2507'])` 与 `migrateLegacySubtitleDefaults(input)`：
+  - 读取 `defaultsVersion`（非数字按 `0`）；若 `< 2` 且当前 `model`（trim + 小写）在 `LEGACY_DEFAULT_MODELS` 中，则替换为 `DEFAULT_SUBTITLE_CONFIG.model`（`hy-mt3-1.8b`）；
+  - 其他模型名（用户自定义或已手动选择）原样保留；
+  - 始终写入 `defaultsVersion = SUBTITLE_CONFIG_VERSION`（2）。
+- `DEFAULT_SUBTITLE_CONFIG` 增加 `defaultsVersion: SUBTITLE_CONFIG_VERSION`；`sanitizeSubtitleConfig` 输出并保留 `defaultsVersion`（合法正整数取整，缺失/非法回退当前版本）。
+- `main.js` 的 `loadState()` 在读取旧 `state.json` 后、`sanitizeSubtitleConfig` 之前调用迁移函数，因此旧版保存的 `hy-mt2-1.8b` / `qwen3-4b-instruct-2507` 与旧 loopback LM Studio 地址会在同一次加载中分别完成模型与地址迁移；保存/首次持久化后 `state.json` 带 `defaultsVersion: 2`。
+- 语义边界：迁移仅在旧配置（无 `defaultsVersion` 或 `< 2`）执行一次；用户在 1.2.12+ 设置界面手动选择 `hy-mt2-1.8b` 并保存后，因 `defaultsVersion` 已是 2，后续启动不会再被改回 `hy-mt3-1.8b`。缓存 key 包含模型名，模型迁移后旧模型缓存不会被新模型复用（旧缓存按 TTL/LRU 自然淘汰，不主动删除）。

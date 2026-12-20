@@ -330,6 +330,23 @@
   - 不引入代码签名/公证：需要 Apple Developer 证书与 Windows 代码签名证书，成本高且当前项目以开源未签名分发为主；因此一键升级仅做 SHA-256 校验与 HTTPS 传输，用户需信任 GitHub Release 来源。
 - **与字幕平台范围的关系**：1.2.11 构建并发布 1.2.10 已有的全部平台包（Windows/Linux/macOS），实时字幕引擎与音频回环采集仍仅 Windows 启用；Linux/macOS 包可正常使用地球仪/频道/播放，并具备与 Windows 相同的 GitHub 一键升级能力（窗口顶部下载按钮 + 托盘/菜单入口）。非 Windows 字幕需等待 PipeWire/PulseAudio 与 ScreenCaptureKit/BlackHole 方案，不在本轮范围。
 
+### 6.8 历史默认翻译模型的版本化迁移（1.2.12）
+
+- **问题**：1.2.10 已将 `DEFAULT_SUBTITLE_CONFIG.model` 切到 `hy-mt3-1.8b`，并迁移了旧默认 loopback 地址，但 1.2.9 及更早版本的默认模型（`hy-mt2-1.8b`、`qwen3-4b-instruct-2507`）如果已经写入用户的 `state.json`，会被 `sanitizeSubtitleConfig` 当作“用户已保存的模型”原样保留。因此从旧版本升级且复用旧配置的用户，设置弹窗和翻译请求仍停留在旧模型，看起来“默认配置还是旧的”；全新干净 profile 则正常显示 `hy-mt3-1.8b`。
+- **方案对比**：
+  | 方案 | 说明 | 优点 | 风险/代价 | 结论 |
+  | --- | --- | --- | --- | --- |
+  | 不迁移（1.2.10/1.2.11 现状） | 已保存模型一律保留，只在缺省/空值时补默认 | 绝不改动用户配置 | 旧配置用户升级后仍看到/使用旧默认模型，需求未解决；需用户手工修改或删配置 | 不采用 |
+  | 每次启动强制把旧模型名改新默认 | `sanitizeSubtitleConfig` 见到 `hy-mt2-1.8b` / `qwen3-4b-instruct-2507` 就替换 | 实现最简单 | 用户主动选回 `hy-mt2-1.8b` 也会在每次启动被静默覆盖，违背“自定义保留”约定 | 不采用 |
+  | **版本化一次性迁移 `defaultsVersion`** | 旧配置缺版本（或 `<2`）时仅把已知历史默认模型映射到新默认，写入 `defaultsVersion: 2`；之后手动选择保留 | 一次解决升级观感问题；不覆盖自定义模型；可扩展到后续默认变化 | 需要在 `state.json` 增加一个版本号字段；已知历史默认名单需随版本维护 | **采用** |
+- **实现取舍**：
+  - 只迁移明确的历史默认集合 `LEGACY_DEFAULT_MODELS = {hy-mt2-1.8b, qwen3-4b-instruct-2507}`（比较前 trim + 小写），不猜测其他模型名；用户自己填写的 Qwen 变体或其他模型保留。
+  - 迁移放在 `main.js` 的 `loadState()`，在 `sanitizeSubtitleConfig` 之前调用；`sanitizeSubtitleConfig` 只负责校验和保留 `defaultsVersion`，避免与地址迁移等 sanitize 逻辑耦合。
+  - `defaultsVersion` 随字幕配置一起保存在 `state.settings.subtitles`，不新增独立配置文件；`DEFAULT_SUBTITLE_CONFIG` 也带 `defaultsVersion: 2`，干净 profile 与旧配置迁移后格式一致。
+  - 旧模缓存不需要清空：缓存 key 包含模型名，切到 `hy-mt3-1.8b` 后不会命中旧模型缓存，旧条目按 30 天 TTL/50MB LRU 自然淘汰，符合不擅自删除用户数据的原则。
+  - 测试覆盖：默认配置与版本号、两个旧默认模型迁移（大小写/空白）、旧 loopback 地址迁移仍生效、自定义模型保留、`defaultsVersion:2` 后手动保存 `hy-mt2-1.8b` 保留、`sanitizeSubtitleConfig` 在显式 base 配置下保留已选模型。
+- **后续维护约定**：如果未来再次变更默认翻译模型（例如升级到新的 Hy-MT 版本），应提升 `SUBTITLE_CONFIG_VERSION`（到 3），在迁移函数中为 `<3` 的旧配置追加“当前默认模型 → 新默认模型”的规则，而不是继续往 `LEGACY_DEFAULT_MODELS` 里无限追加；同时保持“迁移后的手动选择不再覆盖”。
+
 ## 7. 已知限制
 
 - 部分解码对短前缀可能产生短暂误识别（例如首 1 秒显示“はい。”之类），随后被更长的部分结果覆盖；最终结果由句末解码保证。
@@ -350,3 +367,4 @@
 - 1.2.10 仅构建并验证 Windows x64 便携包，Linux/macOS 仍为 1.2.0 多平台包（不含字幕管线）；历史 1.2.0–1.2.9 本地构建目录与 GitHub Release 均保留。
 - 1.2.11 一键升级边界：当前 GitHub Release 未启用代码签名/公证，升级校验为 HTTPS + GitHub API SHA-256 digest + 大小校验（Atom 回退无 digest，仅 HTTPS/大小校验）；无差分下载，每次升级约 350–430MB。Windows 升级依赖 PowerShell helper 在当前进程退出后启动新 exe；Linux 自动替换依赖 `APPIMAGE` 环境变量；macOS 自动替换要求安装位置可写且不在 AppTranslocation/只读卷，否则回退手动安装。GitHub API 未认证限额约 60 次/小时，超出时使用 atom 回退或稍后重试。
 - 1.2.11 Linux/macOS 包仍不启用实时字幕（仅 Windows 有系统回环采集与字幕引擎）；非 Windows 的字幕支持仍待后续跨平台音频采集方案。
+- 1.2.12 默认模型迁移只对缺少 `defaultsVersion: 2` 的旧配置执行一次，且只映射已知历史默认值 `hy-mt2-1.8b` / `qwen3-4b-instruct-2507`；自定义模型名、以及迁移后在设置里手动选回的 `hy-mt2-1.8b` 会保留。迁移到 `hy-mt3-1.8b` 后首次翻译会重新请求并写入新模型 key 的缓存（旧模型缓存不复用，但不删除）。Linux/macOS 设置弹窗不提供字幕配置入口（实时字幕仅 Windows）。

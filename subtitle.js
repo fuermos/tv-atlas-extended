@@ -70,6 +70,9 @@ const ACCURATE_VAD = {
   minSpeechMs: 260
 }
 
+const SUBTITLE_CONFIG_VERSION = 2
+const LEGACY_DEFAULT_MODELS = new Set(['hy-mt2-1.8b', 'qwen3-4b-instruct-2507'])
+
 const DEFAULT_SUBTITLE_CONFIG = {
   // 1.2.10: Hy-MT3 via a shared LAN LM Studio endpoint. Users without a GPU
   // can point this at any OpenAI-compatible server; loopback old defaults are
@@ -77,6 +80,7 @@ const DEFAULT_SUBTITLE_CONFIG = {
   baseUrl: 'http://192.168.0.3:1234/v1',
   apiKey: '',
   model: 'hy-mt3-1.8b',
+  defaultsVersion: SUBTITLE_CONFIG_VERSION,
   sourceLanguage: 'auto',
   showOriginal: true,
   engine: 'auto',
@@ -106,6 +110,19 @@ function isLegacyLoopbackLmStudioUrl(value) {
   }
 }
 
+function migrateLegacySubtitleDefaults(input) {
+  const source = input && typeof input === 'object' ? input : {}
+  const versionRaw = Number(source.defaultsVersion)
+  const version = Number.isFinite(versionRaw) ? versionRaw : 0
+  const next = Object.assign({}, source)
+  if (version < SUBTITLE_CONFIG_VERSION) {
+    const model = typeof next.model === 'string' ? next.model.trim().toLowerCase() : ''
+    if (LEGACY_DEFAULT_MODELS.has(model)) next.model = DEFAULT_SUBTITLE_CONFIG.model
+  }
+  next.defaultsVersion = SUBTITLE_CONFIG_VERSION
+  return next
+}
+
 function sanitizeSubtitleConfig(input, base) {
   const fallback = base || DEFAULT_SUBTITLE_CONFIG
   const source = input && typeof input === 'object' ? input : {}
@@ -127,6 +144,10 @@ function sanitizeSubtitleConfig(input, base) {
   const model = typeof source.model === 'string' && source.model.trim()
     ? source.model.trim().slice(0, 160)
     : fallback.model
+  const versionRaw = Number(source.defaultsVersion !== undefined ? source.defaultsVersion : fallback.defaultsVersion)
+  const defaultsVersion = Number.isFinite(versionRaw) && versionRaw >= 1
+    ? Math.round(versionRaw)
+    : SUBTITLE_CONFIG_VERSION
   const language = typeof source.sourceLanguage === 'string' ? source.sourceLanguage.trim().toLowerCase() : ''
   const sourceLanguage = language === 'auto' || /^[a-z]{2,3}$/.test(language)
     ? language
@@ -178,6 +199,7 @@ function sanitizeSubtitleConfig(input, base) {
     baseUrl,
     apiKey,
     model,
+    defaultsVersion,
     sourceLanguage,
     showOriginal,
     engine,
@@ -2563,7 +2585,9 @@ function createSubtitleEngine(options) {
 module.exports = {
   createSubtitleEngine,
   sanitizeSubtitleConfig,
+  migrateLegacySubtitleDefaults,
   DEFAULT_SUBTITLE_CONFIG,
+  SUBTITLE_CONFIG_VERSION,
   ENGINE_LABELS,
   SENSE_MODEL_ID,
   WHISPER_MODEL_ID,
