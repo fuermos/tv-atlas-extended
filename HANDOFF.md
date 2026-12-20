@@ -1,6 +1,6 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-20（1.2.12 修复旧配置默认翻译模型未切到 hy-mt3-1.8b：读取旧 state 时按 defaultsVersion 一次性迁移历史默认模型 hy-mt2-1.8b / qwen3-4b-instruct-2507 → hy-mt3-1.8b，并保留迁移后的手动选择；单测 74/74，四平台 1.2.12 包已构建验证，准备发布 GitHub Release v1.2.12）
+最后更新：2026-12-20（1.2.12 修复旧配置默认翻译模型未切到 hy-mt3-1.8b：读取旧 state 时按 defaultsVersion 一次性迁移历史默认模型 hy-mt2-1.8b / qwen3-4b-instruct-2507 → hy-mt3-1.8b，并保留迁移后的手动选择；单测 74/74，四平台 1.2.12 包已构建验证并发布 GitHub Release v1.2.12）
 
 ## 0. 每轮迭代约定（必须执行）
 
@@ -9,7 +9,7 @@
 - 旧版本产物与旧 Release 不覆盖、不删除；新版本使用新的 `release-x.y.z/` 目录与新的 artifactName。
 - 文档与提交中不得出现个人 API Key、Gitea 凭据或带个人配置的 `state.json`；局域网翻译默认地址仅按用户明确要求记录（1.2.10 起为 `192.168.0.3:1234/v1`）。
 
-### 本轮迭代：1.2.12（修复旧配置默认翻译模型未切到 hy-mt3-1.8b）— 进行中
+### 本轮迭代：1.2.12（修复旧配置默认翻译模型未切到 hy-mt3-1.8b）— 已完成并发布 GitHub Release v1.2.12
 
 - 需求：用户反馈“hy-mt3-1.8b 模型用这个，目前默认配置还是旧的”。
 - 排查：
@@ -32,7 +32,7 @@
   - `TV-Atlas-1.2.12-linux-x64.AppImage`：**375,392,686 bytes**，SHA-256 `D5854231D7AC23212FCBB5C842086CB50C9BAB0CE881B54A2F77E995F653A0FA`
   - `TV-Atlas-1.2.12-mac-x64.zip`：**363,280,508 bytes**，SHA-256 `2782D638677363F0875F16475E344F702FD4CCC9D3B458C20ED3678634393FC5`
   - `TV-Atlas-1.2.12-mac-arm64.zip`：**359,129,672 bytes**，SHA-256 `FE199F25377F0FC868C467FF5FA64B7186CD4DF977B9EF49F8CB07A3CFF631BB`
-- 发布状态：待提交推送 `main` 并创建 GitHub Release `v1.2.12`；发布后回填 release id/asset id 与发布链接。
+- 发布状态：已提交推送 `main`（代码/文档提交 `e092f204f05fd6fa6de54dba28e20b0a0dc766c6`）并发布 GitHub Release `v1.2.12`：release id **`489849852`**，tag `v1.2.12` 指向该提交（`git/ref/tags/v1.2.12` → commit `e092f204f05fd6fa6de54dba28e20b0a0dc766c6`）；四平台资产均 `state=uploaded` 且 GitHub API digest 与本地 SHA-256 一致：Windows `TV-Atlas-1.2.12-win-x64.exe` asset id **`909801792`**（427,060,146 bytes）、Linux `TV-Atlas-1.2.12-linux-x64.AppImage` asset id **`909809497`**（375,392,686 bytes）、macOS x64 `TV-Atlas-1.2.12-mac-x64.zip` asset id **`909816672`**（363,280,508 bytes）、macOS arm64 `TV-Atlas-1.2.12-mac-arm64.zip` asset id **`909824124`**（359,129,672 bytes）；临时部署 key 已删除并确认 `DEPLOY_KEYS_REMAIN=0`；发布页 <https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.12>；旧 `release-1.2.0`–`release-1.2.11` 与旧 Release 全部保留。发布元数据已回填文档（二次文档提交）。
 - 遗留/说明：保持 1.2.11 的限制（无签名/公证、无差分下载、API 限流回退 Atom、macOS 自动替换未实机验证、Linux/macOS 实时字幕未启用）；1.2.12 仅新增一次性默认模型迁移，缓存 key（含模型名，因此从 hy-mt2 迁移到 hy-mt3 后旧 hy-mt2 缓存不会复用）、断句、翻译参数与 UI 行为不变。
 
 ### 本轮迭代：1.2.11（多系统版本打包 + GitHub 一键升级）— 已完成并发布 GitHub Release v1.2.11

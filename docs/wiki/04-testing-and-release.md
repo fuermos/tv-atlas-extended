@@ -203,7 +203,7 @@ npx electron-builder --win portable --x64 --config.directories.output=release-1.
   | `TV-Atlas-1.2.11-linux-x64.AppImage` | 375,392,705 | `8F7A77F6A451A69572541E6140B277F9980B0071BCB1BABF44FFAECA537CA178` |
   | `TV-Atlas-1.2.11-mac-x64.zip` | 363,280,231 | `9187970DD7939BA623239E5C946B4892CC998047C4E4F800CB0DD2C9F71CC632` |
   | `TV-Atlas-1.2.11-mac-arm64.zip` | 359,129,395 | `804DE9E36B353E5718D61FF0D092FB0DCC6F893DADCD94CD678C70352F753214` |
-- 1.2.12 多平台产物（本地 `release-1.2.12/`，GitHub Release `v1.2.12` 发布中）：
+- 1.2.12 多平台产物（本地 `release-1.2.12/`，GitHub Release `v1.2.12` 已发布）：
   | 文件 | 大小（bytes） | SHA-256 |
   | --- | ---: | --- |
   | `TV-Atlas-1.2.12-win-x64.exe` | 427,060,146 | `EC8D962D6E9817847BDEE6F7953D42DA40A9E55FF78197EB513EE319E5D7A9F1` |
@@ -289,6 +289,7 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 `v1.2.9`（2026-12-19）已发布 Windows 便携包：Release id `489139880`，tag `v1.2.9` 指向 `316105a`，Windows 资产 id `906233872`（`state=uploaded`，427,040,296 bytes，API digest `sha256:482539b3...3ce988` 与本地一致，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.9/TV-Atlas-1.2.9-win-x64.exe>），详见 [releases/v1.2.9.md](releases/v1.2.9.md)。
 `v1.2.10`（2026-12-20）已发布 Windows 便携包：Release id `489636369`，tag `v1.2.10` 指向 `66b760ced5172c1e31c57bf58afe64169b35debd`，Windows 资产 id `908674166`（`state=uploaded`，427,047,082 bytes，API digest `sha256:73b3ee34ea236412c3f1bf74654d960056cfdfe542b42eeb64d048d39df38dc6` 与本地 SHA-256 一致，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.10/TV-Atlas-1.2.10-win-x64.exe>），临时部署 key 已删除并确认 `DEPLOY_KEYS_REMAIN=0`；详见 [releases/v1.2.10.md](releases/v1.2.10.md)。
 `v1.2.11`（2026-12-20）发布四平台包：Release id `489695101`，tag `v1.2.11` 指向提交 `66a484cb59124a7b5179933029bc770926dc46f0`；四个资产均 `state=uploaded` 且 API digest 与本地 SHA-256 一致：Windows x64 便携 exe（asset id `908975634`，427,059,819 bytes）、Linux x64 AppImage（asset id `908981303`，375,392,705 bytes）、macOS x64 zip（asset id `908989291`，363,280,231 bytes）、macOS arm64 zip（asset id `908994164`，359,129,395 bytes）；临时部署 key 已删除并确认 `DEPLOY_KEYS_REMAIN=0`；详见 [releases/v1.2.11.md](releases/v1.2.11.md)。
+`v1.2.12`（2026-12-20）发布四平台包：Release id `489849852`，tag `v1.2.12` 指向提交 `e092f204f05fd6fa6de54dba28e20b0a0dc766c6`；四个资产均 `state=uploaded` 且 API digest 与本地 SHA-256 一致：Windows x64 便携 exe（asset id `909801792`，427,060,146 bytes）、Linux x64 AppImage（asset id `909809497`，375,392,686 bytes）、macOS x64 zip（asset id `909816672`，363,280,508 bytes）、macOS arm64 zip（asset id `909824124`，359,129,672 bytes）；临时部署 key 已删除并确认 `DEPLOY_KEYS_REMAIN=0`；详见 [releases/v1.2.12.md](releases/v1.2.12.md)。
 9. 推送注意：本机 `github.com:443` HTTPS 被重置、`api.github.com:443` 与 SSH 22 可用；可用 API 创建临时 repo deploy key 后 `git push ssh://git@github.com/fuermos/tv-atlas-extended.git main:main`，推送后删除临时 key。上传大文件继续用 `uploads.github.com` + `curl --limit-rate 8M -H "Expect:" --http1.1 -4`。
 10. 1.2.5 / 1.2.6 已按同一流程推送 `main`；1.2.3 起的本地测试构建默认不创建 tag/Release，需用户确认后再发。
 
