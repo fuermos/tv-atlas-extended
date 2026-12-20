@@ -42,7 +42,16 @@
   - `TV-Atlas-1.2.11-linux-x64.AppImage`：**375,392,705 bytes**，SHA-256 `8F7A77F6A451A69572541E6140B277F9980B0071BCB1BABF44FFAECA537CA178`
   - `TV-Atlas-1.2.11-mac-x64.zip`：**363,280,231 bytes**，SHA-256 `9187970DD7939BA623239E5C946B4892CC998047C4E4F800CB0DD2C9F71CC632`
   - `TV-Atlas-1.2.11-mac-arm64.zip`：**359,129,395 bytes**，SHA-256 `804DE9E36B353E5718D61FF0D092FB0DCC6F893DADCD94CD678C70352F753214`
-- 发布状态：已提交推送 `main`（提交 `__COMMIT_SHA__`）并发布 GitHub Release `v1.2.11`：release id **`__RELEASE_ID__`**，tag `v1.2.11` 指向该提交；资产见下表（发布后回填各 asset id 与 digest 核对）。临时部署 key 已删除并确认仓库 deploy keys 为空。
+- 发布状态：已提交推送 `main`（提交 `66a484cb59124a7b5179933029bc770926dc46f0`）并发布 GitHub Release `v1.2.11`：release id **`489695101`**，tag `v1.2.11` 指向该提交（`git/ref/tags/v1.2.11` → commit `66a484cb59124a7b5179933029bc770926dc46f0`）。临时部署 key 已删除并确认仓库 deploy keys 为空（`DEPLOY_KEYS_REMAIN=0`）。四平台资产均已上传并通过 GitHub API 核对 `state=uploaded`、大小与 digest 和本地 SHA-256 一致：
+
+| 资产 | asset id | 大小（bytes） | API digest（sha256） |
+| --- | ---: | ---: | --- |
+| `TV-Atlas-1.2.11-win-x64.exe` | `908975634` | 427,059,819 | `8f9bbd671f337434dd6ffc03fdcce44792b97932edca49bd6b7a1b06abcadf59` |
+| `TV-Atlas-1.2.11-linux-x64.AppImage` | `908981303` | 375,392,705 | `8f7a77f6a451a69572541e6140b277f9980b0071bcb1babf44ffaeca537ca178` |
+| `TV-Atlas-1.2.11-mac-x64.zip` | `908989291` | 363,280,231 | `9187970dd7939ba623239e5c946b4892cc998047c4e4f800cb0dd2c9f71cc632` |
+| `TV-Atlas-1.2.11-mac-arm64.zip` | `908994164` | 359,129,395 | `804de9e36b353e5718d61ff0d092fb0dcc6f893dadcd94cd678c70352f753214` |
+
+  发布页：<https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.11>；发布元数据已回填至 README / wiki / release 文档（二次文档提交）。
 - 遗留/说明：无代码签名/公证；无差分下载（每次完整下载约 350–430MB）；GitHub API 未认证限额约 60 次/小时，超限回退 Atom（无 digest 校验）；未在真实 macOS 实机验证自动替换/升级 helper（仅 zip/架构/版本/asar 结构检查，自动替换失败/只读路径设计回退 manual）；Linux/macOS 实时字幕仍未启用；1.2.10 及更早版本无更新器，首次需手动下载 1.2.11；GitHub Actions workflow 尚未实际触发运行（本次四平台制品由本机 Windows + 远端 Docker 交叉构建并上传）。
 
 ### 本轮迭代：1.2.10（Hy-MT3 via LM Studio + 官方翻译调用参数 + 字幕体验增强）— 已提交推送并发布 GitHub Release v1.2.10

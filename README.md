@@ -96,11 +96,11 @@ npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux
 
 当前源码版本为 1.2.11（已发布 GitHub Release [`v1.2.11`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.11)，四平台资产：`TV-Atlas-1.2.11-win-x64.exe`、`TV-Atlas-1.2.11-linux-x64.AppImage`、`TV-Atlas-1.2.11-mac-x64.zip`、`TV-Atlas-1.2.11-mac-arm64.zip`，本地保留在 `release-1.2.11/`）。1.2.10 已发布 GitHub Release [`v1.2.10`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.10)，下载 [`TV-Atlas-1.2.10-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.10/TV-Atlas-1.2.10-win-x64.exe)，本地保留在 `release-1.2.10/TV-Atlas-1.2.10-win-x64.exe`。1.2.9 已发布 GitHub Release [`v1.2.9`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.9)，下载 [`TV-Atlas-1.2.9-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.9/TV-Atlas-1.2.9-win-x64.exe)，本地保留在 `release-1.2.9/TV-Atlas-1.2.9-win-x64.exe`。1.2.8 已发布 GitHub Release `v1.2.8`（本地保留在 `release-1.2.8/`）；1.2.7 已发布 GitHub Release `v1.2.7`（本地保留在 `release-1.2.7/`）；1.2.6 已发布 GitHub Release `v1.2.6`（本地保留在 `release-1.2.6/`）；1.2.5 本地测试构建保留在 `release-1.2.5/`，1.2.4 保留在 `release-1.2.4/`，1.2.3 保留在 `release-1.2.3/`，1.2.1 保留在 `release-1.2.1/`；1.2.2 已发布 GitHub Release `v1.2.2`（Windows 测试包，本地保留在 `release-1.2.2/`）；1.2.0 四平台发布包与 1.1.3 历史包保持不变：
 
-1.2.11 发布包（未签名，四平台，GitHub Release `v1.2.11`）：
+1.2.11 发布包（未签名，四平台，GitHub Release [`v1.2.11`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.11)，release id `489695101`）：
 
-- `TV-Atlas-1.2.11-win-x64.exe`（427,059,819 bytes）：Windows 10/11 x64 便携单文件，含实时字幕与一键升级。
-- `TV-Atlas-1.2.11-linux-x64.AppImage`（375,392,705 bytes）：Linux x64 AppImage，含一键升级（需可执行权限 `chmod +x`）。
-- `TV-Atlas-1.2.11-mac-x64.zip`（363,280,231 bytes）、`TV-Atlas-1.2.11-mac-arm64.zip`（359,129,395 bytes）：macOS Intel / Apple Silicon zip；未签名，首次打开如被 Gatekeeper 拦截请右键打开或 `xattr -cr "/Applications/TV Atlas.app"`。
+- [`TV-Atlas-1.2.11-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.11/TV-Atlas-1.2.11-win-x64.exe)（427,059,819 bytes）：Windows 10/11 x64 便携单文件，含实时字幕与一键升级。
+- [`TV-Atlas-1.2.11-linux-x64.AppImage`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.11/TV-Atlas-1.2.11-linux-x64.AppImage)（375,392,705 bytes）：Linux x64 AppImage，含一键升级（需可执行权限 `chmod +x`）。
+- [`TV-Atlas-1.2.11-mac-x64.zip`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.11/TV-Atlas-1.2.11-mac-x64.zip)（363,280,231 bytes）、[`TV-Atlas-1.2.11-mac-arm64.zip`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.11/TV-Atlas-1.2.11-mac-arm64.zip)（359,129,395 bytes）：macOS Intel / Apple Silicon zip；未签名，首次打开如被 Gatekeeper 拦截请右键打开或 `xattr -cr "/Applications/TV Atlas.app"`。
 
 1.2.10 及更早发布包（未签名，保留在各自 Release）：
 
