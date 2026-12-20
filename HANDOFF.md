@@ -1,6 +1,6 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-20（1.2.10 已实现并构建验证，待提交发布：默认翻译模型切换 Hy-MT3 via LM Studio，默认地址改为 192.168.0.3；官方 prompt/采样参数 p2；字幕会话延迟指标、历史记录导出与独立置顶悬浮窗）
+最后更新：2026-12-20（1.2.10 已提交推送并发布 GitHub Release v1.2.10：默认翻译模型切换 Hy-MT3 via LM Studio，默认地址改为 192.168.0.3；官方 prompt/采样参数 p2；字幕会话延迟指标、历史记录导出与独立置顶悬浮窗）
 
 ## 0. 每轮迭代约定（必须执行）
 
@@ -9,7 +9,7 @@
 - 旧版本产物与旧 Release 不覆盖、不删除；新版本使用新的 `release-x.y.z/` 目录与新的 artifactName。
 - 文档与提交中不得出现个人 API Key、Gitea 凭据或带个人配置的 `state.json`；局域网翻译默认地址仅按用户明确要求记录（1.2.10 起为 `192.168.0.3:1234/v1`）。
 
-### 本轮迭代：1.2.10（Hy-MT3 via LM Studio + 官方翻译调用参数 + 字幕体验增强）— 已实现并构建验证，待发布
+### 本轮迭代：1.2.10（Hy-MT3 via LM Studio + 官方翻译调用参数 + 字幕体验增强）— 已提交推送并发布 GitHub Release v1.2.10
 
 - 需求与背景：
   - 用户要求下一轮使用 LM Studio 中的 `hy-mt3-1.8b`，与上一轮 GitHub 调研推荐的改进一起做；明确“mt3 先用 lm studio 的，做到一起，使用方不一定有显卡能跑”，即**不内置 llama.cpp / GGUF 权重**，仍通过 OpenAI 兼容 HTTP 接口调用。
@@ -48,7 +48,7 @@
   - Windows 1.2.10 便携包构建：exe **427,047,082 bytes**，SHA-256 `73B3EE34EA236412C3F1BF74654D960056CFDFE542B42EEB64D048D39DF38DC6`。
   - 干净 profile 便携 exe 探针（`release-1.2.10/verify/win-1.2.10-portable-probe.png(.log)`）：exit=0；`version=1.2.10`；`cfg.model/baseUrl` 与 `state.config` 及弹窗输入框均为 `hy-mt3-1.8b` / `http://192.168.0.3:1234/v1`，`modelDefaultOk=true`；`subtitleTest` 返回 `{ok:true, model:"hy-mt3-1.8b", ms:98, translation:"大家好，欢迎收看直播。"}`；双 ASR 与 Smart Turn ready；`overlayControlsPresent=true`、重开弹窗仍默认关闭、字号 24px/透明度 85%、导出选项 `["csv","srt","txt"]`、空记录点击导出提示“暂无可导出的字幕记录…”；`overlayCheck`: 启用后 `created=true, visible=false` → sync 两行后 `visible=true, lineCount=2, config={fontSize:24,opacity:0.85,showOriginal:true}` → 关闭后 `enabled=false, visible=false`。另用 `overlay-shot.js` 本地 Electron 渲染 `renderer/overlay.html` 预览确认两行双语显示正常（`release-1.2.10/verify/win-1.2.10-overlay-preview.png`）。
 - 未纳入本轮/后续可评估：FireRedVAD / 神经 VAD（本轮未换能量 VAD，保留 1.2.8 Smart Turn 端点）、内置 llama.cpp/本地权重（用户明确先用 LM Studio）、上一句上下文消息（本 A/B 延迟增加且样本无质量增益）、Linux/macOS 1.2.10 构建（字幕仍仅 Windows；旧 1.2.0 多平台包保留）。
-- 发布状态：待提交与发布 GitHub Release v1.2.10（旧 Release 与 `release-1.2.0`–`release-1.2.9` 目录均保留）。
+- 发布状态：已提交推送 `main`（提交 `66b760ced5172c1e31c57bf58afe64169b35debd`）并发布 GitHub Release `v1.2.10`：release id **`489636369`**，tag `v1.2.10` 指向该提交，Windows 资产 `TV-Atlas-1.2.10-win-x64.exe` asset id **`908674166`**（`state=uploaded`，427,047,082 bytes，API digest `sha256:73b3ee34...38dc6` 与本地一致，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.10/TV-Atlas-1.2.10-win-x64.exe>）；临时部署 key 已删除并确认仓库 deploy keys 为空；旧 Release 与 `release-1.2.0`–`release-1.2.9` 目录均保留。
 
 ### 本轮迭代：1.2.9（默认翻译模型改为 hy-mt2-1.8b）— 已完成并发布 GitHub Release v1.2.9
 

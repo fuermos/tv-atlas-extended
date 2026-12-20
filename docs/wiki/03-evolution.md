@@ -153,7 +153,7 @@
 - 验证：单测 **58/58**；默认配置真实 LM Studio 冒烟 `{ok:true, model:"hy-mt2-1.8b", ms:430, translation:"大家好，欢迎观看直播。"}`；Windows 1.2.9 便携包干净 profile 探针 exit=0（`version=1.2.9`、默认配置与弹窗输入框均为 `hy-mt2-1.8b`、`subtitleTest` ok 499ms、双 ASR + Smart Turn ready）。
 - 产物：`release-1.2.9/TV-Atlas-1.2.9-win-x64.exe`（**427,040,296 bytes**，SHA-256 `482539B3E0D96167421D9C2F596B743032E8D722CA14B4043249114B0B3CE988`）；已发布 GitHub Release `v1.2.9`（发布 ID/资产 ID 见 HANDOFF 与本轮 Release 文档）；细节见 [releases/v1.2.9.md](releases/v1.2.9.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
-## 阶段十四：1.2.10 — Hy-MT3 via LM Studio、官方调用参数与字幕体验增强（已构建验证，待发布 GitHub Release v1.2.10）
+## 阶段十四：1.2.10 — Hy-MT3 via LM Studio、官方调用参数与字幕体验增强（已发布 GitHub Release v1.2.10）
 
 - 动因：用户已在 LM Studio 加载 `hy-mt3-1.8b`，要求本轮把 MT3 接入与调研改进一起做，并明确“使用方不一定有显卡能跑”以及模型地址默认用 `192.168.0.3` 而不是 `127.0.0.1`；同时继续保持对低延迟和字幕可用性的迭代（延迟可观测、历史导出、独立悬浮窗）。
 - 改动：
@@ -180,7 +180,7 @@
 | 低 | 翻译缓存增强 | 1.2.4 完成 SQLite 默认 + 内存 LRU + 可选 Redis、命中统计与清空；1.2.6 完成内置短语包 + 术语表 + 短句近似匹配；1.2.7 内置短语包扩充到 825 条；1.2.8 修复统计并完成 v3 key/草稿与碎片不落盘/单飞/v2 读透迁移；后续可评估命中统计导出、短语包在线更新、按频道维度清理（语义向量匹配暂不采用以免误命中） |
 | 低 | 字幕导出 / 悬浮窗 | 1.2.10 已完成字幕历史 TXT/CSV/SRT 导出、会话延迟指标、独立置顶悬浮窗（字号/透明度/位置持久化）与仅当前活动显示；后续可评估导出样式定制、仅中文/仅原文模式、按频道归档 |
 
-> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）、1.2.4（类 Redis 持久化 KV 翻译缓存）、1.2.5（草稿预览 + 句末投机翻译）为 Windows x64 本地测试构建；1.2.6（内置短语包 + 术语表）、1.2.7（内置短语包扩充到 825 条）、1.2.8（缓存治理 + 语义断句）、1.2.9（默认模型 `hy-mt2-1.8b`）已发布 GitHub Release `v1.2.6`、`v1.2.7`、`v1.2.8`、`v1.2.9`；1.2.10（Hy-MT3 via LM Studio + 官方参数 + 字幕导出/悬浮窗）已构建验证、待发布 Release，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md)、[releases/v1.2.5.md](releases/v1.2.5.md)、[releases/v1.2.6.md](releases/v1.2.6.md)、[releases/v1.2.7.md](releases/v1.2.7.md)、[releases/v1.2.8.md](releases/v1.2.8.md)、[releases/v1.2.9.md](releases/v1.2.9.md)、[releases/v1.2.10.md](releases/v1.2.10.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）、1.2.4（类 Redis 持久化 KV 翻译缓存）、1.2.5（草稿预览 + 句末投机翻译）为 Windows x64 本地测试构建；1.2.6（内置短语包 + 术语表）、1.2.7（内置短语包扩充到 825 条）、1.2.8（缓存治理 + 语义断句）、1.2.9（默认模型 `hy-mt2-1.8b`）已发布 GitHub Release `v1.2.6`、`v1.2.7`、`v1.2.8`、`v1.2.9`；1.2.10（Hy-MT3 via LM Studio + 官方参数 + 字幕导出/悬浮窗）已发布 GitHub Release `v1.2.10`（release id `489636369`，tag 指向 `66b760c`，asset id `908674166`），见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md)、[releases/v1.2.5.md](releases/v1.2.5.md)、[releases/v1.2.6.md](releases/v1.2.6.md)、[releases/v1.2.7.md](releases/v1.2.7.md)、[releases/v1.2.8.md](releases/v1.2.8.md)、[releases/v1.2.9.md](releases/v1.2.9.md)、[releases/v1.2.10.md](releases/v1.2.10.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
 ## 版本兼容与数据
 
