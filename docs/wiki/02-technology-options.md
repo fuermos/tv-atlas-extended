@@ -295,6 +295,41 @@
   | 独立悬浮字幕窗 | 透明无边框独立 `BrowserWindow`，`alwaysOnTop` + `showInactive` 不抢焦点、`skipTaskbar`、整卡可拖拽、位置尺寸持久化；约 30ms 节流推送最新 2 条；默认关闭 | 相比在视频画面上叠 HTML 蒙层，独立窗口能跨频道/跨页面保持置顶且不随 16:9 视频裁切；代价是窗口管理与多屏恢复逻辑，默认关闭避免打扰 |
 - 明确未纳入：内置 llama.cpp/权重（用户要求先用 LM Studio）、FireRedVAD/神经 VAD（候选但未验证收益与运行时）、上一句上下文（A/B 更慢）、Linux/macOS 1.2.10 构建（仍按 Windows 分发字幕版，旧 1.2.0 多平台包保留）。
 
+### 6.7 多平台打包与 GitHub 一键升级（1.2.11）
+
+- **需求**：“增加多系统版本打包，github一键升级功能”。即每次发布不止 Windows，还要提供 Linux/macOS 包，并让桌面应用能从 GitHub Release 检查、下载、校验并一键升级。
+- **分发形态现状与约束**：
+  | 平台 | 现有 target / 资产 | 升级难点 |
+  | --- | --- | --- |
+  | Windows | `portable` 单文件 exe（约 427MB，模型 `extraResources` 随包） | 运行中的 exe 无法覆盖自己；portable 每次运行解压到临时目录，不能用“替换安装目录”思路，需下载新 exe 并在退出后启动 |
+  | Linux | `AppImage` x64（约 375MB） | 运行中文件可被重命名/替换（inode 占用），但需知道当前 `APPIMAGE` 路径并保留可回滚备份；未通过 AppImage 运行时要回退直接启动下载包 |
+  | macOS | 未签名 `zip` x64 / arm64（各约 350MB） | 无签名/公证，不能依赖 Sparkle；zip 内是 `.app`，需处理只读位置、AppTranslocation、`xattr` 隔离属性，失败要能恢复旧 `.app` |
+- **升级方案调研对比**：
+  | 方案 | 优点 | 不适用/代价 | 结论 |
+  | --- | --- | --- | --- |
+  | `electron-updater`（electron-builder 生态） | 成熟、支持差分/多 provider、自动检查 | 主要面向 NSIS/DMG/AppImage 等已安装形态；Windows portable 非标准安装器、macOS unsigned zip 自动更新受限；依赖发布元数据 `latest.yml` 与签名/公证，代码量虽少但不可控点更多 | 不采用（当前分发形态不匹配） |
+  | 自行调用 GitHub API + 资产命名规则（本轮） | 纯 Node 可单测；Windows/Linux/macOS 统一检查/下载/SHA-256/平台替换；不要求签名或安装器；GitHub 公开仓库即可用 | 需自己维护状态机、资产命名、进度与平台 helper；无差分下载（每次约 350–430MB） | **采用** |
+  | 只打开发布页让用户手动下载 | 零风险、实现最简 | 不满足“一键升级”，用户需手动选对平台与覆盖文件 | 作为不支持平台/失败回退入口保留 |
+- **检查更新与资产选择**：
+  - 首选 GitHub REST `releases/latest`（未认证限额 60 次/小时，足够桌面端启动一次/手动检查）；响应含 `tag_name`、`body`、`published_at`、`assets[].name/size/browser_download_url/digest`。
+  - API 不可用（限流/网络）时回退 `releases.atom` 解析最新 tag，再按统一命名拼下载 URL；此时无 digest，下载后仍校验 HTTP 状态/字节数并限制只允许项目 releases 下载 URL（但无法做哈希完整性校验，UI 会标注来源；下次 API 可用时再校验）。
+  - 资产名统一：`TV-Atlas-<version>-win-x64.exe`、`TV-Atlas-<version>-linux-x64.AppImage`、`TV-Atlas-<version>-mac-x64.zip`、`TV-Atlas-<version>-mac-arm64.zip`；`platformAssetTarget` 按 `process.platform/arch` 映射，`selectAsset` 先精确后同平台后缀兜底，找不到当前平台资产时给出错误并引导打开发布页。
+- **下载与安全**：
+  - 下载前校验 URL 必须为 `https://github.com/fuermos/tv-atlas-extended/releases/download/` 且无 userinfo；文件名只允许 basename、禁止 `..` 与路径分隔符。
+  - 先写 `.part`，流式更新进度；完成后校验大小与 API `digest`（`sha256:<hex>`）一致，成功才原子重命名；不匹配则清理 `.part` 并报错；相同文件已存在且哈希匹配时直接复用（支持失败重试/二次安装）。
+  - 不执行下载文件中的脚本；Windows 只 `Start-Process` 新 exe，Linux 只 `chmod +x` 并启动 AppImage，macOS 只解压 zip 替换 `.app`；所有 helper 异步 detached，日志写 `<userData>/updates/upgrade.log`。
+- **平台安装策略**：
+  - **Windows portable**：helper PowerShell `Wait-Process`/轮询当前 PID 退出后 `Start-Process` 新 exe；旧 exe 保留在 `updates/` 不删除（符合数据安全约定）。风险：旧版进程未退出或 helper 被杀则不会自动重启，用户可手动运行 `updates/` 中已校验的新 exe。
+  - **Linux AppImage**：使用 `APPIMAGE` 环境变量定位当前文件；备份 `.bak-<version>-<timestamp>`、复制新版到同目录 `.new-$$` 再原子 `mv` 替换，失败自动恢复备份；成功后 `nohup` 启动。无 `APPIMAGE`（如解包运行）时直接启动下载包，不强行覆盖。
+  - **macOS zip**：通过 `app.getPath('exe')` 向上找 `.app`；若父目录不可写、位于 `/Volumes` 或含 `AppTranslocation`，自动安装不安全，进入 `manual` 并用 `shell.showItemInFolder` 定位已下载 zip；可写时 `ditto -x -k` 解压到同级临时目录、找到 `.app`、旧包改名备份、`mv` 替换、清理隔离属性并 `open -n`，失败回滚备份。未签名包首次打开仍需用户右键打开/`xattr -cr` 放行。
+- **多平台打包与 CI 方案对比**：
+  | 方案 | 说明 | 取舍 |
+  | --- | --- | --- |
+  | 本机 Windows 仅构建 exe + 远端 Docker 交叉构建 Linux/macOS（本轮实际产出） | 复用已有构建脚本与镜像变量；`node:20-slim` 挂载项目，`npm install` + electron-builder 三个 target | 无 GitHub 网络/签名依赖，能立刻产出四平台包；容器 Node 20 缺 `node:sqlite`（1.2.4+ 测试用 Node 22 API），容器内不跑完整单测，只在本地 Node 22 跑 73/73；构建需人工触发 |
+  | GitHub Actions 矩阵（`.github/workflows/build-release.yml`，本轮新增） | `workflow_dispatch` 三 job（windows-latest / ubuntu-latest / macos-latest）并行 `npm ci` → `model:fetch` → `npm test` → electron-builder → upload-artifact；可选 `release_tag` 输入用 `gh release upload --clobber` 上传到已有 Release | 可复现、有日志与产物归档、Node 22 能跑全量单测；首次运行需验证 `npm ci` 对可选平台依赖与模型下载网络；不自动在 tag push 时发布，避免和人工发布/Release API 竞争或重复覆盖资产 |
+  - 不引入代码签名/公证：需要 Apple Developer 证书与 Windows 代码签名证书，成本高且当前项目以开源未签名分发为主；因此一键升级仅做 SHA-256 校验与 HTTPS 传输，用户需信任 GitHub Release 来源。
+- **与字幕平台范围的关系**：1.2.11 构建并发布 1.2.10 已有的全部平台包（Windows/Linux/macOS），实时字幕引擎与音频回环采集仍仅 Windows 启用；Linux/macOS 包可正常使用地球仪/频道/播放，并具备与 Windows 相同的 GitHub 一键升级能力（窗口顶部下载按钮 + 托盘/菜单入口）。非 Windows 字幕需等待 PipeWire/PulseAudio 与 ScreenCaptureKit/BlackHole 方案，不在本轮范围。
+
 ## 7. 已知限制
 
 - 部分解码对短前缀可能产生短暂误识别（例如首 1 秒显示“はい。”之类），随后被更长的部分结果覆盖；最终结果由句末解码保证。
@@ -313,3 +348,5 @@
 - 1.2.10 单轮翻译指令不携带上一句上下文：A/B 中上下文方案延迟更高且无质量增益；跨句代词/省略句一致性可能略弱于带上下文方案，如未来出现明确质量问题可做可选实验开关而不默认启用。
 - 1.2.10 独立悬浮字幕窗为系统置顶窗口，个别独占全屏播放器/其他始终置顶窗口可能遮住它；应用内探针与普通桌面截图验证采用离线渲染/状态断言（未用整屏截图），真实硬件/多显示器场景仍建议用户实际试用。
 - 1.2.10 仅构建并验证 Windows x64 便携包，Linux/macOS 仍为 1.2.0 多平台包（不含字幕管线）；历史 1.2.0–1.2.9 本地构建目录与 GitHub Release 均保留。
+- 1.2.11 一键升级边界：当前 GitHub Release 未启用代码签名/公证，升级校验为 HTTPS + GitHub API SHA-256 digest + 大小校验（Atom 回退无 digest，仅 HTTPS/大小校验）；无差分下载，每次升级约 350–430MB。Windows 升级依赖 PowerShell helper 在当前进程退出后启动新 exe；Linux 自动替换依赖 `APPIMAGE` 环境变量；macOS 自动替换要求安装位置可写且不在 AppTranslocation/只读卷，否则回退手动安装。GitHub API 未认证限额约 60 次/小时，超出时使用 atom 回退或稍后重试。
+- 1.2.11 Linux/macOS 包仍不启用实时字幕（仅 Windows 有系统回环采集与字幕引擎）；非 Windows 的字幕支持仍待后续跨平台音频采集方案。

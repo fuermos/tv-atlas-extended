@@ -21,6 +21,21 @@ contextBridge.exposeInMainWorld('tvAtlas', {
   windowIsMaximized: () => ipcRenderer.invoke('window:is-maximized'),
   themeGet: () => ipcRenderer.invoke('theme:get'),
   appVersion: () => ipcRenderer.invoke('app:version'),
+  updateGetState: () => ipcRenderer.invoke('update:get-state'),
+  updateCheck: () => ipcRenderer.invoke('update:check'),
+  updateDownloadAndInstall: () => ipcRenderer.invoke('update:install'),
+  updateOpenRelease: () => ipcRenderer.invoke('update:open-release'),
+  updateShowDownloaded: () => ipcRenderer.invoke('update:show-downloaded'),
+  onUpdateStatus: callback => {
+    const listener = (_event, payload) => callback(payload || {})
+    ipcRenderer.on('update-status', listener)
+    return () => ipcRenderer.removeListener('update-status', listener)
+  },
+  onUpdateOpen: callback => {
+    const listener = (_event, payload) => callback(payload || {})
+    ipcRenderer.on('update-open', listener)
+    return () => ipcRenderer.removeListener('update-open', listener)
+  },
   sendStatus: status => ipcRenderer.send('ui:status', status),
   onThemeChanged: callback => {
     const listener = (_event, dark) => callback(dark)

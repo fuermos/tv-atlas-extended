@@ -167,6 +167,18 @@
   - Windows 便携包：`release-1.2.10/TV-Atlas-1.2.10-win-x64.exe`（**427,047,082 bytes**，SHA-256 `73B3EE34EA236412C3F1BF74654D960056CFDFE542B42EEB64D048D39DF38DC6`）；干净 profile 探针 exit=0（`version=1.2.10`、默认值/弹窗 `hy-mt3-1.8b` + `192.168.0.3:1234/v1`、`subtitleTest` ok 98ms、双 ASR + Smart Turn ready、悬浮窗控件/开关/同步/隐藏正确、空记录导出提示与 CSV/SRT/TXT 选项）；悬浮窗离线渲染预览 `release-1.2.10/verify/win-1.2.10-overlay-preview.png`。
 - 未纳入/暂缓：内置 llama.cpp/权重（用户明确先用 LM Studio，无显卡使用方走共享服务）；FireRedVAD/神经 VAD；音源隔离；非 Windows 1.2.10 构建。细节见 [releases/v1.2.10.md](releases/v1.2.10.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
+## 阶段十五：1.2.11 — 多平台打包与 GitHub 一键升级（2026-12-20）
+
+- 需求：用户要求“增加多系统版本打包，github一键升级功能”。1.2.10 之前最新多平台包仍是 1.2.0，1.2.1–1.2.10 仅构建 Windows；用户希望新一轮恢复四平台（Windows / Linux / macOS）发布，并在应用内直接检查 GitHub Release、下载、校验与一键升级。
+- 技术选型：未引入 `electron-updater`（它更适配 NSIS/DMG/AppImage 安装器且依赖签名/发布元数据，对 Windows portable 与未签名 macOS zip 支持不完整），改为自研纯 Node `updater.js` + 主进程状态机 + 三平台替换 helper：
+  - 检查：GitHub API `releases/latest` 为主，`releases.atom` 为回退；资产名统一 `TV-Atlas-<version>-<platformKey>.<ext>`；`platformAssetTarget` 覆盖 `win32/x64`、`linux/x64`、`darwin/x64|arm64`。
+  - 下载：URL 白名单（仅本项目 GitHub releases 下载路径）、文件名安全校验、`.part` 流式写、大小与 API `sha256:<hex>` 校验、失败清理、成功复用已存在且哈希一致文件。
+  - 升级：Windows portable 下载新版 exe，PowerShell helper 等旧 PID 退出后启动；Linux AppImage 备份 `.bak-<version>-<timestamp>` 后原子替换并 `nohup` 启动，失败恢复；macOS zip 用 `ditto` 解压到临时目录并替换 `.app`，不可写/AppTranslocation 时回退手动安装；日志写 `<userData>/updates/upgrade.log`。
+  - 界面：顶部新增下载图标（发现更新显示红点），更新弹窗含当前版本/平台、状态、进度条、Release notes、检查更新/下载并一键升级/打开下载目录/打开发布页；托盘与 macOS 菜单增加 Check for Updates…。
+  - 多平台构建：新增 `.github/workflows/build-release.yml`（workflow_dispatch，三平台矩阵构建与 artifact，上传到已有 Release 需手工填 `release_tag`）；实际 1.2.11 四平台包通过本机 Windows + 远端 `node:20-slim` Docker 交叉构建产出，`package.json` 三平台 target 与 artifactName 同步更新。
+- 验证：单测 73/73（新增 10 条 updater 测试，全 mock fetch 无外网）；开发/便携 Windows 干净 profile 探针通过（`version=1.2.11`、更新弹窗可打开、GitHub API 检查成功、无更新状态/提示正确）；模拟可用更新状态验证红点、Release notes 与“下载并一键升级”按钮显示；Linux AppImage headless 探针与 macOS zip 结构检查通过（详见 [04-testing-and-release.md](04-testing-and-release.md) 与 [releases/v1.2.11.md](releases/v1.2.11.md)）。
+- 产物与发布：Windows portable exe、Linux AppImage、macOS x64/arm64 zip 四个 1.2.11 资产发布到 GitHub Release `v1.2.11`；旧 `release-1.2.0`–`release-1.2.10` 与旧 Release 全部保留；实时字幕仍仅 Windows 启用，非 Windows 可使用播放与一键升级。
+
 ## 后续路线
 
 | 优先级 | 方向 | 说明 |
@@ -174,7 +186,7 @@
 | 中 | 字幕延迟进一步优化 | 1.2.10 已切 Hy-MT3 官方参数（首 chunk 51ms 级）并新增延迟指标；后续可评估 FireRedVAD/神经 VAD 替换能量 VAD、按语言调 Smart Turn/续接上限、原生流式 Zipformer/Paraformer、部分解码并行化 |
 | 中 | 更强模型可选档 | 调研 Rumble-2-Flash / FireRedASR2-CTC 作为句末修正或准确档（需先确认 sherpa-onnx-node 绑定支持）；翻译可试 Hy-MT2-7B 以质量优先；完整分句翻译已在 1.2.3 实现 |
 | 中 | 本地翻译模型选项 | 1.2.10 已默认接入 LM Studio 服务端 `hy-mt3-1.8b`（不要求使用方有显卡），仍兼容 Ollama/vLLM/云端 OpenAI 接口；内置 llama.cpp 与权重分发因包体与显卡要求暂缓 |
-| 中 | 发布与多平台 | 1.2.2–1.2.9 已陆续发布 GitHub Release；1.2.10 构建验证完成后按流程发布；Linux/macOS 字幕管线尚未纳入 1.2.x Windows 迭代 |
+| 中 | 发布与多平台 | 1.2.2–1.2.11 已陆续发布 GitHub Release；1.2.11 恢复 Windows/Linux/macOS 四平台包并加入应用内 GitHub 一键升级与 GitHub Actions 多平台构建 workflow；后续可评估代码签名/公证、差分下载与 tag 自动发布；Linux/macOS 字幕管线仍未纳入 |
 | 中 | 多平台字幕 | Linux（PipeWire/PulseAudio monitor）与 macOS（ScreenCaptureKit/BlackHole）音频采集与模型分发 |
 | 低 | HLS 预播放缓存 | 仅针对自有 HLS 播放器的可选延迟 1–2s 预翻译模式 |
 | 低 | 翻译缓存增强 | 1.2.4 完成 SQLite 默认 + 内存 LRU + 可选 Redis、命中统计与清空；1.2.6 完成内置短语包 + 术语表 + 短句近似匹配；1.2.7 内置短语包扩充到 825 条；1.2.8 修复统计并完成 v3 key/草稿与碎片不落盘/单飞/v2 读透迁移；后续可评估命中统计导出、短语包在线更新、按频道维度清理（语义向量匹配暂不采用以免误命中） |

@@ -20,6 +20,55 @@
 | 1.2.8 | 2026-12-19 | 缓存统计修复与缓存治理；音频断句完整度；Smart Turn v3.2 语义端点 | `getCacheStats` async await 修复恒 0；SQLite 累计命中/命中条目；key v3（NFKC + 术语表哈希）与 v2 读透迁移；草稿 `memoryOnly`、归一化 <4 字不落盘、同 key 单飞；断句完整度 + 自适应静音 280/600/900ms + 软上限 3.4s 延至 5.2s + pending timer 修复；Smart Turn v3.2 int8（220ms 预算，失败回退文本规则）；BSD-2 许可入库随包；弹窗 2 秒刷新 | 单测 57/57；音乐/语音集成 7/7；Smart Turn 真实 wav 概率探针；真实 e2e 日/英 final 全短语包 exact、韩 4105/7915/8090ms（短尾 `silence_turn` 0.99）；双会话缓存 warm 4 请求/2 磁盘命中/累计 2 命中/0 写入；v2 旧缓存迁移 e2e 命中旧译文并写 v3；便携探针 `version=1.2.8`、双引擎 + Smart Turn ready、缓存状态文案更新 | 已发布 GitHub Release `v1.2.8`（427,040,301 bytes，SHA-256 `7A8B6E5C...818E70`，`release-1.2.8/` 本地保留）；旧 1.2.0–1.2.7 产物与 Release 不动；见 [releases/v1.2.8.md](releases/v1.2.8.md) |
 | 1.2.9 | 2026-12-19 | 默认翻译模型改为 `hy-mt2-1.8b` | `DEFAULT_SUBTITLE_CONFIG.model` `qwen3-4b-instruct-2507` → `hy-mt2-1.8b`；缺省/空白模型名补新默认、已保存模型名保留；新增默认模型单测；版本号/artifactName/README/wiki 同步；旧 1.2.0–1.2.8 保留 | 单测 58/58；默认配置真实 LM Studio 冒烟 `{ok:true, model:"hy-mt2-1.8b", ms:430}`；1.2.9 便携包干净 profile 探针 `version=1.2.9`、`cfg.model`/`state.config.model`/弹窗输入框均 `hy-mt2-1.8b`、`subtitleTest` ok 499ms、双 ASR + Smart Turn ready | 已发布 GitHub Release `v1.2.9`（release id `489139880`，tag `316105a`，asset id `906233872`，Windows x64 便携包 427,040,296 bytes，SHA-256 `482539B3...3CE988`，`release-1.2.9/` 本地保留）；未构建 Linux/macOS 1.2.9；见 [releases/v1.2.9.md](releases/v1.2.9.md) |
 | 1.2.10 | 2026-12-20 | 接入 LM Studio `hy-mt3-1.8b`（默认 `192.168.0.3:1234/v1`）并落地上轮调研改进；字幕延迟可观测/历史导出/独立悬浮窗 | 默认模型/地址切换 + 旧 loopback 迁移；Hy-MT3 官方单轮 prompt + 采样参数（A/B avgFirst/Total 51/198ms）、p2 缓存 key；会话延迟指标、会话字幕历史与 TXT/CSV/SRT 导出（`subtitle-export.js`）；独立置顶透明悬浮窗（可拖拽/字号/透明度/位置持久化，默认关闭） | 单测 63/63；真实 LM Studio + SenseVoice 韩/日 e2e；持久化缓存 cold 6 请求 → warm 4 请求/2 磁盘命中/0 写入；Windows 1.2.10 便携包干净 profile 探针 exit=0（默认值、subtitleTest ok 98ms、双 ASR + Smart Turn ready、悬浮窗状态/导出空提示正常） | 已发布 GitHub Release `v1.2.10`（release id `489636369`，tag 指向 `66b760c`，asset id `908674166`，Windows x64 便携包 427,047,082 bytes，SHA-256 `73B3EE34...DF38DC6`，`release-1.2.10/` 本地保留；旧产物与旧 Release 全部保留）；未构建 Linux/macOS 1.2.10；见 [releases/v1.2.10.md](releases/v1.2.10.md) |
+| 1.2.11 | 2026-12-20 | 多系统版本打包 + GitHub 一键升级 | 新增 `updater.js`（semver、平台资产映射、GitHub API/Atom 检查、URL 白名单、`.part` 流式下载与 SHA-256 校验）；`main.js` 更新状态机/UI IPC/三平台替换 helper（Windows PowerShell 启动新便携 exe、Linux 备份 `.bak` 替换 AppImage、macOS ditto 替换 `.app` 或回退手动）；顶部更新按钮/弹窗/红点/托盘与 macOS 菜单入口；`tests/updater.test.js` 10 条；三平台 artifactName 与版本 1.2.11；`.github/workflows/build-release.yml` 多平台构建；恢复 Windows/Linux/macOS 四平台 1.2.11 包 | 单测 73/73；Windows 便携包干净 profile 探针 exit=0（`version=1.2.11`、更新弹窗与 GitHub API 检查成功）；模拟可用更新 UI 验证红点/Release notes/升级按钮；Linux AppImage headless 探针 exit=0（`version=1.2.11`、平台 Linux x64、API 检查成功）；macOS x64/arm64 zip 完整性与 app.asar 结构检查通过 | 四平台资产本地 `release-1.2.11/` 保留；GitHub Release `v1.2.11` 与推送状态见下方详细记录（发布后回填）；旧产物与旧 Release 全部保留；见 [releases/v1.2.11.md](releases/v1.2.11.md) |
+
+## 1.2.11 详细记录（2026-12-20）
+
+### 目标与问题
+
+- 用户要求：“增加多系统版本打包，github一键升级功能”。历史状态：1.2.0 之后最新多平台包停留在 1.2.0，1.2.1–1.2.10 只构建了 Windows 便携包；应用内没有检查更新/下载/安装能力。
+
+### 调研与选型
+
+- 升级器方案对比：`electron-updater` 更适配 NSIS/DMG/AppImage 等安装器且依赖签名/发布元数据，对 Windows portable 与未签名 macOS zip 支持不完整；采用自研纯 Node `updater.js` + 状态机 + 平台 helper，统一支持 GitHub Release API（回退 Atom）、统一资产命名、SHA-256 校验与三平台替换策略。
+- 资产命名：`TV-Atlas-1.2.11-win-x64.exe`、`TV-Atlas-1.2.11-linux-x64.AppImage`、`TV-Atlas-1.2.11-mac-x64.zip`、`TV-Atlas-1.2.11-mac-arm64.zip`；与 electron-builder 的 `artifactName` 一一对应，供 `platformAssetTarget`/`selectAsset` 精确匹配。
+- 安全与边界：仅允许 `https://github.com/fuermos/tv-atlas-extended/releases/download/` URL；文件名禁止路径分隔与 `..`；下载写 `.part`，校验大小与 API digest 后原子重命名；失败清理临时文件；已存在且哈希匹配文件复用；安装失败/校验失败进入 error 状态，不删除用户数据/升级日志。
+- 平台替换：
+  - Windows portable：下载新版 exe；detached PowerShell helper 等待旧 PID 退出后 `Start-Process` 新版并写 `upgrade.log`。
+  - Linux AppImage：`process.env.APPIMAGE` 定位当前文件；bash helper 等旧进程退出后备份 `.bak-<version>-<timestamp>`、复制到 `.new-$$` 并原子替换（失败恢复备份）、`nohup` 启动；无 `APPIMAGE` 时直接启动下载包。
+  - macOS zip：从 `app.getPath('exe')` 向上定位 `.app`；父目录不可写/`/Volumes`/AppTranslocation 时回退 manual + `showItemInFolder`；否则 `ditto -x -k` 解压、找 `.app`、旧包改名备份、替换并 `open -n`，失败回滚。
+- 多平台构建：实际产出由本机 Windows + 远端 `192.168.0.50` Docker `node:20-slim` 交叉构建（沿用镜像加速与跳过 onnxruntime CUDA 下载）；另新增 GitHub Actions workflow（`workflow_dispatch`，Node 22，三平台矩阵，可选 `release_tag` 上传已有 Release），避免在 tag 自动触发时与人工 Release 上传冲突。
+
+### 落地改动
+
+| 文件 | 改动 |
+| --- | --- |
+| `updater.js`（新增） | GitHub Release 检查（API 优先、Atom 回退）、semver 比较、`platformAssetTarget`/`expectedAssetName`、`selectAsset`、`validateAssetUrl`/`safeAssetFilename`、`downloadAsset`（流式进度、`.part`、size+SHA-256、复用）、digest 解析与文件 SHA-256 |
+| `tests/updater.test.js`（新增） | 10 条单测（全 mock fetch）：semver、平台映射、资产选择、API/Atom、缺资产错误、URL/文件名白名单、下载进度/SHA-256/复用、digest 不匹配清理、不安全输入拒绝 |
+| `main.js` / `preload.js` | 更新状态机与 IPC（get-state/check/install/open-release/show-downloaded）、`update-status`/`update-open` 事件；启动 4 秒静默检查；托盘与 macOS 应用菜单 `Check for Updates…`；三平台 helper 与 `updates/upgrade.log`；preload 暴露 update 方法与事件监听 |
+| `renderer/index.html`、`renderer/styles.css`、`renderer/app.js`、`renderer/icons.js` | 顶部 `#updateBtn` 下载图标（发现更新红点/检查中动画）、更新弹窗（版本/平台、状态、进度条、Release notes、检查/下载并一键升级/打开下载目录/打开发布页/关闭）、Esc/遮罩关闭、web 模式隐藏、debug hook 增加 updateState/applyUpdateStatus/openUpdateModal/checkForUpdates |
+| `package.json`、`package-lock.json`、`.gitignore` | 版本 1.2.11；三平台 artifactName 更新；`build.files` 增加 `updater.js`；新增 `test` 脚本 `node --test`；忽略 `release-1.2.11/` |
+| `.github/workflows/build-release.yml`（新增） | `workflow_dispatch` 三平台矩阵构建（windows-x64 / linux-x64 / macos）：`npm ci`（跳过 CUDA）、`model:fetch`、`npm test`、electron-builder、upload-artifact；可选 `release_tag` 时 `gh release upload --clobber` |
+| `HANDOFF.md`、`README.md`、`docs/wiki/**` | 同步 1.2.11 调研选型、架构、演进、测试发布、迭代记录与 Release 文档 |
+
+### 验证摘要
+
+- `node --test` → **73/73 PASS**（本地 Windows Node 22，含新增 updater 10 条）；`.github/workflows/build-release.yml` 通过 js-yaml 解析（jobs=`windows-x64,linux-x64,macos`）。
+- 开发态 Electron 探针：更新弹窗可打开；真实 GitHub API 检查返回最新 `v1.2.10`、当前 `1.2.11` 高于最新 → up-to-date；修复 `.sub-field[hidden]` 未隐藏空框的 CSS 问题；模拟 `available` 状态渲染顺利（红点、Release notes、下载并一键升级按钮）。
+- Windows 1.2.11 便携包干净 profile 探针（`release-1.2.11/verify/win-1.2.11-portable-probe.png(.log)`）：exit=0；`version=1.2.11`、`platform=Windows x64`、`resultPhase=up-to-date`、`modalVisible=true`、`source=api`、`error=""`。
+- Linux 1.2.11 AppImage 远端解包 headless 探针（`release-1.2.11/verify/linux-1.2.11-headless.png(.log)`）：exit=0；`version=1.2.11`、`platform=Linux x64`、`resultPhase=up-to-date`、`modalVisible=true`、`source=api`。
+- macOS zip 检查：两个 zip `unzip -tq` 无错误；主程序分别为 x86_64 / arm64；Info.plist 版本 1.2.11；app.asar 含 `updater.js` 与 `renderer/app.js`，package.json 版本 1.2.11；Resources 含 Smart Turn/Whisper/SenseVoice 模型目录。未在真实 macOS 设备上做 GUI 启动/替换升级验证。
+- 远端 Docker Node 20 容器实测 `npm test` 为 64/73（缺 `node:sqlite` 的 9 条失败），故交叉构建只构建不跑测试；本地 Node 22 全量 73/73。
+
+### 产物与遗留
+
+- 本地产物（`release-1.2.11/`，均保留）：
+  - `TV-Atlas-1.2.11-win-x64.exe`：427,059,819 bytes，SHA-256 `8F9BBD671F337434DD6FFC03FDCCE44792B97932EDCA49BD6B7A1B06ABCADF59`
+  - `TV-Atlas-1.2.11-linux-x64.AppImage`：375,392,705 bytes，SHA-256 `8F7A77F6A451A69572541E6140B277F9980B0071BCB1BABF44FFAECA537CA178`
+  - `TV-Atlas-1.2.11-mac-x64.zip`：363,280,231 bytes，SHA-256 `9187970DD7939BA623239E5C946B4892CC998047C4E4F800CB0DD2C9F71CC632`
+  - `TV-Atlas-1.2.11-mac-arm64.zip`：359,129,395 bytes，SHA-256 `804DE9E36B353E5718D61FF0D092FB0DCC6F893DADCD94CD678C70352F753214`
+- 发布状态：待提交推送并创建 GitHub Release `v1.2.11`（发布后回填 release id、各 asset id、tag commit 与部署 key 清理确认）。
+- 遗留/未纳入：无代码签名/公证（随包未签名）；无差分下载；Linux/macOS 实时字幕仍未启用；未在真实 macOS 上实机验证自动替换/升级 helper（仅结构与打包检查）；旧版 1.2.10 及更早无更新器，首次需手动下载 1.2.11。
 
 ## 1.2.10 详细记录（2026-12-20）
 

@@ -14,6 +14,7 @@
         <input id="searchInput" class="search-input" type="text" maxlength="128" spellcheck="false" autocomplete="off" placeholder="Search channel, country, or category">
       </div>
       <button id="randomBtn" class="icon-btn" type="button" title="Tune randomly (R)" aria-label="Tune randomly"></button>
+      <button id="updateBtn" class="icon-btn update-btn" type="button" title="检查更新（GitHub 一键升级）" aria-label="检查更新"></button>
       <button id="helpBtn" class="icon-btn help-text" type="button" title="Show controls (?)" aria-label="Show controls">?</button>
       <button id="closeBtn" class="icon-btn" type="button" title="Close to tray" aria-label="Close to tray"></button>
     </header>
@@ -248,6 +249,44 @@
           <span class="sub-spacer"></span>
           <button id="subtitleCancelBtn" class="sub-btn" type="button">取消</button>
           <button id="subtitleSaveBtn" class="sub-btn primary" type="button">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="sub-modal" id="updateModal" hidden>
+      <div class="sub-dialog update-dialog" role="dialog" aria-modal="true" aria-label="TV Atlas 更新">
+        <div class="sub-dialog-head">
+          <div class="sub-dialog-title">TV Atlas 更新</div>
+          <button id="updateModalCloseBtn" class="icon-btn" type="button" title="Close" aria-label="Close"></button>
+        </div>
+        <div class="sub-dialog-body">
+          <div class="sub-field-status update-meta">
+            <span class="sub-label">当前版本</span>
+            <span id="updateCurrentVersion" class="sub-engine-state">—</span>
+            <span class="sub-spacer"></span>
+            <span id="updatePlatformBadge" class="sub-engine-state">—</span>
+          </div>
+          <div class="sub-field">
+            <span class="sub-label">更新状态</span>
+            <div id="updateStatusText" class="update-status-text">尚未检查更新</div>
+          </div>
+          <div class="update-progress" id="updateProgress" hidden>
+            <div class="update-progress-fill" id="updateProgressFill"></div>
+          </div>
+          <div class="sub-field" id="updateNotesField" hidden>
+            <span class="sub-label">更新说明（GitHub Release）</span>
+            <pre id="updateNotes" class="update-notes"></pre>
+          </div>
+          <div class="sub-hint">从 GitHub Release 获取当前系统对应的安装包并校验 SHA-256。Windows 便携版会下载新版并在退出后启动；Linux AppImage 会替换当前文件并保留 .bak 备份；macOS 会尝试替换当前应用（无写入权限时给出下载包位置）。</div>
+          <div class="sub-test-result" id="updateResult" hidden></div>
+        </div>
+        <div class="sub-dialog-actions">
+          <button id="updateCheckBtn" class="sub-btn" type="button">检查更新</button>
+          <button id="updateInstallBtn" class="sub-btn primary" type="button" hidden>下载并一键升级</button>
+          <button id="updateShowFileBtn" class="sub-btn" type="button" hidden>打开下载目录</button>
+          <span class="sub-spacer"></span>
+          <button id="updateReleaseBtn" class="sub-btn" type="button">打开发布页</button>
+          <button id="updateCloseBtn" class="sub-btn" type="button">关闭</button>
         </div>
       </div>
     </div>

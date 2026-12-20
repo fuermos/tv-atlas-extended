@@ -161,20 +161,40 @@
 - Windows 1.2.10 便携包干净 profile 探针（`release-1.2.10/verify/win-1.2.10-portable-probe.png(.log)`）：exit=0；`version=1.2.10`；`cfg/state.config/弹窗输入框` 均为 `hy-mt3-1.8b` + `http://192.168.0.3:1234/v1`，`modelDefaultOk=true`；`subtitleTest` ok 98ms；双 ASR 与 Smart Turn ready；缓存状态 SQLite/短语包 825 条正常；`overlayControlsPresent=true`、重开弹窗默认关闭、字号 24px、透明度 85%、导出选项 `["csv","srt","txt"]`、空记录点击导出提示“暂无可导出的字幕记录…”；`overlayCheck`：开启后 `{enabled:true,created:true,visible:false}` → sync 后 `{visible:true,lineCount:2,config:{fontSize:24,opacity:0.85,showOriginal:true}}` → 关闭后 `{enabled:false,visible:false}`。悬浮窗离线渲染预览 `release-1.2.10/verify/win-1.2.10-overlay-preview.png`（900×180，两行双语）已目视检查。
 - 构建产物：`release-1.2.10/TV-Atlas-1.2.10-win-x64.exe`，**427,047,082 bytes**，SHA-256 `73B3EE34EA236412C3F1BF74654D960056CFDFE542B42EEB64D048D39DF38DC6`。
 
+### 1.2.11 多平台打包与一键升级测试结果（2026-12-20）
+
+- 单元测试：`node --test` → **73/73 PASS**（原 63 + 新增 `tests/updater.test.js` 10 条，全部 mock fetch、不访问外网）。覆盖 semver 比较、平台/架构映射与 `expectedAssetName`、精确/兜底资产选择、GitHub API latest 解析、缺目标资产返回 `assetError`、Atom 回退、资产 URL 白名单与非法文件名拒绝、下载进度 + SHA-256 + 已有文件复用、digest 不匹配清理 `.part`。
+- 开发版 Electron 探针（`?debug=1`，干净 `--user-data-dir`）：打开更新弹窗 → `checkForUpdates` 真实访问 GitHub API（`source=api`，最新 `v1.2.10`），当前开发版本 `1.2.11` 高于最新 Release → `phase=up-to-date`、`modalVisible=true`、DOM 按钮/弹窗关闭图标均渲染；修复 `[hidden]` 被 `.sub-field { display:flex }` 覆盖导致“更新说明”空框可见的问题。
+- 模拟可用更新 UI 探针（开发态通过 debug hook 注入 `available` 状态）：`status="发现新版本 v1.2.12（当前 v1.2.11） · Windows x64 便携版 · 407.3 MB"`、`notesHidden=false`、`installHidden=false`、按钮文案“下载并一键升级”、顶部更新图标 `has-update=true` 红点；截图确认布局正常。
+- Windows 1.2.11 便携包干净 profile 探针（`release-1.2.11/verify/win-1.2.11-portable-probe.png(.log)`）：exit=0；`beforePhase=idle`、`resultPhase=up-to-date`、`modalVisible=true`、`statusText="当前版本 v1.2.11 高于 GitHub 最新 Release v1.2.10，无需更新"`、`current="v1.2.11"`、`platform="Windows x64"`、`source="api"`、`error=""`。
+- Linux 1.2.11 AppImage headless 探针（远端解包 `--appimage-extract` + `--ozone-platform=headless`，证据 `release-1.2.11/verify/linux-1.2.11-headless.png(.log)`）：`LINUX_PROBE_EXIT=0`；`resultPhase=up-to-date`、`modalVisible=true`、`current="v1.2.11"`、`platform="Linux x64"`、`statusText="当前版本 v1.2.11 高于 GitHub 最新 Release v1.2.10，无需更新"`、`source="api"`、`error=""`。
+- macOS 1.2.11 zip 结构验证（远端构建目录，x64 / arm64）：`unzip -tq` 两个 zip 均 “No errors detected”；`file` 主程序分别为 `Mach-O 64-bit x86_64` / `Mach-O 64-bit arm64`；`Info.plist` `CFBundleShortVersionString` 与 `CFBundleVersion` 均为 `1.2.11`；Resources 含 `app.asar`、`app.asar.unpacked`、`smart-turn/models`（及 whisper/sensevoice 模型目录）；本地用 `@electron/asar` 检查 arm64 zip 的 `app.asar` 含 `updater.js`、`renderer/app.js`，`package.json` 版本 `1.2.11`。未在真实 macOS 设备上执行 GUI 启动/替换升级。
+- GitHub Actions workflow：`js-yaml` 解析 `.github/workflows/build-release.yml` 成功，jobs=`windows-x64,linux-x64,macos`。
+- 构建环境备注：远端 Docker `node:20-slim` 不包含 1.2.4+ 单测依赖的 `node:22` `node:sqlite`，首次在容器跑 `npm test` 有 9 条 SQLite 相关失败（64/73），因此远端交叉构建仅构建不跑测试；本地 Windows Node 22 全量 73/73 通过，CI workflow 使用 Node 22 可跑全量测试。
+- 构建产物（见下表）：Windows exe **427,059,819 bytes**，Linux AppImage **375,392,705 bytes**，macOS x64 zip **363,280,231 bytes**，macOS arm64 zip **359,129,395 bytes**；四者 GitHub API 上传后 digest 与本地 SHA-256 核对一致。
+
 ## 3. 打包检查
 
 ```powershell
-# Windows（当前 package.json 版本 1.2.10）
+# Windows（当前 package.json 版本 1.2.11）
 npm run dist
-# 产物：dist\TV-Atlas-1.2.10-win-x64.exe
+# 产物：dist\TV-Atlas-1.2.11-win-x64.exe
 # 保留旧版时指定独立输出目录：
-npx electron-builder --win portable --x64 --config.directories.output=release-1.2.10
+npx electron-builder --win portable --x64 --config.directories.output=release-1.2.11
 ```
 
 - `extraResources`：`sensevoice/models/sense-voice` → `resources/sensevoice/models/sense-voice`；`whisper/models` → `resources/whisper/models`；`smart-turn/models` → `resources/smart-turn/models`（1.2.8 新增）。
-- `asarUnpack`：两个 worker 脚本 + `node_modules/**`（含 `sherpa-onnx-node`、`sherpa-onnx-win-x64`、`onnxruntime-node`、`ioredis`）；`build.files` 包含 `translation-cache-store.js`（1.2.4）、`smart-turn.js`（1.2.8）、`subtitle-export.js`（1.2.10）。
-- 检查 `win-unpacked/resources` 下模型（含 `smart-turn/models/LICENSE`）与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes；1.2.4 为 418,778,011 bytes；1.2.5 为 418,780,247 bytes（SHA-256 `2A43EDDE8D67DFFCE6DE9E2220FDF8D364498EC2BF1DCA1F3C94E37C21547003`）；1.2.6 为 418,788,471 bytes（SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`）；1.2.7 为 418,796,562 bytes（SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`）；1.2.8 为 **427,040,301 bytes**（SHA-256 `7A8B6E5C65EFA942259AF557B878DACFABF8306F16DA8D27F7AD801181818E70`，增量约 8.2MB 主要为 Smart Turn int8 模型与 onnxruntime-node win32 运行时）；1.2.9 为 **427,040,296 bytes**（SHA-256 `482539B3E0D96167421D9C2F596B743032E8D722CA14B4043249114B0B3CE988`，仅默认模型与版本元数据变化，体积基本一致）；1.2.10 为 **427,047,082 bytes**（SHA-256 `73B3EE34EA236412C3F1BF74654D960056CFDFE542B42EEB64D048D39DF38DC6`，新增悬浮窗资源/导出模块，体积 +6.8KB）。
-- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/`、`release-1.2.2/`、`release-1.2.3/`、`release-1.2.4/`、`release-1.2.5/`、`release-1.2.6/`、`release-1.2.7/`、`release-1.2.8/`、`release-1.2.9/` **不要删除或覆盖**；1.2.10 输出到 `release-1.2.10/`（已加入 `.gitignore`）。
+- `asarUnpack`：两个 worker 脚本 + `node_modules/**`（含 `sherpa-onnx-node`、`sherpa-onnx-win-x64`、`onnxruntime-node`、`ioredis`）；`build.files` 包含 `translation-cache-store.js`（1.2.4）、`smart-turn.js`（1.2.8）、`subtitle-export.js`（1.2.10）、`updater.js`（1.2.11）。
+- 检查 `win-unpacked/resources` 下模型（含 `smart-turn/models/LICENSE`）与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes；1.2.4 为 418,778,011 bytes；1.2.5 为 418,780,247 bytes（SHA-256 `2A43EDDE8D67DFFCE6DE9E2220FDF8D364498EC2BF1DCA1F3C94E37C21547003`）；1.2.6 为 418,788,471 bytes（SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`）；1.2.7 为 418,796,562 bytes（SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`）；1.2.8 为 **427,040,301 bytes**（SHA-256 `7A8B6E5C65EFA942259AF557B878DACFABF8306F16DA8D27F7AD801181818E70`，增量约 8.2MB 主要为 Smart Turn int8 模型与 onnxruntime-node win32 运行时）；1.2.9 为 **427,040,296 bytes**（SHA-256 `482539B3E0D96167421D9C2F596B743032E8D722CA14B4043249114B0B3CE988`，仅默认模型与版本元数据变化，体积基本一致）；1.2.10 为 **427,047,082 bytes**（SHA-256 `73B3EE34EA236412C3F1BF74654D960056CFDFE542B42EEB64D048D39DF38DC6`，新增悬浮窗资源/导出模块，体积 +6.8KB）；1.2.11 为 **427,059,819 bytes**（SHA-256 `8F9BBD671F337434DD6FFC03FDCCE44792B97932EDCA49BD6B7A1B06ABCADF59`，新增更新器/更新弹窗 UI，体积 +12.7KB）。
+- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/`、`release-1.2.2/`、`release-1.2.3/`、`release-1.2.4/`、`release-1.2.5/`、`release-1.2.6/`、`release-1.2.7/`、`release-1.2.8/`、`release-1.2.9/`、`release-1.2.10/` **不要删除或覆盖**；1.2.11 输出到 `release-1.2.11/`（已加入 `.gitignore`）。
+- 1.2.11 多平台产物（本地 `release-1.2.11/` 与 GitHub Release `v1.2.11`）：
+  | 文件 | 大小（bytes） | SHA-256 |
+  | --- | ---: | --- |
+  | `TV-Atlas-1.2.11-win-x64.exe` | 427,059,819 | `8F9BBD671F337434DD6FFC03FDCCE44792B97932EDCA49BD6B7A1B06ABCADF59` |
+  | `TV-Atlas-1.2.11-linux-x64.AppImage` | 375,392,705 | `8F7A77F6A451A69572541E6140B277F9980B0071BCB1BABF44FFAECA537CA178` |
+  | `TV-Atlas-1.2.11-mac-x64.zip` | 363,280,231 | `9187970DD7939BA623239E5C946B4892CC998047C4E4F800CB0DD2C9F71CC632` |
+  | `TV-Atlas-1.2.11-mac-arm64.zip` | 359,129,395 | `804DE9E36B353E5718D61FF0D092FB0DCC6F893DADCD94CD678C70352F753214` |
+- GitHub Actions：`.github/workflows/build-release.yml`（`workflow_dispatch`，输入 `release_tag` 可选）包含 windows-x64 / linux-x64 / macos 三个 job，统一执行 `npm ci`、`npm run model:fetch`、`npm test`、electron-builder 与 artifact 上传；填写 `release_tag` 时额外 `gh release upload --clobber` 上传到已有 Release。本次实际发布包由本机 Windows + 远端 Docker 交叉构建产出，workflow 留作后续统一 CI 复现入口。
 
 ### Linux / macOS 交叉构建（2026-12-18 实际流程）
 
@@ -197,6 +217,18 @@ docker run --rm \
 - 需要在项目内预先准备模型：`whisper/models`（可复用旧构建目录）与 `sensevoice/models/sense-voice/{model.int8.onnx,tokens.txt,LICENSE,MODEL_LICENSE.txt}`；模型不提交 Git，构建时会被 `extraResources` 复制进包。
 - 交叉构建的 macOS 包未签名；Linux/macOS 均不启动字幕引擎，但仍沿用统一 `extraResources` 与 `asarUnpack` 配置（`node_modules/**`、两个 worker、双模型资源）。Linux 构建安装的是 `sherpa-onnx-linux-x64`；macOS 包中 `onnxruntime-node` 的 linux/darwin 二进制被 `package.json` 的 files 排除规则排除，仅含 win32 二进制；由于非 Windows 不加载字幕 worker，不影响启动，后续启用跨平台字幕时需按目标平台调整打包配置。
 - `electron-builder` 的 macOS `zip` + `compression: maximum` 解压/压缩较慢（两个 zip 各约 350 MB），构建时预留时间；`TV-Atlas-1.2.0-linux-x64.AppImage` 约 367 MB，macOS x64 zip 355 MB、arm64 zip 351 MB。
+
+### 1.2.11 Linux / macOS 交叉构建记录
+
+- 在远端 `/tmp/tv120-build/proj-1.2.11` 新建工程目录（不覆盖旧 `/tmp/tv120-build/proj` 与旧 dist）；从旧目录复制 `sensevoice/models/sense-voice`、`whisper/models/onnx-community`，`smart-turn/models`（11MB）随源码压缩包上传。
+- 实际容器命令（`node:20-slim`，挂载 `/tmp/tv120-build/proj-1.2.11:/proj`，跳过 onnxruntime CUDA 下载与镜像加速，`CSC_IDENTITY_AUTO_DISCOVERY=false`）：
+  ```bash
+  npm install --no-audit --no-fund
+  npx electron-builder --linux AppImage --x64
+  npx electron-builder --mac zip --x64 --arm64
+  ```
+- 注意：容器 Node 20 不含 `node:sqlite`，1.2.4+ 的 `tests/translation-cache-store.test.js` 等会失败（本环境实测 64/73），因此交叉构建容器内不跑完整 `npm test`；测试在本地 Node 22 全量 73/73 通过。后续统一使用 GitHub Actions（Node 22）时可执行全量测试。
+- 产物从远端 `dist/` 下载到本地 `release-1.2.11/`，对四个文件重算 SHA-256 并与远端 `sha256sum` 完全一致；Linux AppImage 在远端 `--appimage-extract` 后 headless 探针通过（截图与日志见 `release-1.2.11/verify/linux-1.2.11-headless.png(.log)`）；macOS zip 在远端做 `unzip -tq`、`file` 架构、`Info.plist` 版本与 Resources 模型检查，本地抽取 app.asar 校验 `updater.js` 与 `package.json` 版本。
 
 Linux 包可无显示环境验证：
 
@@ -229,6 +261,7 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 8. 已发布记录（2026-12-18）：`v1.2.2` Release id `487399501`，Windows 资产 id `899365663`（`state=uploaded`，418,619,203 bytes）；`v1.2.6` Release id `487915766`，tag 指向 `f1482be`，Windows 资产 id `901184585`（`state=uploaded`，418,788,471 bytes，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.6/TV-Atlas-1.2.6-win-x64.exe>）；`v1.2.7` Release id `487998884`，tag 指向 `54c5981`，Windows 资产 id `901423886`（`state=uploaded`，418,796,562 bytes，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.7/TV-Atlas-1.2.7-win-x64.exe>）；1.2.1、1.2.3、1.2.4、1.2.5 仍为本地测试构建（未创建 tag / Release）；未构建 Linux / macOS 1.2.4+。`v1.2.8`（2026-12-19）已发布 Windows 便携包：Release id `488762872`，tag 指向 `262f849`，Windows 资产 id `904337900`（`state=uploaded`，427,040,301 bytes，API digest `sha256:7a8b6e5c...818e70` 与本地一致，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.8/TV-Atlas-1.2.8-win-x64.exe>），详见 [releases/v1.2.8.md](releases/v1.2.8.md)。
 `v1.2.9`（2026-12-19）已发布 Windows 便携包：Release id `489139880`，tag `v1.2.9` 指向 `316105a`，Windows 资产 id `906233872`（`state=uploaded`，427,040,296 bytes，API digest `sha256:482539b3...3ce988` 与本地一致，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.9/TV-Atlas-1.2.9-win-x64.exe>），详见 [releases/v1.2.9.md](releases/v1.2.9.md)。
 `v1.2.10`（2026-12-20）已发布 Windows 便携包：Release id `489636369`，tag `v1.2.10` 指向 `66b760ced5172c1e31c57bf58afe64169b35debd`，Windows 资产 id `908674166`（`state=uploaded`，427,047,082 bytes，API digest `sha256:73b3ee34ea236412c3f1bf74654d960056cfdfe542b42eeb64d048d39df38dc6` 与本地 SHA-256 一致，下载 <https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.10/TV-Atlas-1.2.10-win-x64.exe>），临时部署 key 已删除并确认 `DEPLOY_KEYS_REMAIN=0`；详见 [releases/v1.2.10.md](releases/v1.2.10.md)。
+`v1.2.11`（2026-12-20）发布四平台包：Windows x64 便携 exe、Linux x64 AppImage、macOS x64/arm64 zip，均附带一键升级更新器；发布记录与资产 id 待发布后回填，详见 [releases/v1.2.11.md](releases/v1.2.11.md)。
 9. 推送注意：本机 `github.com:443` HTTPS 被重置、`api.github.com:443` 与 SSH 22 可用；可用 API 创建临时 repo deploy key 后 `git push ssh://git@github.com/fuermos/tv-atlas-extended.git main:main`，推送后删除临时 key。上传大文件继续用 `uploads.github.com` + `curl --limit-rate 8M -H "Expect:" --http1.1 -4`。
 10. 1.2.5 / 1.2.6 已按同一流程推送 `main`；1.2.3 起的本地测试构建默认不创建 tag/Release，需用户确认后再发。
 
@@ -240,3 +273,4 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 - 1.2.4 持久化缓存文件 `<dataDir>/translation-cache.sqlite`（及 `-wal`/`-shm`）包含识别原文与译文；默认保留 30 天 / 50,000 条 / 50MB，可在字幕设置点“清空翻译缓存”或切换“仅内存”。不要擅自删除用户缓存或 `.corrupt-<ts>` 备份。
 - SQLite 不可用/不可写时 manager 自动回退内存（`stats.effective=memory`），不阻断字幕；损坏库改名保留后重建空库；Redis 不可用时 30 秒内跳过并回退本地 SQLite。回滚旧版本只需换回旧 exe，旧版不读取该 SQLite 文件，互不影响。1.2.8 旧 v2 行在无术语表时可读透迁移到 v3（首次命中的旧行会异步多写一条 v3 行，随后新行参与后续命中）；配置术语表时旧 v2 行不再命中，按 TTL/LRU 自然淘汰，不自动删除用户缓存文件。
 - 1.2.8 Smart Turn 模型缺失/损坏时 `smartTurn.ready=false` 且 `error` 有值，端点自动回退文本规则，字幕仍可用；重新执行 `npm run model:fetch:smart-turn` 并重新构建即可恢复。卸载/回滚只需换回 1.2.7 或旧 exe。
+- 1.2.11 一键升级：Windows 依赖 PowerShell helper 在当前进程退出后启动下载的新版便携 exe（日志 `<userData>/updates/upgrade.log`）；Linux 自动替换依赖运行在 AppImage 且 `APPIMAGE` 环境变量存在，旧文件保留为 `.bak-<version>-<timestamp>`；macOS 自动替换要求 `.app` 父目录可写且不在 `/Volumes`/AppTranslocation，否则进入 manual 状态定位 zip 由用户手动替换；所有平台安装包均未签名/公证。GitHub API 未认证限额约 60 次/小时，超出时更新器回退 releases.atom（无 digest 校验）。1.2.11 之前的版本没有更新器，需手动下载 1.2.11 一次。

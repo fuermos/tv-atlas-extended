@@ -18,7 +18,15 @@
   const el = {
     body: document.body,
     header: $('header'), searchInput: $('searchInput'), randomBtn: $('randomBtn'),
-    helpBtn: $('helpBtn'), closeBtn: $('closeBtn'),
+    updateBtn: $('updateBtn'), helpBtn: $('helpBtn'), closeBtn: $('closeBtn'),
+    updateModal: $('updateModal'), updateModalCloseBtn: $('updateModalCloseBtn'),
+    updateCurrentVersion: $('updateCurrentVersion'), updatePlatformBadge: $('updatePlatformBadge'),
+    updateStatusText: $('updateStatusText'), updateProgress: $('updateProgress'),
+    updateProgressFill: $('updateProgressFill'), updateNotesField: $('updateNotesField'),
+    updateNotes: $('updateNotes'), updateResult: $('updateResult'),
+    updateCheckBtn: $('updateCheckBtn'), updateInstallBtn: $('updateInstallBtn'),
+    updateShowFileBtn: $('updateShowFileBtn'), updateReleaseBtn: $('updateReleaseBtn'),
+    updateCloseBtn: $('updateCloseBtn'),
     bodyPane: $('body'), mapPane: $('mapPane'), globeWrap: $('globeWrap'),
     globeCanvas: $('globeCanvas'), globeTooltip: $('globeTooltip'),
     tooltipName: $('tooltipName'), tooltipDetail: $('tooltipDetail'),
@@ -2361,14 +2369,202 @@
       case 'volume-up': changePlayerVolume(5); break
       case 'volume-down': changePlayerVolume(-5); break
       case 'mute': toggleMute(); break
+      case 'check-updates': openUpdateModal(true); break
       default: break
     }
+  }
+
+  // ----------------------------------------------------------- github updater UI
+  let updateUi = {
+    phase: 'idle',
+    currentVersion: '',
+    platform: TA.platform || '',
+    arch: '',
+    latestVersion: '',
+    updateAvailable: false,
+    targetLabel: '',
+    assetName: '',
+    assetSize: 0,
+    notes: '',
+    received: 0,
+    total: 0,
+    percent: 0,
+    filePath: '',
+    message: '',
+    error: ''
+  }
+  let updateModalVisible = false
+  let updateAutoCheckTimer = null
+
+  function formatUiBytes(bytes) {
+    const value = Number(bytes) || 0
+    if (value >= 1024 * 1024 * 1024) return (value / 1024 / 1024 / 1024).toFixed(2) + ' GB'
+    if (value >= 1024 * 1024) return (value / 1024 / 1024).toFixed(1) + ' MB'
+    if (value >= 1024) return (value / 1024).toFixed(1) + ' KB'
+    return value + ' B'
+  }
+
+  function updatePlatformName() {
+    const platform = updateUi.platform || TA.platform || ''
+    const arch = updateUi.arch || ''
+    let name = 'Desktop'
+    if (platform === 'win32') name = 'Windows'
+    else if (platform === 'darwin') name = 'macOS'
+    else if (platform === 'linux') name = 'Linux'
+    else if (platform) name = platform
+    return arch ? `${name} ${arch}` : name
+  }
+
+  function updateStatusLine(st) {
+    switch (st.phase) {
+      case 'checking':
+        return '正在检查 GitHub 最新版本…'
+      case 'available': {
+        const parts = [`发现新版本 v${st.latestVersion}（当前 v${st.currentVersion}）`]
+        if (st.targetLabel) parts.push(st.targetLabel)
+        if (st.assetSize) parts.push(formatUiBytes(st.assetSize))
+        return parts.join(' · ')
+      }
+      case 'up-to-date':
+        if (st.latestVersion && st.latestVersion !== st.currentVersion) {
+          return `当前版本 v${st.currentVersion} 高于 GitHub 最新 Release v${st.latestVersion}，无需更新`
+        }
+        return `已是最新版本 v${st.currentVersion}`
+      case 'downloading': {
+        const percent = Math.max(0, Math.min(100, Math.round(Number(st.percent) || 0)))
+        const size = st.total ? ` (${formatUiBytes(st.received)} / ${formatUiBytes(st.total)})` : (st.received ? ` (${formatUiBytes(st.received)})` : '')
+        return `正在下载 ${st.assetName || '更新包'}… ${percent}%${size}`
+      }
+      case 'installing':
+        return '下载完成，正在校验并准备安装…'
+      case 'restarting':
+        return st.message || '正在启动新版本…'
+      case 'manual':
+        return st.message || '更新包已下载，请按提示手动安装。'
+      case 'error':
+        return st.error ? `${st.message || '更新失败'}：${st.error}` : (st.message || '更新失败')
+      default:
+        return '尚未检查更新。点击“检查更新”从 GitHub Release 获取最新版本。'
+    }
+  }
+
+  function renderUpdateUI() {
+    if (!el.updateStatusText) return
+    const st = updateUi || {}
+    el.updateCurrentVersion.textContent = st.currentVersion ? `v${st.currentVersion}` : '—'
+    el.updatePlatformBadge.textContent = updatePlatformName()
+    el.updateStatusText.textContent = updateStatusLine(st)
+    const busy = ['checking', 'downloading', 'installing', 'restarting'].includes(st.phase)
+    const showProgress = ['downloading', 'installing', 'restarting'].includes(st.phase)
+    el.updateProgress.hidden = !showProgress
+    const indeterminate = st.phase === 'downloading' && !(Number(st.total) > 0)
+    el.updateProgress.classList.toggle('indeterminate', indeterminate)
+    const percent = st.phase === 'downloading' ? Math.max(0, Math.min(100, Number(st.percent) || 0)) : 100
+    el.updateProgressFill.style.width = indeterminate ? '35%' : `${percent}%`
+    const notes = String(st.notes || '').trim()
+    const showNotes = notes && ['available', 'downloading', 'installing', 'restarting'].includes(st.phase)
+    el.updateNotesField.hidden = !showNotes
+    el.updateNotes.textContent = showNotes ? notes.slice(0, 4000) : ''
+    el.updateCheckBtn.disabled = busy
+    el.updateCheckBtn.textContent = st.phase === 'checking' ? '检查中…' : '检查更新'
+    el.updateInstallBtn.hidden = !(st.phase === 'available' && st.updateAvailable)
+    el.updateInstallBtn.disabled = busy
+    el.updateShowFileBtn.hidden = !(st.filePath && ['manual', 'error'].includes(st.phase))
+    let resultText = ''
+    let resultClass = ''
+    if (st.phase === 'error') {
+      resultText = st.error ? `${st.message || '更新失败'}：${st.error}` : (st.message || '更新失败')
+      resultClass = 'error'
+    } else if (st.phase === 'manual') {
+      resultText = st.message || '更新包已下载，请手动完成安装。'
+      resultClass = 'ok'
+    } else if (st.phase === 'restarting') {
+      resultText = st.message || '正在启动新版本…'
+      resultClass = 'ok'
+    }
+    el.updateResult.hidden = !resultText
+    el.updateResult.textContent = resultText
+    el.updateResult.className = 'sub-test-result' + (resultClass ? ' ' + resultClass : '')
+    if (el.updateBtn) {
+      const hasUpdate = st.phase === 'available' && st.updateAvailable
+      el.updateBtn.classList.toggle('has-update', hasUpdate)
+      el.updateBtn.classList.toggle('checking', st.phase === 'checking' || st.phase === 'downloading' || st.phase === 'installing')
+      const title = hasUpdate ? `发现新版本 v${st.latestVersion}，点击升级` : (busy ? '正在更新…' : '检查更新（GitHub 一键升级）')
+      el.updateBtn.title = title
+      el.updateBtn.setAttribute('aria-label', title)
+    }
+  }
+
+  function applyUpdateStatus(status) {
+    if (!status || typeof status !== 'object') return
+    updateUi = Object.assign({}, updateUi, status)
+    renderUpdateUI()
+  }
+
+  function openUpdateModal(autoCheck) {
+    if (!el.updateModal) return
+    el.updateModal.hidden = false
+    updateModalVisible = true
+    renderUpdateUI()
+    if (autoCheck) checkForUpdates(true)
+  }
+
+  function closeUpdateModal() {
+    if (!el.updateModal) return
+    el.updateModal.hidden = true
+    updateModalVisible = false
+  }
+
+  async function checkForUpdates(showResult) {
+    if (!TA || typeof TA.updateCheck !== 'function') {
+      if (showResult) {
+        applyUpdateStatus({ phase: 'error', message: '当前版本不支持应用内更新', error: '未找到更新接口' })
+      }
+      return null
+    }
+    try {
+      const result = await TA.updateCheck()
+      if (result) applyUpdateStatus(result)
+      return result
+    } catch (error) {
+      if (showResult) {
+        applyUpdateStatus({ phase: 'error', message: '检查更新失败', error: String((error && error.message) || error) })
+      }
+      return null
+    }
+  }
+
+  async function installUpdate() {
+    if (!TA || typeof TA.updateDownloadAndInstall !== 'function') {
+      applyUpdateStatus({ phase: 'error', message: '当前版本不支持应用内升级', error: '未找到升级接口' })
+      return null
+    }
+    try {
+      const result = await TA.updateDownloadAndInstall()
+      if (result && result.state) applyUpdateStatus(result.state)
+      else if (result && result.ok === false) {
+        applyUpdateStatus({ phase: 'error', message: '升级失败', error: result.error || '' })
+      }
+      return result
+    } catch (error) {
+      applyUpdateStatus({ phase: 'error', message: '升级失败', error: String((error && error.message) || error) })
+      return null
+    }
+  }
+
+  function openUpdateRelease() {
+    if (TA && typeof TA.updateOpenRelease === 'function') TA.updateOpenRelease().catch(() => {})
+  }
+
+  function showUpdateDownloaded() {
+    if (TA && typeof TA.updateShowDownloaded === 'function') TA.updateShowDownloaded().catch(() => {})
   }
 
   // -------------------------------------------------------------------- events
   function bindEvents() {
     // Header
     el.randomBtn.addEventListener('click', event => { tuneRandom(); event.currentTarget.blur() })
+    if (el.updateBtn) el.updateBtn.addEventListener('click', event => { openUpdateModal(true); event.currentTarget.blur() })
     el.helpBtn.addEventListener('click', event => { toggleControls(); event.currentTarget.blur() })
     el.closeBtn.addEventListener('click', event => { event.currentTarget.blur(); TA.windowClose() })
 
@@ -2490,6 +2686,17 @@
     el.subtitleModal.addEventListener('mousedown', event => {
       if (event.target === el.subtitleModal) closeSubtitleSettings()
     })
+    if (el.updateModal) {
+      el.updateModalCloseBtn.addEventListener('click', closeUpdateModal)
+      el.updateCloseBtn.addEventListener('click', closeUpdateModal)
+      el.updateCheckBtn.addEventListener('click', () => checkForUpdates(true))
+      el.updateInstallBtn.addEventListener('click', () => installUpdate())
+      el.updateReleaseBtn.addEventListener('click', openUpdateRelease)
+      el.updateShowFileBtn.addEventListener('click', showUpdateDownloaded)
+      el.updateModal.addEventListener('mousedown', event => {
+        if (event.target === el.updateModal) closeUpdateModal()
+      })
+    }
     bindPipDrag()
 
     // Volume slider
@@ -2534,6 +2741,13 @@
         if (event.key === 'Escape') {
           event.preventDefault()
           closeSubtitleSettings()
+        }
+        return
+      }
+      if (el.updateModal && !el.updateModal.hidden) {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          closeUpdateModal()
         }
         return
       }
@@ -2611,7 +2825,10 @@
     el.pipSubSettingsBtn.title = '字幕设置'
     el.pipSubSettingsBtn.setAttribute('aria-label', '字幕设置')
     el.subtitleModalCloseBtn.innerHTML = I.svg('close', 13)
+    if (el.updateBtn) el.updateBtn.innerHTML = I.svg('download', 15)
+    if (el.updateModalCloseBtn) el.updateModalCloseBtn.innerHTML = I.svg('close', 13)
     updateSubtitleUI()
+    renderUpdateUI()
   }
 
   async function loadMapData() {
@@ -2666,6 +2883,24 @@
     setTheme(dark)
     TA.onThemeChanged(value => setTheme(value))
     TA.onCommand(command => handleTrayCommand(command))
+    if (TA && typeof TA.onUpdateStatus === 'function') {
+      TA.onUpdateStatus(status => applyUpdateStatus(status))
+    }
+    if (TA && typeof TA.onUpdateOpen === 'function') {
+      TA.onUpdateOpen(payload => {
+        openUpdateModal(true)
+        return payload
+      })
+    }
+    if (TA && typeof TA.updateGetState === 'function') {
+      TA.updateGetState().then(status => applyUpdateStatus(status)).catch(() => {})
+    }
+    if (TA && typeof TA.updateCheck === 'function') {
+      clearTimeout(updateAutoCheckTimer)
+      updateAutoCheckTimer = setTimeout(() => {
+        if (!updateModalVisible) checkForUpdates(false)
+      }, 4000)
+    }
     if (typeof TA.onYouTubeAuthChanged === 'function' && !youtubeAuthUnsub) {
       youtubeAuthUnsub = TA.onYouTubeAuthChanged(info => {
         const wasSignedIn = youtubeSignedIn
@@ -2722,6 +2957,11 @@
           overlayPayload: currentOverlayPayload()
         }),
         exportSubtitleHistory,
+        updateState: () => Object.assign({}, updateUi),
+        applyUpdateStatus,
+        openUpdateModal,
+        closeUpdateModal,
+        checkForUpdates,
         video
       }
     }

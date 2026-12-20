@@ -6,9 +6,9 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [01-architecture.md](01-architecture.md) | 当前桌面端、Web 版整体架构；1.2.10 字幕管线（Hy-MT3 via LM Studio 官方单轮调用 + 动态 max_tokens）、纯音乐识别、完整分句/尽早草稿预览、句末投机翻译、内存 LRU + SQLite/可选 Redis 持久化缓存（v3 key/p2 + v2 读透迁移）、断句完整度与 Smart Turn 语义端点、内置短语包（825 条）/术语表本地优先查找、会话延迟指标、字幕历史 TXT/CSV/SRT 导出与独立悬浮字幕窗 |
-| [02-technology-options.md](02-technology-options.md) | 字幕延迟问题的技术选型、GitHub 调研对比、SenseVoice + LocalAgreement + 流式翻译取舍、完整分句/提前收句/持久化 KV 缓存/草稿预览与投机翻译、开源翻译字典/记忆库评估、1.2.8 缓存治理与断句完整度/Smart Turn、1.2.10 Hy-MT3 via LM Studio/官方参数 A/B/默认地址迁移/字幕体验增强取舍 |
-| [03-evolution.md](03-evolution.md) | 从 Web/Docker 到多平台桌面端、1.1.3 Whisper 字幕、1.2.0 低延迟字幕、1.2.1 纯音乐识别、1.2.2 hy-mt2 翻译调度、1.2.3 完整分句与翻译缓存、1.2.4 持久化 KV 缓存、1.2.5 草稿预览与句末投机翻译、1.2.6 短语包与术语表、1.2.7 短语包扩充、1.2.8 缓存治理与语义断句、1.2.9 默认 hy-mt2-1.8b、1.2.10 Hy-MT3/字幕体验的演进路线 |
+| [01-architecture.md](01-architecture.md) | 当前桌面端、Web 版整体架构；1.2.10 字幕管线（Hy-MT3 via LM Studio 官方单轮调用 + 动态 max_tokens）、纯音乐识别、完整分句/尽早草稿预览、句末投机翻译、内存 LRU + SQLite/可选 Redis 持久化缓存（v3 key/p2 + v2 读透迁移）、断句完整度与 Smart Turn 语义端点、内置短语包（825 条）/术语表本地优先查找、会话延迟指标、字幕历史 TXT/CSV/SRT 导出与独立悬浮字幕窗；1.2.11 GitHub Release 更新器（API/Atom 检查、资产映射、SHA-256 校验、三平台安装 helper）与多平台 CI 打包 |
+| [02-technology-options.md](02-technology-options.md) | 字幕延迟问题的技术选型、GitHub 调研对比、SenseVoice + LocalAgreement + 流式翻译取舍、完整分句/提前收句/持久化 KV 缓存/草稿预览与投机翻译、开源翻译字典/记忆库评估、1.2.8 缓存治理与断句完整度/Smart Turn、1.2.10 Hy-MT3 via LM Studio/官方参数 A/B/默认地址迁移/字幕体验增强取舍、1.2.11 多平台打包与 GitHub 一键升级方案对比（electron-updater / 自研更新器 / 手动下载、Windows portable/Linux AppImage/macOS zip 升级策略、GitHub Actions 矩阵 vs 远端 Docker 交叉构建） |
+| [03-evolution.md](03-evolution.md) | 从 Web/Docker 到多平台桌面端、1.1.3 Whisper 字幕、1.2.0 低延迟字幕与四平台包、1.2.1 纯音乐识别、1.2.2 hy-mt2 翻译调度、1.2.3 完整分句与翻译缓存、1.2.4 持久化 KV 缓存、1.2.5 草稿预览与句末投机翻译、1.2.6 短语包与术语表、1.2.7 短语包扩充、1.2.8 缓存治理与语义断句、1.2.9 默认 hy-mt2-1.8b、1.2.10 Hy-MT3/字幕体验、1.2.11 多平台打包与 GitHub 一键升级的演进路线 |
 | [04-testing-and-release.md](04-testing-and-release.md) | 音频测试桩、启动探针、打包/发布检查清单、已知限制 |
 | [05-iteration-log.md](05-iteration-log.md) | 每轮迭代记录：问题排查、改动、关键取舍、验证、产物与遗留（后续迭代按模板追加） |
 | [releases/v1.1.3.md](releases/v1.1.3.md) | 1.1.3：多平台桌面端 + Windows Whisper 实时字幕 |
@@ -23,6 +23,7 @@
 | [releases/v1.2.8.md](releases/v1.2.8.md) | 1.2.8：缓存统计修复/缓存 key v3 与 v2 读透迁移/草稿与碎片不落盘/单飞合并；断句完整度 + Smart Turn v3.2 语义端点（Windows，已发布 GitHub Release） |
 | [releases/v1.2.9.md](releases/v1.2.9.md) | 1.2.9：默认翻译模型改为 `hy-mt2-1.8b`，替代早期默认 `qwen3-4b-instruct-2507`（Windows，已发布 GitHub Release） |
 | [releases/v1.2.10.md](releases/v1.2.10.md) | 1.2.10：默认接入 LM Studio `hy-mt3-1.8b`（默认 `http://192.168.0.3:1234/v1`）+ 官方单轮 prompt/采样参数/p2 缓存；会话延迟指标、字幕历史 TXT/CSV/SRT 导出、独立置顶悬浮字幕窗（Windows，已发布 GitHub Release） |
+| [releases/v1.2.11.md](releases/v1.2.11.md) | 1.2.11：多平台打包（Windows x64 便携 exe、Linux x64 AppImage、macOS x64/arm64 zip）+ 应用内 GitHub Release 检查/下载/SHA-256 校验/一键升级 + GitHub Actions 多平台构建 workflow |
 
 ## 项目定位与许可
 
@@ -33,7 +34,9 @@
 
 ## 当前状态（2026-12）
 
-- 最新版本：**1.2.10**（已发布 GitHub Release [`v1.2.10`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.10)，Windows x64 便携单文件：默认翻译模型切换为 `hy-mt3-1.8b`、默认接口 `http://192.168.0.3:1234/v1`（旧 loopback 默认自动迁移，使用方无需显卡/本地模型）、Hy-MT3 官方单轮 prompt + 官方采样参数 + 动态 `max_tokens`、缓存 key 升级 p2；新增会话延迟指标、字幕历史 TXT/CSV/SRT 导出与独立置顶悬浮字幕窗）；**1.2.9** 为默认翻译模型 `hy-mt2-1.8b`（已发布 GitHub Release `v1.2.9`）；**1.2.8** 为缓存统计修复、v3 key + v2 读透迁移、草稿/碎片不落盘、单飞合并、断句完整度 + Smart Turn v3.2 语义端点；**1.2.7** 为内置短语包 825 条（ja 327 / ko 244 / en 254）；**1.2.6** 为内置短语包 + 术语表 + 重复音折叠/短句近似匹配（已发布 GitHub Release `v1.2.6`）；**1.2.5** 为无标点语言尽早草稿预览 + 句末投机翻译；**1.2.4** 为持久化类 Redis KV 翻译缓存（SQLite 默认 + 内存 LRU + 可选 Redis）；**1.2.3** 为完整分句翻译/提前收句/内存 LRU；**1.2.2** 已发布 GitHub Release `v1.2.2`；多平台发布版仍为 **1.2.0**（Windows x64 便携单文件 + Linux x64 AppImage + macOS x64 / arm64 zip）。
+- 最新版本：**1.2.11**（已发布 GitHub Release [`v1.2.11`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.11)：恢复 Windows x64 便携 exe、Linux x64 AppImage、macOS x64 / arm64 zip 四平台包，并新增应用内 GitHub Release 检查、下载进度、SHA-256 校验与一键升级（Windows portable / Linux AppImage / macOS zip 各自替换策略）；实时字幕仍仅 Windows 启用）。
+- 1.2.11 验证：单测 **73/73**（新增 `tests/updater.test.js` 10 条：semver、平台映射、资产选择、API/Atom 回退、URL 白名单、下载+SHA-256+复用、失败清理）；Windows 便携包干净 profile 探针 exit=0（`version=1.2.11`、平台 Windows x64、更新弹窗/API 检查成功、无更新状态正确）；开发态模拟可用更新确认红点、Release notes、下载并一键升级按钮；Linux AppImage headless 探针 exit=0（`version=1.2.11`、平台 Linux x64、API 检查成功）；macOS x64/arm64 zip 完整性与结构检查通过（`unzip -t`、Info.plist 1.2.11、x86_64/arm64、`app.asar` 含 `updater.js`），详见 [releases/v1.2.11.md](releases/v1.2.11.md)。
+- 上一版本：**1.2.10**（GitHub Release `v1.2.10`，Windows x64 便携：默认 `hy-mt3-1.8b` + `192.168.0.3:1234/v1`、官方单轮 prompt/采样参数、p2 缓存、会话延迟指标、字幕历史 TXT/CSV/SRT 导出、独立置顶悬浮字幕窗）；**1.2.9** 为默认翻译模型 `hy-mt2-1.8b`（GitHub Release `v1.2.9`）；**1.2.8** 为缓存统计修复、v3 key + v2 读透迁移、草稿/碎片不落盘、单飞合并、断句完整度 + Smart Turn v3.2 语义端点；**1.2.7** 为内置短语包 825 条（ja 327 / ko 244 / en 254）；**1.2.6** 为内置短语包 + 术语表 + 重复音折叠/短句近似匹配（GitHub Release `v1.2.6`）；**1.2.5** 为无标点语言尽早草稿预览 + 句末投机翻译；**1.2.4** 为持久化类 Redis KV 翻译缓存（SQLite 默认 + 内存 LRU + 可选 Redis）；**1.2.3** 为完整分句翻译/提前收句/内存 LRU；**1.2.2** 已发布 GitHub Release `v1.2.2`；**1.2.0** 为最初四平台发布包。
 - 1.2.10 验证：单测 **63/63**（新增默认模型/地址迁移/官方 prompt 参数/占位符指令/overlay 配置/字幕导出测试）；真实 LM Studio 默认配置 `testTranslation` ok 210ms；真实 SenseVoice + `hy-mt3-1.8b` e2e 韩语首译文 1284ms/final 4117/8262/8331ms、日语首译文 1701ms/final 5194/7084ms；持久化缓存 cold 6 请求 → warm 4 请求/2 磁盘命中/累计 2 命中/0 写入；Windows 1.2.10 便携包干净 profile 探针 exit=0（`version=1.2.10`、默认 `hy-mt3-1.8b` + `192.168.0.3:1234/v1`、`subtitleTest` ok 98ms、双 ASR + Smart Turn ready、悬浮窗启用/同步/关闭与空记录导出提示正常）。
 - 1.2.9 验证：单测 58/58（新增默认模型/旧配置缺省补齐/自定义模型保留测试）；默认配置真实 LM Studio 冒烟返回 `{ok:true, model:"hy-mt2-1.8b", ms:430, translation:"大家好，欢迎观看直播。"}`；1.2.9 便携 exe 干净 profile 探针通过（`version=1.2.9`、`cfg.model=hy-mt2-1.8b`、`state.config.model=hy-mt2-1.8b`、弹窗输入框值 `hy-mt2-1.8b`、`subtitleTest` ok 499ms、双 ASR + Smart Turn ready）。
 - 1.2.8 验证：单测 57/57（新增缓存治理/完整度/端点决策/单飞/Smart Turn 推理等）；Smart Turn 模型真实 wav 概率探针句末显著升高；真实 SenseVoice + `hy-mt2-1.8b` e2e 日文 `pack_ja` 3 句 final 全短语包 exact（1976/4553/6927ms）、英文 `pack_en` 4 句全 exact 且 requests=0（1602/4002/6186/8678ms）、韩语 `ko_live` 3 句 4105/7915/8090ms（尾部短句 `silence_turn` turn=0.99）；双会话持久化 e2e cold 6 请求/2 条落盘 → warm 4 请求/2 条磁盘命中/累计命中 2 次/0 写入；预置 v2 旧缓存升级后命中旧译文并迁移 v3；音乐/语音集成 7/7；1.2.8 便携 exe 干净 profile 探针通过（`version=1.2.8`、双引擎与 Smart Turn ready、缓存状态含“磁盘累计命中 / 语义断句 Smart Turn 已就绪”）。
@@ -42,5 +45,5 @@
 - 1.2.5 验证：单测 33/33（新增 4 条预览门控/投机复用/previewMode/参数测试）；音乐/语音集成 7/7；真实 SenseVoice + `hy-mt2-1.8b` e2e 日文首条译文 4485→1690ms（-62%）、韩语 4000→1374ms（-66%），最终译文与 1.2.4 一致；`clause` 与英文回归正常；1.2.5 便携 exe 干净 profile 探针通过（`version=1.2.5`、默认 `previewMode=early`、预览下拉正常）。
 - 1.2.4 验证：单测 29/29（新增 11 条缓存 store 测试）；Electron 45 内置 Node 24 验证 SQLite 跨重启命中与 ioredis 可加载；真实 SenseVoice + `hy-mt2-1.8b` e2e 首轮 2 次请求、重启新实例同音频 0 请求且 2 条 SQLite 命中、清空移除 2 条；真实 ioredis 不可达时 127ms 回退 SQLite；1.2.4 便携 exe 干净 profile 探针通过（含缓存 UI 与清空按钮）。
 - 1.2.3 验证：单测 18/18；真实 `hy-mt2-1.8b` 英文请求 7→2、日文 5→3；缓存两轮 e2e 首句命中 `translate final cache hit`；音乐/语音集成 7/7；1.2.3 便携 exe 干净 profile 探针通过。
-- 实时字幕目前仅 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 1.2.0 包可正常使用地球仪/频道/播放，字幕引擎不启动。
+- 实时字幕目前仅 Windows 启用（依赖 Windows 系统回环音频采集）；1.2.11 的 Linux / macOS 包可正常使用地球仪/频道/播放与 GitHub 一键升级，字幕引擎不启动。
 - 后续路线见 [03-evolution.md](03-evolution.md)。

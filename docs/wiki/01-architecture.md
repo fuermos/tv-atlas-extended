@@ -8,6 +8,8 @@
 │  · BrowserWindow / 托盘 / 全局媒体键 / 主题                         │
 │  · YouTube 登录窗口、iframe 导航与 Error 153 修复                   │
 │  · 本地 HLS 回环中继 + SSRF 防护（server/core.js）                  │
+│  · GitHub Release 更新器（updater.js）：检查/下载/SHA-256 校验/升级  │
+│      + 平台替换策略：Windows 便携 exe / Linux AppImage / macOS zip  │
 │  · 字幕引擎 (subtitle.js)                                           │
 │      ├─ 配置 sanitize / IPC 事件 / 日志 dataDir/subtitle.log       │
 │      ├─ 16 kHz PCM 32ms 能量 VAD / 会话与历史上下文                 │
@@ -99,6 +101,9 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 | `subtitleAudio(buffer)` | `subtitle:audio` | 发送 Int16 PCM |
 | `subtitleExportHistory(payload)` | `subtitle:export-history` | 弹出保存对话框导出当前会话字幕记录（payload `{format, lines}`，format CSV/SRT/TXT；1.2.10） |
 | `subtitleOverlaySync(payload)` / `subtitleOverlayGetState()` | `subtitle:overlay-sync` / `subtitle:overlay-state` | 同步渲染层字幕与悬浮窗配置、读取悬浮窗状态（1.2.10） |
+| `updateGetState()` / `updateCheck()` | `update:get-state` / `update:check` | 读取更新状态；请求 GitHub latest Release 并选择当前平台资产（1.2.11） |
+| `updateDownloadAndInstall()` | `update:install` | 流式下载资产、校验大小/SHA-256、调度当前平台安装/替换并退出重启（1.2.11） |
+| `updateOpenRelease()` / `updateShowDownloaded()` | `update:open-release` / `update:show-downloaded` | 打开发布页；在文件管理器中定位已下载且校验通过的更新包（1.2.11） |
 
 ### 主进程 → 渲染层
 
@@ -108,6 +113,8 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 | `subtitle-original` | `{id, original, stableOriginal, language, final, music?, ts}` | 部分或最终原文（带行 id、时间戳）；纯音乐预览带 `music: true`；1.2.10 起渲染层据此记录首字幕耗时与历史原文 |
 | `subtitle-translation` | `{id, translation, translated, done, error, music?, provisional?, ts}` | 流式增量译文；1.2.5 起部分/草稿译文带 `provisional` |
 | `subtitle-result` | `{id, original, translation, translated, error, language, final, music?, ts}` 或 `{id, discard:true, final:false, ts}` | 一句最终结果；纯音乐结果 `music: true`、原文/译文均为“音乐”；`discard:true` 表示丢弃噪声/失败行，渲染层移除对应字幕行 |
+| `update-status` | 状态快照 `{phase, currentVersion, latestVersion, updateAvailable, releaseUrl, targetLabel, assetName, assetSize, notes, received, total, percent, filePath, message, error}` | 更新状态机变更（含下载进度）；1.2.11 |
+| `update-open` | `{check?: boolean}` | 托盘/macOS 菜单触发打开更新弹窗；1.2.11 |
 
 ### 配置项（`DEFAULT_SUBTITLE_CONFIG`）
 
@@ -147,3 +154,24 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
   - 主进程在 packaged 模式下用 `app.asar.unpacked` 下的 worker 路径 fork 子进程，子进程自然从其同级 `node_modules` 解析原生依赖；Smart Turn 以 `resourcesPath/smart-turn/models/...` 加载模型。
 - 日志：`%APPDATA%\TV Atlas\subtitle.log`（追加写，超过 1 MB 清空重写），记录引擎加载耗时、每句音频长度、部分/最终解码耗时、翻译耗时与首 token 延迟；1.2.3 新增 `sense early finalize chars=... silence=...ms total=...ms`、`translate partial cache hit ...`、`translate final cache hit ...` 等日志；1.2.4 缓存命中日志带 `layer=memory|sqlite|redis`，SQLite 初始化/降级/损坏恢复也会写日志（不含 Redis URL）；1.2.8 新增 `smart-turn ready model=... loadMs=...`、`sense endpoint ...`、`utterance ... reason=...`、`translate cache migrated v2->v3 ...` 等日志。
 - 缓存文件：`%APPDATA%\TV Atlas\translation-cache.sqlite` 及 `-wal`/`-shm`，损坏恢复时旁侧保留 `.corrupt-<时间戳>` 备份；仅 Windows 字幕启用时使用。
+- 更新目录：`<userData>/updates/` 保存下载的安装包与 `upgrade.log`；Windows 便携版退出后由 detached PowerShell helper 启动新版；Linux AppImage 由 detached bash helper 等旧进程退出后把旧文件改名为 `.bak-<version>-<timestamp>`、替换并 `nohup` 启动；macOS 解压 zip 到临时目录、旧 `.app` 改名为 `.bak-...` 后替换并 `open -n`，无写入权限或处于 AppTranslocation 时回退为手动安装并打开下载目录。
+
+## 6. GitHub Release 更新器与多平台打包（1.2.11）
+
+- **核心模块 `updater.js`**（纯 Node，无 Electron 依赖，可单测）：
+  - 版本比较：`parseVersion` / `compareVersions` / `isNewerVersion`（支持 `v1.2.11`、`1.2.11`、预发布后缀）。
+  - 平台资产映射 `platformAssetTarget(platform, arch)`：`win32/x64 → TV-Atlas-<ver>-win-x64.exe`（portable）、`linux/x64 → TV-Atlas-<ver>-linux-x64.AppImage`、`darwin/x64|arm64 → TV-Atlas-<ver>-mac-x64|arm64.zip`；其他平台返回 null（UI 可打开发布页手动下载）。
+  - 检查更新 `fetchLatestRelease()`：优先 `GET https://api.github.com/repos/fuermos/tv-atlas-extended/releases/latest`（12s 超时，含 `tag_name/body/published_at/assets[]`），失败回退 `https://github.com/fuermos/tv-atlas-extended/releases.atom` 解析最新 tag 并按命名规则构造资产 URL（无 SHA-256 digest 时仍按 HTTPS+大小校验下载，可用 GitHub API 时强制校验 digest）。
+  - 资产选择：`selectAsset` 精确匹配 `expectedAssetName`，若无则按平台后缀正则兜底；缺目标资产返回 `assetError` 而不误选错误平台包。
+  - 安全边界：`validateAssetUrl` 仅允许 `https://github.com/fuermos/tv-atlas-extended/releases/download/` 且拒绝 userinfo；`safeAssetFilename` 限制 basename、禁止路径分隔符与 `..`；下载流写 `.part`，校验字节数与 `sha256:<hex>`（若 API 提供 digest），成功后原子重命名，失败清理 `.part`；已有同名且 SHA-256 一致的文件直接复用。
+- **主进程状态机（`main.js`）**：`phase ∈ idle | checking | available | up-to-date | downloading | installing | restarting | manual | error`；状态保存在 `updateState` 并广播 `update-status`；并发检查合并为一个 `updateCheckPromise`，下载/安装期间拒绝重复触发；启动后 4 秒静默检查一次（不打断界面），顶部下载图标显示红点（`has-update`）、托盘菜单与 macOS 应用菜单增加 `Check for Updates…`。
+- **UI（`renderer/`）**：顶部下载按钮打开更新弹窗，显示当前版本/平台、状态文字、进度条（API 无总大小时为不确定动画）、Release notes（仅 available/downloading/installing/restarting 时显示）、按钮组：检查更新、下载并一键升级、打开下载目录、打开发布页、关闭；支持 Esc/点击遮罩关闭；web 模式隐藏更新入口。
+- **一键升级策略**：
+  - Windows portable：下载新版 exe（浏览器/应用不覆盖当前运行文件），退出后由 detached PowerShell helper 等待当前 PID 结束再 `Start-Process` 启动新版，日志写 `updates/upgrade.log`。
+  - Linux AppImage：通过 `process.env.APPIMAGE` 识别当前包路径；helper 等进程退出后备份旧文件为 `.bak-<version>-<timestamp>`，复制新版并 `chmod +x` 替换后 `nohup` 启动，失败时自动恢复备份；若未通过 AppImage 运行则直接 `chmod +x` 启动下载的新版。
+  - macOS：从 `app.getPath('exe')` 向上定位 `.app`；仅在父目录可写且非 `/Volumes`/AppTranslocation 时自动安装：`ditto -x -k` 解压 zip、找到 `.app`、旧包改名 `.bak-...`、替换并 `open -n`，失败恢复备份；否则进入 `manual` 状态并 `shell.showItemInFolder` 定位下载包。
+  - 安装失败/校验失败进入 `error` 状态，保留日志和已下载文件，不自动删除用户数据。
+- **多平台构建与 CI**：
+  - `package.json` 的 `build` 已含 Windows portable x64、Linux AppImage x64、macOS zip x64/arm64 三个 target，artifactName 统一为 `TV-Atlas-<version>-<platformKey>.<ext>`，与 updater 命名规则一一对应；`build.files` 包含 `updater.js`。
+  - 新增 `.github/workflows/build-release.yml`（`workflow_dispatch`）：Windows/Linux/macOS 三 job 并行，`npm ci`（跳过 onnxruntime CUDA 下载）→ `npm run model:fetch` → `npm test` → electron-builder 构建并上传 artifact；可选输入 `release_tag` 时通过 `gh release upload --clobber` 上传到已有 Release。
+  - 本地无 Docker 时使用远端服务器 `node:20-slim` 容器交叉构建 Linux/macOS（设置 `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` 与镜像变量）；容器 Node 20 不含 `node:sqlite`，不在此容器跑 SQLite 单测（本地 Node 22/Electron 24 通过全部 73 条单测）。

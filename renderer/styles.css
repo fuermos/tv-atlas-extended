@@ -141,6 +141,22 @@ body.light .search-input::placeholder { color: rgba(40, 44, 52, 0.45); }
 .header .help-text { font-size: 14px; line-height: 1; }
 .header .icon-btn { -webkit-app-region: no-drag; }
 body.web #closeBtn { display: none; }
+body.web #updateBtn { display: none; }
+.update-btn { position: relative; }
+.update-btn.has-update { color: var(--accent); }
+.update-btn.has-update::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--urgent);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.update-btn.checking .icon { animation: update-spin 1.1s linear infinite; }
+@keyframes update-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
 /* -------------------------------------------------------------------- body */
 .body {
@@ -779,6 +795,7 @@ body.web #closeBtn { display: none; }
   gap: 11px;
 }
 .sub-field { display: flex; flex-direction: column; gap: 5px; }
+.sub-field[hidden], .update-dialog .sub-btn[hidden] { display: none; }
 .sub-field-status {
   flex-direction: row;
   align-items: center;
@@ -854,3 +871,55 @@ body.web #closeBtn { display: none; }
 .sub-btn.primary:hover { filter: brightness(1.1); }
 .sub-btn:disabled { opacity: 0.55; cursor: default; }
 .sub-cache-clear { align-self: flex-start; margin-top: 2px; }
+.update-dialog { width: min(560px, 100%); }
+.update-meta { gap: 8px; }
+.update-status-text {
+  min-height: 34px;
+  padding: 8px 10px;
+  border: 1px solid var(--faint);
+  border-radius: 4px;
+  background: var(--panel-fill);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--fg);
+  word-break: break-word;
+  user-select: text;
+}
+.update-progress {
+  height: 8px;
+  overflow: hidden;
+  border: 1px solid var(--faint);
+  border-radius: 4px;
+  background: var(--control-fill);
+}
+.update-progress[hidden] { display: none; }
+.update-progress-fill {
+  width: 0;
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.18s ease;
+}
+.update-progress.indeterminate .update-progress-fill {
+  width: 35%;
+  animation: update-indeterminate 1.1s ease-in-out infinite;
+}
+@keyframes update-indeterminate {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(320%); }
+}
+.update-notes {
+  margin: 0;
+  max-height: 180px;
+  overflow: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--faint);
+  border-radius: 4px;
+  background: var(--panel-fill);
+  color: var(--dim);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}

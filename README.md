@@ -6,9 +6,11 @@
 
 ## 功能特性
 
-- **多平台桌面端**：同一套 Electron 代码支持 Windows、Linux、macOS 构建；无边框窗口、系统托盘、全局媒体键、深浅色主题与窗口状态记忆。
+- **多平台桌面端**：同一套 Electron 代码支持 Windows、Linux、macOS 构建；无边框窗口、系统托盘、全局媒体键、深浅色主题与窗口状态记忆；1.2.11 恢复 Windows / Linux / macOS 全平台打包发布，并提供 GitHub Actions 多平台构建工作流（`.github/workflows/build-release.yml`）。
+- **GitHub 一键升级（1.2.11）**：标题栏下载图标、托盘菜单与 macOS 应用菜单均可 `Check for Updates…`；通过 GitHub Release API（失败回退 releases.atom）检查最新版本，自动匹配当前平台资产（Windows x64 便携 exe / Linux x64 AppImage / macOS x64 或 arm64 zip），显示 Release notes、下载进度与状态，下载后校验大小与 SHA-256（API digest），随后一键安装：Windows 退出后由 PowerShell helper 启动新版便携 exe；Linux 备份旧 AppImage 为 `.bak-<版本>-<时间戳>` 后替换并重启（失败自动恢复）；macOS 自动替换 `.app`（安装位置不可写或处于 AppTranslocation 时提示手动安装并定位下载包）。1.2.11 之前版本不含更新器，首次需手动下载 1.2.11 安装，之后可直接应用内一键升级。
 - **Docker Web 版**：`node:20-slim` 镜像，一条 `docker compose up -d --build` 即可在浏览器访问；与桌面端共享频道抓取/缓存核心 `server/core.js`。
-- **实时简体中文字幕（1.2.10，Windows 桌面版）**
+- **实时简体中文字幕（1.2.11，Windows 桌面版）**
+  - **多平台打包与 GitHub 一键升级（1.2.11）**：发布 `TV-Atlas-1.2.11-win-x64.exe`、`TV-Atlas-1.2.11-linux-x64.AppImage`、`TV-Atlas-1.2.11-mac-x64.zip`、`TV-Atlas-1.2.11-mac-arm64.zip` 四平台包；应用内更新器显示当前版本/平台、Release notes 与下载进度，校验 SHA-256 后按平台一键升级；新增 `updater.js` 纯 Node 核心（10 条单测，全部 73/73 通过）与 GitHub Actions 多平台构建 workflow。实时字幕仍仅 Windows 启用，Linux/macOS 可正常使用播放与一键升级。
   - **Hy-MT3 默认模型 + 官方调用参数 + 字幕体验增强（1.2.10）**：默认模型切到 **`hy-mt3-1.8b`**，默认接口改为共享局域网 LM Studio **`http://192.168.0.3:1234/v1`**（使用方无需显卡/本地模型，仍只要 LM Studio 提供 OpenAI 兼容接口即可；旧配置里的 `127.0.0.1`/`localhost` LM Studio 默认地址会自动迁移）；翻译请求改为 Hy-MT3 官方推荐的单轮短指令 + `temperature 0.7 / top_p 0.6 / top_k 20 / repetition_penalty 1.05`，`max_tokens` 按原文长度动态限制、术语表占位符自动追加保留指令，缓存 key 升至 `p2`（旧 p1 缓存自然失效但不删库）。同一版本新增：设置页会话延迟指标（首字幕/首译文/已记录句数）、字幕历史记录导出（CSV / SRT / TXT）、**独立置顶透明悬浮字幕窗**（可拖拽、调字号/透明度，默认关闭）。实测真实 SenseVoice + `hy-mt3-1.8b` 韩语首译文 1284ms / final 4117/8262/8331ms、日语首译文 1701ms / final 5194/7084ms；两轮缓存 cold 6 请求 → warm 4 请求/2 条磁盘命中；63/63 单测通过。
   - **默认翻译模型改为 `hy-mt2-1.8b`（1.2.9）**：字幕默认模型从早期的 `qwen3-4b-instruct-2507` 改为轻量专用翻译模型 `hy-mt2-1.8b`（当时默认配合本机 LM Studio `127.0.0.1:1234/v1`；1.2.10 起默认切到局域网 `192.168.0.3:1234/v1` 与 `hy-mt3-1.8b`）。已有旧配置里若已保存过模型名仍以用户保存值为准；设置里也可随时改回 Qwen 或其他 OpenAI 兼容模型。
   - **缓存可见性治理 + 语义断句 Smart Turn（1.2.8）**：修复设置页缓存统计永远显示 0 的异步 bug，SQLite 新增“累计命中次数 / 命中条目数”，弹窗打开时每 2 秒自动刷新；缓存 key 升级为 `v3|zh-Hans|p1|接口|模型|g术语表哈希|NFKC归一化原文`，草稿 partial 只读写内存 LRU、归一化长度 <4 的碎片不落盘，避免大量一次性半句/短碎片污染 SQLite 和“假命中”；同 key 并发请求合并为一次（单飞）；升级后无术语表时仍会按 v2 key 读透旧缓存，命中后自动迁移写入 v3。音频断句新增完整度判断（句末标点、日/韩终结形式、续接助词、英文虚词结尾），SenseVoice 在 280ms 停顿后按完整度自适应等待（完整 280ms / 不确定 600ms / 未完成最长 900ms），配 smart turn v3.2 int8 语义端点模型（220ms 预算，不可用回退文本规则）；3.4s 上限改为软上限，明确未完成可延至 5.2s。实测日/英最终句全部短语包命中、韩语完整长句不再被 3.4s 误截，持久化缓存双会话与旧 v2 缓存读透迁移均通过。
@@ -78,7 +80,7 @@ npm install
 
 ```powershell
 npm run dist
-# 生成 dist\TV-Atlas-1.2.10-win-x64.exe（便携单文件）
+# 生成 dist\TV-Atlas-1.2.11-win-x64.exe（便携单文件）
 ```
 
 构建配置会把 `subtitle-whisper-worker.js`、`subtitle-sensevoice-worker.js` 与 `node_modules` 解包到 `resources/app.asar.unpacked`，并把 `whisper/models`、`sensevoice/models/sense-voice`、`smart-turn/models` 分别放入 `resources/whisper/models`、`resources/sensevoice/models/sense-voice`、`resources/smart-turn/models`。`dist/`、`test-shots/`、`whisper/models/`、`sensevoice/models/` 与 `smart-turn/models/` 均不提交到仓库。
@@ -92,7 +94,15 @@ npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux
 
 当前实时字幕仅在 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 桌面端与 Web 版不显示字幕按钮。Linux / macOS 包沿用统一 `extraResources` 配置，仍附带 Whisper 与 SenseVoice 模型文件，便于后续跨平台字幕复用，但 1.2.0 不会在非 Windows 平台启动字幕引擎。
 
-当前源码版本为 1.2.10（已发布 GitHub Release [`v1.2.10`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.10)，下载 [`TV-Atlas-1.2.10-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.10/TV-Atlas-1.2.10-win-x64.exe)，本地保留在 `release-1.2.10/TV-Atlas-1.2.10-win-x64.exe`）。1.2.9 已发布 GitHub Release [`v1.2.9`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.9)，下载 [`TV-Atlas-1.2.9-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.9/TV-Atlas-1.2.9-win-x64.exe)，本地保留在 `release-1.2.9/TV-Atlas-1.2.9-win-x64.exe`。1.2.8 已发布 GitHub Release `v1.2.8`（本地保留在 `release-1.2.8/`）；1.2.7 已发布 GitHub Release `v1.2.7`（本地保留在 `release-1.2.7/`）；1.2.6 已发布 GitHub Release `v1.2.6`（本地保留在 `release-1.2.6/`）；1.2.5 本地测试构建保留在 `release-1.2.5/`，1.2.4 保留在 `release-1.2.4/`，1.2.3 保留在 `release-1.2.3/`，1.2.1 保留在 `release-1.2.1/`；1.2.2 已发布 GitHub Release `v1.2.2`（Windows 测试包，本地保留在 `release-1.2.2/`）；1.2.0 四平台发布包与 1.1.3 历史包保持不变：
+当前源码版本为 1.2.11（已发布 GitHub Release [`v1.2.11`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.11)，四平台资产：`TV-Atlas-1.2.11-win-x64.exe`、`TV-Atlas-1.2.11-linux-x64.AppImage`、`TV-Atlas-1.2.11-mac-x64.zip`、`TV-Atlas-1.2.11-mac-arm64.zip`，本地保留在 `release-1.2.11/`）。1.2.10 已发布 GitHub Release [`v1.2.10`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.10)，下载 [`TV-Atlas-1.2.10-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.10/TV-Atlas-1.2.10-win-x64.exe)，本地保留在 `release-1.2.10/TV-Atlas-1.2.10-win-x64.exe`。1.2.9 已发布 GitHub Release [`v1.2.9`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.9)，下载 [`TV-Atlas-1.2.9-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.9/TV-Atlas-1.2.9-win-x64.exe)，本地保留在 `release-1.2.9/TV-Atlas-1.2.9-win-x64.exe`。1.2.8 已发布 GitHub Release `v1.2.8`（本地保留在 `release-1.2.8/`）；1.2.7 已发布 GitHub Release `v1.2.7`（本地保留在 `release-1.2.7/`）；1.2.6 已发布 GitHub Release `v1.2.6`（本地保留在 `release-1.2.6/`）；1.2.5 本地测试构建保留在 `release-1.2.5/`，1.2.4 保留在 `release-1.2.4/`，1.2.3 保留在 `release-1.2.3/`，1.2.1 保留在 `release-1.2.1/`；1.2.2 已发布 GitHub Release `v1.2.2`（Windows 测试包，本地保留在 `release-1.2.2/`）；1.2.0 四平台发布包与 1.1.3 历史包保持不变：
+
+1.2.11 发布包（未签名，四平台，GitHub Release `v1.2.11`）：
+
+- `TV-Atlas-1.2.11-win-x64.exe`（427,059,819 bytes）：Windows 10/11 x64 便携单文件，含实时字幕与一键升级。
+- `TV-Atlas-1.2.11-linux-x64.AppImage`（375,392,705 bytes）：Linux x64 AppImage，含一键升级（需可执行权限 `chmod +x`）。
+- `TV-Atlas-1.2.11-mac-x64.zip`（363,280,231 bytes）、`TV-Atlas-1.2.11-mac-arm64.zip`（359,129,395 bytes）：macOS Intel / Apple Silicon zip；未签名，首次打开如被 Gatekeeper 拦截请右键打开或 `xattr -cr "/Applications/TV Atlas.app"`。
+
+1.2.10 及更早发布包（未签名，保留在各自 Release）：
 
 1.2.0 发布包（未签名，四平台）：
 
@@ -122,6 +132,8 @@ preload.js                    预加载脚本：window.tvAtlas / window.TA 桥�
 login-preload.js              YouTube 登录窗口的隐私/UA 伪装脚本
 subtitle.js                   字幕引擎：配置校验、VAD、双引擎调度、LocalAgreement、流式翻译
 subtitle-export.js            字幕记录导出纯函数（TXT / CSV / SRT，1.2.10）
+updater.js                    GitHub Release 检查/版本比较/资产选择/流式下载与 SHA-256 校验（1.2.11）
+.github/workflows/build-release.yml  Windows/Linux/macOS 多平台构建与可选 Release 上传（1.2.11）
 translation-cache-store.js    翻译缓存：内存 LRU + SQLite 持久化 KV + 可选 Redis（1.2.4+）
 translation-dictionary.js     内置短语包 / 术语表 / 短句近似匹配，命中即本地返回（1.2.6+）
 smart-turn.js                 Smart Turn v3.2 ONNX 语义断句检测器（懒加载，失败回退文本规则，1.2.8+）
@@ -168,6 +180,8 @@ THIRD_PARTY_NOTICES.md        第三方组件与数据来源说明
 - 1.2.0 验证（本机 Windows 10 x64，开发测试）：真实 `test_wavs_zh.wav`（5.6s）首个部分字幕约 1.25s 出现，稳定前缀与流式译文约 2–3.5s 增量上屏，句末最终结果约 0.6s 内覆盖修正；`test_wavs_en.wav`（7.15s）部分字幕约 1.7s 出现、流式译文逐 token 上屏、最终 Whisper 回退与流式翻译均通过；打包版 `win-unpacked` / 单文件便携 exe 探针验证结果见 [`docs/wiki/releases/v1.2.0.md`](docs/wiki/releases/v1.2.0.md)。
 - 1.1.x 的历史功能与验证结论保留在 [`docs/wiki/releases/v1.1.3.md`](docs/wiki/releases/v1.1.3.md)；1.2.0 已构建 Windows x64、Linux x64 与 macOS x64 / arm64 发布包，实时字幕仅在 Windows 启用（多平台构建与验证记录见 [`docs/wiki/04-testing-and-release.md`](docs/wiki/04-testing-and-release.md)）。
 - 1.2.2 验证（本机 LM Studio + `hy-mt2-1.8b` + 真实 SenseVoice）：7.15s 英文样例翻译请求由约 10 次降至 7 次、单请求首内容 25–46ms / 总耗时 37–125ms；注入 1000ms 流式卡顿后 `translate partial supersede` 正常替换旧请求且旧译文未回写覆盖；日文样例 5 次请求；音乐/语音集成 7 项回归通过；1.2.2 便携 exe 干净 profile 探针 exit=0、双引擎 ready；详见 [`docs/wiki/releases/v1.2.2.md`](docs/wiki/releases/v1.2.2.md) 与 [`docs/wiki/05-iteration-log.md`](docs/wiki/05-iteration-log.md)。
+- GitHub 一键升级（1.2.11）：`updater.js` 负责 GitHub Release API/Atom 检查、semver 比较、平台资产映射（`TV-Atlas-<版本>-win-x64.exe` / `linux-x64.AppImage` / `mac-x64|arm64.zip`）、URL 白名单与 `.part` 流式下载 + SHA-256 校验；`main.js` 维护更新状态机并通过 IPC 广播进度；Windows 由 PowerShell helper 等待旧进程退出后启动新版便携 exe，Linux 由 bash helper 备份 `.bak-<版本>-<时间戳>` 后替换 AppImage 并重启，macOS 用 `ditto` 解压替换 `.app`（不可写/AppTranslocation 回退手动安装）。更新日志写 `<userData>/updates/upgrade.log`。
+- 1.2.11 验证：单测 **73/73**（新增 `tests/updater.test.js` 10 条，覆盖 semver、平台映射、资产选择、API/Atom 回退、URL 白名单、下载进度/SHA-256/复用与失败清理）；Windows 1.2.11 便携包干净 profile 探针 exit=0（`version=1.2.11`、更新弹窗打开、GitHub API 检查成功返回最新 `v1.2.10` 且提示当前版本更高）；模拟可用更新状态确认红点/Release notes/升级按钮；Linux 1.2.11 AppImage headless 探针 exit=0（`version=1.2.11`、平台 Linux x64、API 检查成功）；macOS x64/arm64 zip `unzip -t` 通过、Info.plist 版本 `1.2.11`、主程序架构分别为 x86_64/arm64、app.asar 含 `updater.js`。详见 [`docs/wiki/releases/v1.2.11.md`](docs/wiki/releases/v1.2.11.md) 与 [`docs/wiki/05-iteration-log.md`](docs/wiki/05-iteration-log.md)。
 - 1.2.10 验证（本机 LM Studio `192.168.0.3:1234/v1` + `hy-mt3-1.8b` + 真实 SenseVoice）：单测 **63/63**（新增默认模型/地址迁移/官方 prompt 参数/占位符指令/悬浮窗配置/字幕导出测试）；真实 e2e 韩语 `ko_live.wav` 首译文 1284ms、final 4117/8262/8331ms、requests=6、SQLite 2 条；日语 `test_wavs_ja.wav` 首译文 1701ms、final 5194/7084ms、requests=5；持久化缓存 cold 6 请求 → warm 4 请求/2 条磁盘命中/累计 2 命中/0 写入；1.2.10 便携包干净 profile 探针 `version=1.2.10`、默认模型/地址与弹窗一致、`subtitleTest` ok 98ms、双 ASR + Smart Turn ready、悬浮窗启用/同步/关闭状态正确、空记录导出提示正常；详见 [`docs/wiki/releases/v1.2.10.md`](docs/wiki/releases/v1.2.10.md) 与 [`docs/wiki/05-iteration-log.md`](docs/wiki/05-iteration-log.md)。
 - 1.2.9 验证：单测 **58/58**（新增默认翻译模型与旧配置缺省补齐测试）；干净 profile 便携 exe 探针确认 `config.model="hy-mt2-1.8b"`、设置弹窗模型输入框默认值 `hy-mt2-1.8b`；真实 LM Studio `hy-mt2-1.8b` 默认配置翻译调用通过；详情见 [`docs/wiki/releases/v1.2.9.md`](docs/wiki/releases/v1.2.9.md) 与 [`docs/wiki/05-iteration-log.md`](docs/wiki/05-iteration-log.md)。
 - 1.2.8 验证（本机 LM Studio + `hy-mt2-1.8b` + 真实 SenseVoice + Smart Turn v3.2 int8）：单测 57/57；音乐/语音集成 7/7；真实 e2e 日文 `pack_ja` 3 句最终全部短语包 exact（1976/4553/6927ms）、英文 `pack_en` 4 句全 exact 且 requests=0（1602/4002/6186/8678ms）、韩语 `ko_live` 3 句 4105/7915/8090ms（短尾句 `silence_turn` turn=0.99）；同音频双会话持久化缓存 cold 6 请求 → warm 4 请求/2 条磁盘命中/累计命中 2 次/0 写入；预置 v2 旧缓存样本升级后命中旧译文并自动迁移 v3；1.2.8 便携 exe 干净 profile 探针 exit=0、`version=1.2.8`、双引擎与 Smart Turn ready、缓存状态文案含“磁盘累计命中 / 语义断句 Smart Turn 已就绪”；详见 [`docs/wiki/releases/v1.2.8.md`](docs/wiki/releases/v1.2.8.md) 与 [`docs/wiki/05-iteration-log.md`](docs/wiki/05-iteration-log.md)。

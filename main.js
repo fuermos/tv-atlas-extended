@@ -10,6 +10,7 @@ const path = require('path')
 const fs = require('fs')
 const fsp = fs.promises
 const http = require('http')
+const { spawn } = require('child_process')
 
 app.setName('TV Atlas')
 if (process.platform === 'win32') app.setAppUserModelId('org.tvatlas.win')
@@ -21,12 +22,14 @@ const {
   DEFAULT_SUBTITLE_CONFIG
 } = require(path.join(__dirname, 'subtitle.js'))
 const { formatSubtitleHistory, subtitleExportExtension } = require(path.join(__dirname, 'subtitle-export.js'))
+const updater = require(path.join(__dirname, 'updater.js'))
 
 const MAX_RESPONSE_BYTES = 4194304
 const CACHE_MINUTES = 1440
 
 const DATA_DIR = app.getPath('userData')
 const CACHE_DIR = path.join(DATA_DIR, 'cache')
+const UPDATES_DIR = path.join(DATA_DIR, 'updates')
 const STATE_PATH = path.join(DATA_DIR, 'state.json')
 for (const dir of [DATA_DIR, CACHE_DIR]) fs.mkdirSync(dir, { recursive: true })
 
@@ -775,6 +778,13 @@ function buildTrayMenu() {
       ]
     },
     { label: 'Sign in to YouTube…', click: () => openYouTubeLogin() },
+    {
+      label: 'Check for Updates…',
+      click: () => {
+        showWindow()
+        sendToRenderer('update-open', { check: true })
+      }
+    },
     { type: 'separator' },
     { label: 'Quit TV Atlas', click: () => { quitting = true; app.quit() } }
   ])
@@ -794,6 +804,392 @@ function createTray() {
   tray.on('click', () => toggleWindow())
   tray.on('double-click', () => showWindow())
   tray.on('right-click', () => tray.popUpContextMenu(buildTrayMenu()))
+}
+
+// ---------------------------------------------------------------------------
+// GitHub Release updater (1.2.11): check, download, verify, relaunch/replace
+// ---------------------------------------------------------------------------
+let updateState = {
+  phase: 'idle',
+  currentVersion: app.getVersion(),
+  platform: process.platform,
+  arch: process.arch,
+  latestVersion: '',
+  updateAvailable: false,
+  releaseUrl: updater.RELEASES_PAGE_URL,
+  targetLabel: '',
+  assetName: '',
+  assetSize: 0,
+  notes: '',
+  publishedAt: '',
+  source: '',
+  received: 0,
+  total: 0,
+  percent: 0,
+  filePath: '',
+  message: '',
+  error: '',
+  checkedAt: 0
+}
+let pendingUpdate = null
+let updateCheckPromise = null
+let updateInstallPromise = null
+
+function updateSnapshot() {
+  return Object.assign({}, updateState)
+}
+
+function setUpdateState(patch) {
+  updateState = Object.assign({}, updateState, patch)
+  const snapshot = updateSnapshot()
+  sendToRenderer('update-status', snapshot)
+  return snapshot
+}
+
+function formatUpdateBytes(bytes) {
+  const value = Number(bytes) || 0
+  if (value >= 1024 * 1024 * 1024) return (value / 1024 / 1024 / 1024).toFixed(2) + ' GB'
+  if (value >= 1024 * 1024) return (value / 1024 / 1024).toFixed(1) + ' MB'
+  if (value >= 1024) return (value / 1024).toFixed(1) + ' KB'
+  return value + ' B'
+}
+
+function psQuote(value) {
+  return "'" + String(value).replace(/'/g, "''") + "'"
+}
+
+function shQuote(value) {
+  return "'" + String(value).replace(/'/g, "'\\''") + "'"
+}
+
+function ensureUpdatesDir() {
+  fs.mkdirSync(UPDATES_DIR, { recursive: true })
+  return UPDATES_DIR
+}
+
+async function runUpdateCheck() {
+  if (updateCheckPromise) return updateCheckPromise
+  if (['downloading', 'installing', 'restarting'].includes(updateState.phase)) return updateSnapshot()
+  setUpdateState({
+    phase: 'checking',
+    message: '正在检查 GitHub 最新版本…',
+    error: '',
+    filePath: '',
+    received: 0,
+    percent: 0
+  })
+  updateCheckPromise = (async () => {
+    try {
+      const result = await updater.checkForUpdate({
+        currentVersion: app.getVersion(),
+        platform: process.platform,
+        arch: process.arch
+      })
+      pendingUpdate = result
+      const asset = result.asset || null
+      let message = `已是最新版本 v${result.currentVersion}`
+      let phase = 'up-to-date'
+      if (result.updateAvailable) {
+        if (asset) {
+          phase = 'available'
+          message = `发现新版本 v${result.latestVersion}`
+        } else {
+          phase = 'error'
+          message = `发现新版本 v${result.latestVersion}，但没有当前系统的安装包`
+        }
+      }
+      return setUpdateState({
+        phase,
+        currentVersion: result.currentVersion,
+        latestVersion: result.latestVersion,
+        updateAvailable: result.updateAvailable,
+        releaseUrl: result.releaseUrl || updater.RELEASES_PAGE_URL,
+        targetLabel: result.targetLabel || '',
+        assetName: result.assetName || '',
+        assetSize: asset && asset.size ? asset.size : 0,
+        notes: result.notes || '',
+        publishedAt: result.publishedAt || '',
+        source: result.source || '',
+        received: 0,
+        total: asset && asset.size ? asset.size : 0,
+        percent: 0,
+        filePath: '',
+        message,
+        error: result.assetError || '',
+        checkedAt: Date.now()
+      })
+    } catch (error) {
+      pendingUpdate = null
+      const message = String((error && error.message) || error).slice(0, 320)
+      return setUpdateState({
+        phase: 'error',
+        message: '检查更新失败',
+        error: message,
+        checkedAt: Date.now()
+      })
+    } finally {
+      updateCheckPromise = null
+    }
+  })()
+  return updateCheckPromise
+}
+
+function scheduleWindowsUpgrade(filePath) {
+  ensureUpdatesDir()
+  const logPath = path.join(UPDATES_DIR, 'upgrade.log')
+  const script = `
+$ErrorActionPreference = 'SilentlyContinue'
+$log = ${psQuote(logPath)}
+function Write-Log([string]$text) { Add-Content -LiteralPath $log -Value ("[" + (Get-Date -Format o) + "] " + $text) }
+Write-Log "windows upgrade: waiting for PID ${process.pid} before launching ${filePath}"
+try { Wait-Process -Id ${process.pid} -Timeout 30 } catch {}
+for ($i = 0; $i -lt 60; $i++) {
+  if (-not (Get-Process -Id ${process.pid} -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 250
+}
+Write-Log "windows upgrade: launching new portable ${filePath}"
+try {
+  Start-Process -FilePath ${psQuote(filePath)} -WorkingDirectory ${psQuote(path.dirname(filePath))}
+  Write-Log "windows upgrade: launched"
+} catch {
+  Write-Log ("windows upgrade: launch failed: " + $_.Exception.Message)
+}
+`
+  const encoded = Buffer.from(script, 'utf16le').toString('base64')
+  const helper = spawn('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded
+  ], { detached: true, stdio: 'ignore', windowsHide: true })
+  helper.unref()
+}
+
+async function scheduleLinuxUpgrade(filePath, version) {
+  ensureUpdatesDir()
+  try { await fsp.chmod(filePath, 0o755) } catch (error) { /* helper retries chmod */ }
+  const logPath = path.join(UPDATES_DIR, 'upgrade.log')
+  const appImage = process.env.APPIMAGE ? path.resolve(process.env.APPIMAGE) : ''
+  let script = `#!/bin/bash
+LOG=${shQuote(logPath)}
+log(){ printf '[%s] %s\\n' "$(date -Iseconds)" "$*" >> "$LOG"; }
+PID=${process.pid}
+for i in $(seq 1 160); do
+  if ! kill -0 "$PID" 2>/dev/null; then break; fi
+  sleep 0.25
+done
+SRC=${shQuote(filePath)}
+chmod +x "$SRC" 2>/dev/null || true
+`
+  if (appImage) {
+    script += `DEST=${shQuote(appImage)}
+BACKUP="\${DEST}.bak-${version}-$(date +%Y%m%d%H%M%S)"
+TMP="\${DEST}.new-$$"
+log "linux upgrade: replacing $DEST (backup $BACKUP)"
+if cp "$SRC" "$TMP" && chmod +x "$TMP"; then
+  if mv "$DEST" "$BACKUP"; then
+    if mv "$TMP" "$DEST"; then
+      log "linux upgrade: installed and launching $DEST"
+      nohup "$DEST" >/dev/null 2>&1 &
+    else
+      log "linux upgrade: replace failed, restoring backup"
+      mv "$BACKUP" "$DEST"
+      nohup "$DEST" >/dev/null 2>&1 &
+    fi
+  else
+    log "linux upgrade: backup rename failed, launching downloaded AppImage $SRC"
+    rm -f "$TMP"
+    nohup "$SRC" >/dev/null 2>&1 &
+  fi
+else
+  log "linux upgrade: copy failed, launching downloaded AppImage $SRC"
+  rm -f "$TMP"
+  nohup "$SRC" >/dev/null 2>&1 &
+fi
+`
+  } else {
+    script += `log "linux upgrade: no APPIMAGE env, launching downloaded AppImage $SRC"
+nohup "$SRC" >/dev/null 2>&1 &
+`
+  }
+  const helper = spawn('/bin/bash', ['-c', script], { detached: true, stdio: 'ignore' })
+  helper.unref()
+  return Boolean(appImage)
+}
+
+function currentMacBundlePath() {
+  try {
+    const parts = path.resolve(app.getPath('exe')).split(path.sep)
+    const index = parts.findIndex(part => part.endsWith('.app'))
+    if (index < 0) return ''
+    return parts.slice(0, index + 1).join(path.sep) || path.sep
+  } catch (error) {
+    return ''
+  }
+}
+
+async function scheduleMacUpgrade(filePath, version) {
+  ensureUpdatesDir()
+  const bundlePath = currentMacBundlePath()
+  const blockedPath = !bundlePath || bundlePath.includes('/AppTranslocation/') || bundlePath.startsWith('/Volumes/')
+  let writable = false
+  if (!blockedPath) {
+    try {
+      await fsp.access(path.dirname(bundlePath), fs.constants.W_OK)
+      writable = true
+    } catch (error) { writable = false }
+  }
+  if (!writable) {
+    return {
+      needsManual: true,
+      message: `已下载 macOS 更新包：请解压 zip 后将 TV Atlas.app 替换到 Applications。文件：${filePath}`
+    }
+  }
+  const logPath = path.join(UPDATES_DIR, 'upgrade.log')
+  const script = `#!/bin/bash
+LOG=${shQuote(logPath)}
+log(){ printf '[%s] %s\\n' "$(date -Iseconds)" "$*" >> "$LOG"; }
+PID=${process.pid}
+for i in $(seq 1 160); do
+  if ! kill -0 "$PID" 2>/dev/null; then break; fi
+  sleep 0.25
+done
+ZIP=${shQuote(filePath)}
+DEST=${shQuote(bundlePath)}
+WORK="\${DEST}.update-$$"
+BACKUP="\${DEST}.bak-${version}-$(date +%Y%m%d%H%M%S)"
+log "mac upgrade: preparing $DEST from $ZIP"
+mkdir -p "$WORK"
+if ditto -x -k "$ZIP" "$WORK"; then
+  APP=$(find "$WORK" -maxdepth 2 -name '*.app' -type d | head -1)
+  if [ -n "$APP" ]; then
+    if mv "$DEST" "$BACKUP"; then
+      if mv "$APP" "$DEST"; then
+        xattr -dr com.apple.quarantine "$DEST" >/dev/null 2>&1 || true
+        log "mac upgrade: installed, opening $DEST"
+        open -n "$DEST"
+      else
+        log "mac upgrade: replace failed, restoring backup"
+        mv "$BACKUP" "$DEST"
+        open -n "$DEST"
+      fi
+    else
+      log "mac upgrade: could not move old app to backup"
+    fi
+  else
+    log "mac upgrade: no .app bundle found in zip"
+  fi
+else
+  log "mac upgrade: ditto extraction failed"
+fi
+rm -rf "$WORK"
+`
+  const helper = spawn('/bin/bash', ['-c', script], { detached: true, stdio: 'ignore' })
+  helper.unref()
+  return { needsManual: false, mode: 'replace-mac-bundle' }
+}
+
+async function prepareUpdateInstall(filePath, version) {
+  await fsp.mkdir(UPDATES_DIR, { recursive: true })
+  const stat = await fsp.stat(filePath)
+  if (!stat.isFile() || stat.size <= 0) throw new Error('更新包文件不完整')
+  if (process.platform === 'win32') {
+    scheduleWindowsUpgrade(filePath)
+    return { needsManual: false, mode: 'launch-portable' }
+  }
+  if (process.platform === 'linux') {
+    const replaced = await scheduleLinuxUpgrade(filePath, version)
+    return { needsManual: false, mode: replaced ? 'replace-appimage' : 'launch-appimage' }
+  }
+  if (process.platform === 'darwin') return scheduleMacUpgrade(filePath, version)
+  return { needsManual: true, message: `当前系统不支持应用内自动安装，请手动运行：${filePath}` }
+}
+
+async function runUpdateInstall() {
+  if (updateInstallPromise) return updateInstallPromise
+  if (['downloading', 'installing', 'restarting'].includes(updateState.phase)) {
+    return { ok: false, error: '升级正在进行中', state: updateSnapshot() }
+  }
+  updateInstallPromise = (async () => {
+    try {
+      if (!pendingUpdate || !pendingUpdate.updateAvailable || !pendingUpdate.asset) {
+        await runUpdateCheck()
+      }
+      if (!pendingUpdate || !pendingUpdate.updateAvailable) {
+        return { ok: false, error: updateState.error || '当前已是最新版本', state: updateSnapshot() }
+      }
+      if (!pendingUpdate.asset) {
+        return { ok: false, error: updateState.error || '未找到当前系统对应的安装包', state: updateSnapshot() }
+      }
+      const asset = pendingUpdate.asset
+      const version = pendingUpdate.latestVersion
+      setUpdateState({
+        phase: 'downloading',
+        received: 0,
+        total: Number(asset.size) || 0,
+        percent: 0,
+        message: `正在下载 ${asset.name}…`,
+        error: '',
+        filePath: ''
+      })
+      const downloaded = await updater.downloadAsset({
+        asset,
+        destDir: ensureUpdatesDir(),
+        expectedDigest: asset.digest || null,
+        onProgress: progress => {
+          const percent = progress.percent === null || progress.percent === undefined ? null : progress.percent
+          const total = progress.total || updateState.total || 0
+          const message = percent === null
+            ? `正在下载 ${asset.name}… ${formatUpdateBytes(progress.received)}`
+            : `正在下载 ${asset.name}… ${percent}% (${formatUpdateBytes(progress.received)} / ${formatUpdateBytes(total)})`
+          setUpdateState({
+            received: progress.received,
+            total,
+            percent: percent === null ? 0 : percent,
+            message
+          })
+        }
+      })
+      setUpdateState({
+        phase: 'installing',
+        received: downloaded.bytes,
+        total: downloaded.bytes,
+        percent: 100,
+        filePath: downloaded.filePath,
+        message: '下载完成，正在校验并准备安装…'
+      })
+      const installResult = await prepareUpdateInstall(downloaded.filePath, version)
+      if (installResult.needsManual) {
+        const message = installResult.message || '更新包已下载，请手动完成安装。'
+        setUpdateState({ phase: 'manual', message, filePath: downloaded.filePath, error: '' })
+        try { shell.showItemInFolder(downloaded.filePath) } catch (error) { /* ignore */ }
+        return { ok: true, installed: false, needsManual: true, filePath: downloaded.filePath, message, state: updateSnapshot() }
+      }
+      const modeMessage = installResult.mode === 'replace-appimage'
+        ? '已调度升级：应用退出后将替换当前 AppImage（旧版保留为 .bak 备份）并重新启动…'
+        : (installResult.mode === 'replace-mac-bundle'
+            ? '已调度升级：应用退出后将替换当前应用并重新打开…'
+            : '已调度升级：应用退出后将启动新版便携程序…')
+      setUpdateState({ phase: 'restarting', message: modeMessage, filePath: downloaded.filePath, percent: 100, error: '' })
+      setTimeout(() => {
+        quitting = true
+        app.quit()
+      }, 900)
+      return {
+        ok: true,
+        installed: true,
+        restarting: true,
+        mode: installResult.mode,
+        filePath: downloaded.filePath,
+        message: modeMessage,
+        state: updateSnapshot()
+      }
+    } catch (error) {
+      const message = String((error && error.message) || error).slice(0, 400)
+      setUpdateState({ phase: 'error', message: '升级失败', error: message })
+      return { ok: false, error: message, state: updateSnapshot() }
+    } finally {
+      updateInstallPromise = null
+    }
+  })()
+  return updateInstallPromise
 }
 
 // ---------------------------------------------------------------------------
@@ -841,6 +1237,27 @@ ipcMain.handle('window:toggle-maximize', () => {
 ipcMain.handle('window:is-maximized', () => Boolean(win && win.isMaximized()))
 ipcMain.handle('theme:get', () => isDarkTheme())
 ipcMain.handle('app:version', () => app.getVersion())
+ipcMain.handle('update:get-state', () => updateSnapshot())
+ipcMain.handle('update:check', () => runUpdateCheck())
+ipcMain.handle('update:install', () => runUpdateInstall())
+ipcMain.handle('update:open-release', async () => {
+  const candidate = String(updateState.releaseUrl || '')
+  const url = /^https:\/\/github\.com\/fuermos\/tv-atlas-extended\/releases(?:\/|$)/.test(candidate)
+    ? candidate
+    : updater.RELEASES_PAGE_URL
+  await shell.openExternal(url)
+  return true
+})
+ipcMain.handle('update:show-downloaded', () => {
+  const filePath = updateState.filePath
+  if (!filePath) return false
+  const resolved = path.resolve(filePath)
+  const updatesRoot = path.resolve(UPDATES_DIR) + path.sep
+  if (!resolved.startsWith(updatesRoot)) return false
+  if (!fs.existsSync(resolved)) return false
+  shell.showItemInFolder(resolved)
+  return true
+})
 ipcMain.handle('youtube:auth-status', () => youtubeAuthStatus())
 ipcMain.handle('youtube:login', () => openYouTubeLogin())
 
@@ -962,6 +1379,13 @@ if (!gotLock) {
           label: 'TV Atlas',
           submenu: [
             { role: 'about' },
+            {
+              label: 'Check for Updates…',
+              click: () => {
+                showWindow()
+                sendToRenderer('update-open', { check: true })
+              }
+            },
             { type: 'separator' },
             { role: 'hide' },
             { role: 'hideOthers' },
