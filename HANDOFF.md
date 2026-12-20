@@ -1,13 +1,54 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-19（1.2.9 已完成并发布：默认翻译模型从 qwen3-4b-instruct-2507 改为 hy-mt2-1.8b；58/58 单测；默认配置真实 LM Studio 翻译冒烟通过；Windows 便携包干净 profile 探针确认默认模型与设置弹窗输入框均为 hy-mt2-1.8b）
+最后更新：2026-12-20（1.2.10 已实现并构建验证，待提交发布：默认翻译模型切换 Hy-MT3 via LM Studio，默认地址改为 192.168.0.3；官方 prompt/采样参数 p2；字幕会话延迟指标、历史记录导出与独立置顶悬浮窗）
 
 ## 0. 每轮迭代约定（必须执行）
 
 - 每轮改动**先更新本文件**（记录本轮目标、范围、状态），再改代码/测试。
 - 每轮结束必须同步更新：`HANDOFF.md`、`README.md`、`docs/wiki/` 对应架构/演进/测试文档、新增 `docs/wiki/releases/v<版本>.md`，并在 `docs/wiki/05-iteration-log.md` 追加一条本轮迭代记录（目标、改动、测试、产物、遗留）。
 - 旧版本产物与旧 Release 不覆盖、不删除；新版本使用新的 `release-x.y.z/` 目录与新的 artifactName。
-- 文档与提交中不得出现个人 API Key、内网翻译地址、Gitea 凭据或带个人配置的 `state.json`。
+- 文档与提交中不得出现个人 API Key、Gitea 凭据或带个人配置的 `state.json`；局域网翻译默认地址仅按用户明确要求记录（1.2.10 起为 `192.168.0.3:1234/v1`）。
+
+### 本轮迭代：1.2.10（Hy-MT3 via LM Studio + 官方翻译调用参数 + 字幕体验增强）— 已实现并构建验证，待发布
+
+- 需求与背景：
+  - 用户要求下一轮使用 LM Studio 中的 `hy-mt3-1.8b`，与上一轮 GitHub 调研推荐的改进一起做；明确“mt3 先用 lm studio 的，做到一起，使用方不一定有显卡能跑”，即**不内置 llama.cpp / GGUF 权重**，仍通过 OpenAI 兼容 HTTP 接口调用。
+  - 用户明确模型地址要指向 `192.168.0.3`，不要用 `127.0.0.1`；已确认 LM Studio `http://192.168.0.3:1234/v1/models` 返回 `hy-mt3-1.8b`、`hy-mt2-1.8b`、`qwen/qwen3-4b-2507` 等，`hy-mt3-1.8b` 已加载。
+  - 1.2.9 基线：HEAD `c9df4a0`，默认模型 `hy-mt2-1.8b`，默认地址 `http://127.0.0.1:1234/v1`，system prompt + temp 0 + max_tokens 140/180，58/58 单测通过，Release v1.2.9 已发布。
+- 本轮范围（1.2.10）：
+  1. **默认模型/地址**：`DEFAULT_SUBTITLE_CONFIG.model -> 'hy-mt3-1.8b'`，`baseUrl -> 'http://192.168.0.3:1234/v1'`；`sanitizeSubtitleConfig` 将旧默认 loopback（`127.0.0.1`/`localhost` 的 LM Studio `:1234/v1`）迁移到新默认地址，其他自定义地址与已保存模型保持不覆盖。
+  2. **翻译调用 p2**：改走 Hy-MT3 官方推荐的短单轮指令（无 system prompt），采样参数 `temperature 0.7 / top_p 0.6 / top_k 20 / repetition_penalty 1.05`，`max_tokens` 按原文长度动态限制在 128–512；术语表占位符存在时追加“原样保留 ⟦G1⟧ 等占位符”指令；`TRANSLATION_PROMPT_VERSION` 升到 2（缓存 key 变 `p2`，旧 p1 自动失效，不删旧缓存文件）。
+  3. **字幕体验**：设置弹窗增加本次会话延迟指标（首字幕/首译文/已翻译句数）；保留会话语义完整的历史字幕记录并支持导出 TXT/CSV/SRT（保存对话框由用户触发）；新增独立置顶透明悬浮字幕窗（默认关闭，可拖拽/调字号/透明度，显示最近字幕，不依赖主窗口可见）。
+  4. **文档/版本/发布**：版本 1.2.10，Windows 便携包构建与干净 profile 探针，更新 HANDOFF/README/wiki/release 文档，提交推送 GitHub 并发布 Release v1.2.10（旧 Release/产物保留）。
+- Prompt/参数 A/B（LM Studio `192.168.0.3:1234/v1`，stream=true，10 条多语测试句）：
+  - `hy-mt3-1.8b`：current system+temp0 avgFirst 107ms / avgTotal 227ms；official_t0 93/215；**official_params 51/198**；official_ctx_params 65/273；official_ctx_embed 122/417。
+  - `hy-mt2-1.8b`：current 235/370；official_t0 184/423；**official_params 86/387**；official_ctx_params 220/406；official_ctx_embed 156/482。
+  - 质量观察：Hy-MT3 在日/韩/英长句更简洁准确（如“政府今日宣布，新政策将于下个月生效，影响全国数百万家庭。”）；官方短指令+官方采样首 token 最快；占位符测试所有变体均保留 `⟦G1⟧`/`⟦G2⟧`；上下文消息变体增加延迟且本轮用例无质量收益，因此 1.2.10 先采用纯单轮官方 prompt，上下文仅保留给后续按需评估。注：LM Studio 流式首个 chunk 有约 25–40ms/400ms 级调度抖动，以上为单轮样本，后续用真实字幕 e2e 做最终验证。
+- 落地改动：
+  1. `subtitle.js`：
+     - `DEFAULT_SUBTITLE_CONFIG.baseUrl` → `'http://192.168.0.3:1234/v1'`，`model` → `'hy-mt3-1.8b'`；新增 `isLegacyLoopbackLmStudioUrl`，`sanitizeSubtitleConfig` 把旧默认 `127.0.0.1`/`localhost`/`[::1]` 的 `:1234/v1` 迁移到新默认，其他自定义地址/模型保留；新增 `overlayEnabled:false` / `overlayFontSize:24` / `overlayOpacity:0.85` 校验。
+     - `TRANSLATION_PROMPT_VERSION` 1→**2**；`buildTranslationBody` 改为 Hy-MT3 官方单轮 user 指令（无 system prompt，不附带上一句上下文消息），采样参数 `temperature 0.7 / top_p 0.6 / top_k 20 / repetition_penalty 1.05`，`max_tokens` 动态 `clamp(128, 512, len*2 + stream?48:64)`；含术语表占位符 `⟦Gn⟧` 时使用带“原样保留占位符”说明的指令。缓存 key 变 `v3|zh-Hans|p2|...`，旧 p1 行不再被新 key 命中（不删除旧库，按 TTL/LRU 自然淘汰）。
+  2. 新增 `subtitle-export.js`（纯函数）：导出字幕记录为 TXT、CSV（UTF-8 BOM，供 Excel）或 SRT（按本会话毫秒时间，重叠自动裁剪），过滤 discard/纯音乐/空行，限制单条长度与总数；新增 `tests/subtitle-export.test.js` 4 条单测。
+  3. `main.js` / `preload.js`：
+     - 独立悬浮字幕窗：透明无边框 `BrowserWindow`、`alwaysOnTop`（`showInactive` 不抢焦点）、`skipTaskbar`、可拖拽/调整大小、位置尺寸存 `state.settings.overlayBounds`；新 IPC `subtitle:overlay-sync`（渲染层→主进程→悬浮窗）、`subtitle:overlay-state`、`overlay:update` 事件；开关跟随 `subtitleConfig.overlayEnabled`，退出时销毁；加载 `renderer/overlay.html`。
+     - 导出 IPC `subtitle:export-history`：用户点击导出后弹系统保存对话框（默认文件名 `tv-atlas-subtitles-<时间戳>.<fmt>`，UTF-8 写入）；无记录时返回错误不弹窗。
+  4. `renderer/app.js`、`renderer/index.html`、`renderer/styles.css`、新增 `renderer/overlay.html` + `renderer/overlay.js`：
+     - 设置弹窗：模型输入框加 datalist（`hy-mt3-1.8b` / `hy-mt2-1.8b`）；新增独立悬浮窗开关、字号（14–40，显示 px）、透明度（30–100%，存 0.3–1）、会话延迟状态行（首字幕/首译文/已记录句数）、导出格式下拉（CSV/SRT/TXT）与导出按钮；Redis 占位符改为 `redis://host:6379/0`，不再显示 127.0.0.1。
+     - 会话指标：开始采集成功时置 `startedAt`，首个原文/译文到达记录相对耗时；字幕历史跨行保留（最多 2000 条，停止后保留供导出，新会话开始清空）；`subtitle-result` final 记录起止毫秒与原文/译文，discard 同步移除。
+     - 悬浮窗同步：`updateSubtitleUI` 节流 30ms 推送最近 2 行与可见状态；overlay 页展示最新行原文（可选）+大号译文、pending“翻译中…”、音乐行与错误色，支持字号/透明度/仅显示当前活动的配置，拖动区域为整卡。
+     - 调试对象 `window.__tvAtlasDebug.subtitleState()` 增加 `latency`、`historyCount`、`overlayPayload`；暴露 `exportSubtitleHistory`。
+  5. `package.json` / `package-lock.json`：版本 1.2.10，三平台 artifactName 更新为 `TV-Atlas-1.2.10-*`，`build.files` 加入 `subtitle-export.js`；`.gitignore` 增加 `release-1.2.10/`。
+- 验证（2026-12-20）：
+  - 单测：`node --test tests/music-classification.test.js tests/translation-scheduling.test.js tests/translation-cache-store.test.js tests/translation-dictionary.test.js tests/smart-turn.test.js tests/subtitle-export.test.js` → **63/63 PASS**（新增默认模型/地址迁移/官方 prompt 参数/占位符指令/悬浮窗配置/导出 4 条）。
+  - 默认配置真实 LM Studio 冒烟：`testTranslation(DEFAULT_SUBTITLE_CONFIG)` → `{"ok":true,"ms":210,"translation":"大家好，欢迎来到直播。","model":"hy-mt3-1.8b"}`。
+  - 真实 SenseVoice + LM Studio `hy-mt3-1.8b` e2e（`192.168.0.3:1234/v1`，100ms 切片）：
+    - 韩语 `ko_live.wav`：首译文 1284ms，final 4117 / 8262 / 8331ms，requests=6，SQLite 落盘 2 条，短语包 exact 4 次；最终译文 `大家好，今天我会为大家带来一些新的消息。` / `这次消息真的是令人惊讶的内容，一起来看看吧。` / `走吧。`；翻译 final 179ms（first 73ms）。对比 1.2.8/hy-mt2 基线 final 4105/7915/8090ms，量级一致（LM Studio 调度有抖动）。
+    - 日语 `test_wavs_ja.wav`：首译文 1701ms，final 5194 / 7084ms，requests=5；最终译文 `我们中学实行盒饭制度，如果带不进去的话需要支付50日元。` / `购买店铺学校售卖的面包。`。
+    - 持久化缓存 cold/warm（同 dataDir 新建第二引擎）：cold `requests=6 sqliteEntries=2 cumulativeHits=0 hitRows=0 writes=2` → warm `requests=4 sqliteEntries=2 cumulativeHits=2 hitRows=2 diskHits=2 writes=0`，`PASS_CHECKS` 全 true；p2 key 生效。
+  - Windows 1.2.10 便携包构建：exe **427,047,082 bytes**，SHA-256 `73B3EE34EA236412C3F1BF74654D960056CFDFE542B42EEB64D048D39DF38DC6`。
+  - 干净 profile 便携 exe 探针（`release-1.2.10/verify/win-1.2.10-portable-probe.png(.log)`）：exit=0；`version=1.2.10`；`cfg.model/baseUrl` 与 `state.config` 及弹窗输入框均为 `hy-mt3-1.8b` / `http://192.168.0.3:1234/v1`，`modelDefaultOk=true`；`subtitleTest` 返回 `{ok:true, model:"hy-mt3-1.8b", ms:98, translation:"大家好，欢迎收看直播。"}`；双 ASR 与 Smart Turn ready；`overlayControlsPresent=true`、重开弹窗仍默认关闭、字号 24px/透明度 85%、导出选项 `["csv","srt","txt"]`、空记录点击导出提示“暂无可导出的字幕记录…”；`overlayCheck`: 启用后 `created=true, visible=false` → sync 两行后 `visible=true, lineCount=2, config={fontSize:24,opacity:0.85,showOriginal:true}` → 关闭后 `enabled=false, visible=false`。另用 `overlay-shot.js` 本地 Electron 渲染 `renderer/overlay.html` 预览确认两行双语显示正常（`release-1.2.10/verify/win-1.2.10-overlay-preview.png`）。
+- 未纳入本轮/后续可评估：FireRedVAD / 神经 VAD（本轮未换能量 VAD，保留 1.2.8 Smart Turn 端点）、内置 llama.cpp/本地权重（用户明确先用 LM Studio）、上一句上下文消息（本 A/B 延迟增加且样本无质量增益）、Linux/macOS 1.2.10 构建（字幕仍仅 Windows；旧 1.2.0 多平台包保留）。
+- 发布状态：待提交与发布 GitHub Release v1.2.10（旧 Release 与 `release-1.2.0`–`release-1.2.9` 目录均保留）。
 
 ### 本轮迭代：1.2.9（默认翻译模型改为 hy-mt2-1.8b）— 已完成并发布 GitHub Release v1.2.9
 

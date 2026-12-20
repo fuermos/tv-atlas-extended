@@ -153,23 +153,37 @@
 - 验证：单测 **58/58**；默认配置真实 LM Studio 冒烟 `{ok:true, model:"hy-mt2-1.8b", ms:430, translation:"大家好，欢迎观看直播。"}`；Windows 1.2.9 便携包干净 profile 探针 exit=0（`version=1.2.9`、默认配置与弹窗输入框均为 `hy-mt2-1.8b`、`subtitleTest` ok 499ms、双 ASR + Smart Turn ready）。
 - 产物：`release-1.2.9/TV-Atlas-1.2.9-win-x64.exe`（**427,040,296 bytes**，SHA-256 `482539B3E0D96167421D9C2F596B743032E8D722CA14B4043249114B0B3CE988`）；已发布 GitHub Release `v1.2.9`（发布 ID/资产 ID 见 HANDOFF 与本轮 Release 文档）；细节见 [releases/v1.2.9.md](releases/v1.2.9.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
+## 阶段十四：1.2.10 — Hy-MT3 via LM Studio、官方调用参数与字幕体验增强（已构建验证，待发布 GitHub Release v1.2.10）
+
+- 动因：用户已在 LM Studio 加载 `hy-mt3-1.8b`，要求本轮把 MT3 接入与调研改进一起做，并明确“使用方不一定有显卡能跑”以及模型地址默认用 `192.168.0.3` 而不是 `127.0.0.1`；同时继续保持对低延迟和字幕可用性的迭代（延迟可观测、历史导出、独立悬浮窗）。
+- 改动：
+  - 翻译链路：默认 `model` → **`hy-mt3-1.8b`**、`baseUrl` → **`http://192.168.0.3:1234/v1`**；新增 `isLegacyLoopbackLmStudioUrl` 只在旧 `state.json` 为 `127.0.0.1`/`localhost`/`[::1]` + `:1234/v1` 时迁移到新默认，自定义地址/模型保留；`TRANSLATION_PROMPT_VERSION` 1→2（缓存 key p1→p2），`buildTranslationBody` 改为 Hy-MT3 官方单轮指令 + `temperature 0.7 / top_p 0.6 / top_k 20 / repetition_penalty 1.05` + 动态 `max_tokens`（128–512），术语表占位符自动切换保留指令；不再发送上一句上下文。
+  - 字幕体验：新增会话延迟指标（首字幕/首译文/已记录句数）；新增字幕历史（最多 2000 条，停止后保留，新会话清空）与 TXT/CSV/SRT 导出（`subtitle-export.js` 纯函数 + `subtitle:export-history` 原生保存对话框）；新增独立置顶透明悬浮字幕窗（`renderer/overlay.html/js`，可拖拽、字号/透明度可调、位置尺寸持久化，默认关闭）。
+  - 界面：模型输入 datalist（`hy-mt3-1.8b` / `hy-mt2-1.8b`），提示文案改为局域网 LM Studio，Redis 占位符改为 `redis://host:6379/0`；新增 `tests/subtitle-export.test.js`，更新调度/缓存/overlay 断言。
+  - 版本 1.2.10，三平台 artifactName 更新，`.gitignore` 增 `release-1.2.10/`；旧版本目录与 Release 全部保留。
+- 调研与验证：
+  - LM Studio prompt/参数 A/B：hy-mt3 官方单轮+官方采样 avgFirst/avgTotal **51/198ms**（旧 current 107/227ms，加一上下文 65/273ms），hy-mt2 为 86/387ms（详情见 `02-technology-options.md` 6.6 与 `HANDOFF.md`）。
+  - 单测 **63/63**；真实 LM Studio 默认配置 `testTranslation` ok（210ms，`hy-mt3-1.8b`）；真实 SenseVoice + Hy-MT3 e2e：韩语首译文 1284ms、final 4117/8262/8331ms（requests=6，SQLite 2 条），日语首译文 1701ms、final 5194/7084ms（requests=5）；持久化缓存 cold 6 请求/2 条 → warm 4 请求/2 条磁盘命中/累计命中 2 次/0 写入，p2 key 生效。
+  - Windows 便携包：`release-1.2.10/TV-Atlas-1.2.10-win-x64.exe`（**427,047,082 bytes**，SHA-256 `73B3EE34EA236412C3F1BF74654D960056CFDFE542B42EEB64D048D39DF38DC6`）；干净 profile 探针 exit=0（`version=1.2.10`、默认值/弹窗 `hy-mt3-1.8b` + `192.168.0.3:1234/v1`、`subtitleTest` ok 98ms、双 ASR + Smart Turn ready、悬浮窗控件/开关/同步/隐藏正确、空记录导出提示与 CSV/SRT/TXT 选项）；悬浮窗离线渲染预览 `release-1.2.10/verify/win-1.2.10-overlay-preview.png`。
+- 未纳入/暂缓：内置 llama.cpp/权重（用户明确先用 LM Studio，无显卡使用方走共享服务）；FireRedVAD/神经 VAD；音源隔离；非 Windows 1.2.10 构建。细节见 [releases/v1.2.10.md](releases/v1.2.10.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+
 ## 后续路线
 
 | 优先级 | 方向 | 说明 |
 | --- | --- | --- |
-| 中 | 字幕延迟进一步优化 | 1.2.5 已实现尽早草稿预览 + 句末投机翻译，1.2.8 引入断句完整度 + Smart Turn 语义端点减少误切/长句截断；后续可评估按语言调 Smart Turn/续接上限、原生流式 Zipformer/Paraformer、部分解码并行化与草稿/最终样式区分 |
+| 中 | 字幕延迟进一步优化 | 1.2.10 已切 Hy-MT3 官方参数（首 chunk 51ms 级）并新增延迟指标；后续可评估 FireRedVAD/神经 VAD 替换能量 VAD、按语言调 Smart Turn/续接上限、原生流式 Zipformer/Paraformer、部分解码并行化 |
 | 中 | 更强模型可选档 | 调研 Rumble-2-Flash / FireRedASR2-CTC 作为句末修正或准确档（需先确认 sherpa-onnx-node 绑定支持）；翻译可试 Hy-MT2-7B 以质量优先；完整分句翻译已在 1.2.3 实现 |
-| 中 | 本地翻译模型选项 | 支持 llama.cpp / LM Studio 本地小模型，免外部翻译接口（参考 LiveTranslate）；1.2.2/1.2.3 已针对本机 LM Studio + hy-mt2 优化调度 |
-| 中 | 发布与多平台 | 1.2.2 已发布 GitHub Release；1.2.3/1.2.4 验收后决定是否创建 Release 并上传本地测试包，按需补齐 Linux/macOS 构建（字幕仍仅 Windows） |
+| 中 | 本地翻译模型选项 | 1.2.10 已默认接入 LM Studio 服务端 `hy-mt3-1.8b`（不要求使用方有显卡），仍兼容 Ollama/vLLM/云端 OpenAI 接口；内置 llama.cpp 与权重分发因包体与显卡要求暂缓 |
+| 中 | 发布与多平台 | 1.2.2–1.2.9 已陆续发布 GitHub Release；1.2.10 构建验证完成后按流程发布；Linux/macOS 字幕管线尚未纳入 1.2.x Windows 迭代 |
 | 中 | 多平台字幕 | Linux（PipeWire/PulseAudio monitor）与 macOS（ScreenCaptureKit/BlackHole）音频采集与模型分发 |
 | 低 | HLS 预播放缓存 | 仅针对自有 HLS 播放器的可选延迟 1–2s 预翻译模式 |
 | 低 | 翻译缓存增强 | 1.2.4 完成 SQLite 默认 + 内存 LRU + 可选 Redis、命中统计与清空；1.2.6 完成内置短语包 + 术语表 + 短句近似匹配；1.2.7 内置短语包扩充到 825 条；1.2.8 修复统计并完成 v3 key/草稿与碎片不落盘/单飞/v2 读透迁移；后续可评估命中统计导出、短语包在线更新、按频道维度清理（语义向量匹配暂不采用以免误命中） |
-| 低 | 字幕导出 / 双语切换 | SRT 导出、仅中文/仅原文模式、字号/位置可调 |
+| 低 | 字幕导出 / 悬浮窗 | 1.2.10 已完成字幕历史 TXT/CSV/SRT 导出、会话延迟指标、独立置顶悬浮窗（字号/透明度/位置持久化）与仅当前活动显示；后续可评估导出样式定制、仅中文/仅原文模式、按频道归档 |
 
-> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）、1.2.4（类 Redis 持久化 KV 翻译缓存）、1.2.5（草稿预览 + 句末投机翻译）为 Windows x64 本地测试构建；1.2.6（内置短语包 + 术语表）、1.2.7（内置短语包扩充到 825 条）、1.2.8（缓存治理 + 语义断句）、1.2.9（默认模型 `hy-mt2-1.8b`）已发布 GitHub Release `v1.2.6`、`v1.2.7`、`v1.2.8`、`v1.2.9`，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md)、[releases/v1.2.5.md](releases/v1.2.5.md)、[releases/v1.2.6.md](releases/v1.2.6.md)、[releases/v1.2.7.md](releases/v1.2.7.md)、[releases/v1.2.8.md](releases/v1.2.8.md)、[releases/v1.2.9.md](releases/v1.2.9.md) 与 [05-iteration-log.md](05-iteration-log.md)。
+> Linux/macOS 1.2.0 构建已在 2026-12-18 完成（Docker `node:20-slim` 交叉构建，产物见 [releases/v1.2.0.md](releases/v1.2.0.md)）。1.2.2 已发布 GitHub Release `v1.2.2`；1.2.1（纯音乐识别）、1.2.3（完整分句 + 提前收句 + 翻译缓存）、1.2.4（类 Redis 持久化 KV 翻译缓存）、1.2.5（草稿预览 + 句末投机翻译）为 Windows x64 本地测试构建；1.2.6（内置短语包 + 术语表）、1.2.7（内置短语包扩充到 825 条）、1.2.8（缓存治理 + 语义断句）、1.2.9（默认模型 `hy-mt2-1.8b`）已发布 GitHub Release `v1.2.6`、`v1.2.7`、`v1.2.8`、`v1.2.9`；1.2.10（Hy-MT3 via LM Studio + 官方参数 + 字幕导出/悬浮窗）已构建验证、待发布 Release，见 [releases/v1.2.1.md](releases/v1.2.1.md)、[releases/v1.2.2.md](releases/v1.2.2.md)、[releases/v1.2.3.md](releases/v1.2.3.md)、[releases/v1.2.4.md](releases/v1.2.4.md)、[releases/v1.2.5.md](releases/v1.2.5.md)、[releases/v1.2.6.md](releases/v1.2.6.md)、[releases/v1.2.7.md](releases/v1.2.7.md)、[releases/v1.2.8.md](releases/v1.2.8.md)、[releases/v1.2.9.md](releases/v1.2.9.md)、[releases/v1.2.10.md](releases/v1.2.10.md) 与 [05-iteration-log.md](05-iteration-log.md)。
 
 ## 版本兼容与数据
 
 - 1.1.3 及更早的产物保留在本机 `dist/`、`release-dist/`，未经用户确认不删除、不覆盖；发布新版本只用新文件名。
-- 配置文件中的旧字幕配置会被 `sanitizeSubtitleConfig` 自动补齐 `engine: 'auto'`、1.2.4 新增 `cacheBackend: 'sqlite'` 与 `redisUrl: ''`、1.2.5 新增 `previewMode: 'early'`，无需手动迁移；旧版无持久化缓存文件，首次启动 1.2.4+ 自动创建 `translation-cache.sqlite`（或选“仅内存”不落盘）。
+- 配置文件中的旧字幕配置会被 `sanitizeSubtitleConfig` 自动补齐 `engine: 'auto'`、1.2.4 新增 `cacheBackend: 'sqlite'` 与 `redisUrl: ''`、1.2.5 新增 `previewMode: 'early'`、1.2.10 新增 `overlayEnabled: false` / `overlayFontSize: 24` / `overlayOpacity: 0.85`，并把旧默认 `127.0.0.1`/`localhost`/`[::1]` 的 `:1234/v1` 地址迁移到 `http://192.168.0.3:1234/v1`、缺省模型补 `hy-mt3-1.8b`，无需手动迁移；旧版无持久化缓存文件，首次启动 1.2.4+ 自动创建 `translation-cache.sqlite`（或选“仅内存”不落盘）；悬浮窗位置尺寸存于 `state.settings.overlayBounds`。
 - 两个模型均不提交 Git；构建前运行 `npm run model:fetch`。

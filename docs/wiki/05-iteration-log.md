@@ -19,6 +19,54 @@
 | 1.2.7 | 2026-12-18 | 扩充内置短语包覆盖更多高频场景 | `dictionary/phrases.jsonl` 155→825 条（ja 327 / ko 244 / en 254，新增 670 条：寒暄/客套/致谢道歉/指令回应/日常问答/新闻播报/天气灾害/YouTube 订阅点赞结束语/广告衔接/体育娱乐）；`FUZZY_MAX_CANDIDATES` 240→600；工具头注释通用化；新增扩充包抽样单测 | 单测 47/47；校验 825 条 0 重复 0 非法；真实 SenseVoice+hy-mt2 新音频日/韩/英最终句全部短语包精确命中（英文 0 请求，日/韩少量草稿预览请求）；便携探针 `version=1.2.7`、`phrases=825`、`fuzzyCandidates=824`、复选框默认勾选 | 已发布 GitHub Release `v1.2.7`（release id `487998884`，tag 指向 `54c5981`，资产 id `901423886`，418,796,562 bytes，`release-1.2.7/` 本地保留）；见 [releases/v1.2.7.md](releases/v1.2.7.md) |
 | 1.2.8 | 2026-12-19 | 缓存统计修复与缓存治理；音频断句完整度；Smart Turn v3.2 语义端点 | `getCacheStats` async await 修复恒 0；SQLite 累计命中/命中条目；key v3（NFKC + 术语表哈希）与 v2 读透迁移；草稿 `memoryOnly`、归一化 <4 字不落盘、同 key 单飞；断句完整度 + 自适应静音 280/600/900ms + 软上限 3.4s 延至 5.2s + pending timer 修复；Smart Turn v3.2 int8（220ms 预算，失败回退文本规则）；BSD-2 许可入库随包；弹窗 2 秒刷新 | 单测 57/57；音乐/语音集成 7/7；Smart Turn 真实 wav 概率探针；真实 e2e 日/英 final 全短语包 exact、韩 4105/7915/8090ms（短尾 `silence_turn` 0.99）；双会话缓存 warm 4 请求/2 磁盘命中/累计 2 命中/0 写入；v2 旧缓存迁移 e2e 命中旧译文并写 v3；便携探针 `version=1.2.8`、双引擎 + Smart Turn ready、缓存状态文案更新 | 已发布 GitHub Release `v1.2.8`（427,040,301 bytes，SHA-256 `7A8B6E5C...818E70`，`release-1.2.8/` 本地保留）；旧 1.2.0–1.2.7 产物与 Release 不动；见 [releases/v1.2.8.md](releases/v1.2.8.md) |
 | 1.2.9 | 2026-12-19 | 默认翻译模型改为 `hy-mt2-1.8b` | `DEFAULT_SUBTITLE_CONFIG.model` `qwen3-4b-instruct-2507` → `hy-mt2-1.8b`；缺省/空白模型名补新默认、已保存模型名保留；新增默认模型单测；版本号/artifactName/README/wiki 同步；旧 1.2.0–1.2.8 保留 | 单测 58/58；默认配置真实 LM Studio 冒烟 `{ok:true, model:"hy-mt2-1.8b", ms:430}`；1.2.9 便携包干净 profile 探针 `version=1.2.9`、`cfg.model`/`state.config.model`/弹窗输入框均 `hy-mt2-1.8b`、`subtitleTest` ok 499ms、双 ASR + Smart Turn ready | 已发布 GitHub Release `v1.2.9`（release id `489139880`，tag `316105a`，asset id `906233872`，Windows x64 便携包 427,040,296 bytes，SHA-256 `482539B3...3CE988`，`release-1.2.9/` 本地保留）；未构建 Linux/macOS 1.2.9；见 [releases/v1.2.9.md](releases/v1.2.9.md) |
+| 1.2.10 | 2026-12-20 | 接入 LM Studio `hy-mt3-1.8b`（默认 `192.168.0.3:1234/v1`）并落地上轮调研改进；字幕延迟可观测/历史导出/独立悬浮窗 | 默认模型/地址切换 + 旧 loopback 迁移；Hy-MT3 官方单轮 prompt + 采样参数（A/B avgFirst/Total 51/198ms）、p2 缓存 key；会话延迟指标、会话字幕历史与 TXT/CSV/SRT 导出（`subtitle-export.js`）；独立置顶透明悬浮窗（可拖拽/字号/透明度/位置持久化，默认关闭） | 单测 63/63；真实 LM Studio + SenseVoice 韩/日 e2e；持久化缓存 cold 6 请求 → warm 4 请求/2 磁盘命中/0 写入；Windows 1.2.10 便携包干净 profile 探针 exit=0（默认值、subtitleTest ok 98ms、双 ASR + Smart Turn ready、悬浮窗状态/导出空提示正常） | Windows 1.2.10 便携包 427,047,082 bytes，SHA-256 `73B3EE34...DF38DC6`；已构建验证，待发布 GitHub Release（旧产物全部保留）；见 [releases/v1.2.10.md](releases/v1.2.10.md) |
+
+## 1.2.10 详细记录（2026-12-20）
+
+### 目标与问题
+
+- 用户已在 LM Studio 加载 `hy-mt3-1.8b`，要求本轮接入并与上一轮 GitHub 调研改进一起做：“mt3 先用 lm studio 的，做到一起，使用方不一定有显卡能跑”；随后明确“模型地址要指向 192.168.0.3 不要用 127.0.0.1”。
+- 上一轮已知可改进方向：翻译首 token/延迟仍有优化空间、字幕可观测性不足（看不到首字幕/首译文延迟）、缺少会话字幕导出、字幕仅在主窗口底部小窗展示且不够适合全屏/跨频道观看。目标：一次完成默认模型/地址更新、提示词与采样参数 A/B 选优、延迟/历史导出/独立悬浮窗增强，并保持旧配置兼容与数据安全。
+
+### 调研与选型
+
+- LM Studio `192.168.0.3:1234/v1` `/v1/models` 可用模型含 `hy-mt3-1.8b`、`hy-mt2-1.8b`、`qwen/qwen3-4b-2507` 与两个 embedding 模型；不内置 llama.cpp/权重（用户明确先用 LM Studio，且使用方可能无显卡），默认走局域网共享服务，设置仍可改任意 OpenAI 兼容地址/模型。
+- Prompt/参数 A/B（`%TEMP%\tv-1210-bench\prompt-bench.js`，10 条多语测试句，`stream=true`，单轮）：
+  - hy-mt3-1.8b：current（旧 system+context/temp0）107/227ms；official_t0 93/215ms；**official_params 51/198ms（采用）**；official_ctx_params 65/273ms；official_ctx_embed 122/417ms。
+  - hy-mt2-1.8b：current 235/370ms；official_t0 184/423ms；official_params 86/387ms；official_ctx_params 220/406ms；official_ctx_embed 156/482ms。
+  - 占位符测试各变体均保留 `⟦G1⟧`/`⟦G2⟧`；LM Studio 流式首 chunk 有约 25–40ms/400ms 调度抖动，样本为方向性结论。最终采用官方单轮指令（无 system、无上一句上下文）+ `temperature 0.7 / top_p 0.6 / top_k 20 / repetition_penalty 1.05`，按长度动态 `max_tokens`（128–512），`enable_thinking:false`；提示词版本 p1→p2 隔离旧缓存。
+- 旧地址迁移取舍：只迁移旧默认 loopback（`127.0.0.1`/`localhost`/`[::1]` 且 `:1234/v1`），不覆盖用户自定义主机/端口与已保存模型名；文档按用户明确要求记录默认 `192.168.0.3:1234/v1`，不写任何个人 API Key。
+- 字幕增强取舍：延迟指标放在渲染层（贴近真实观感、不改主进程协议）；字幕历史只保存在内存（最多 2000 条，停止后保留、新会话清空、导出时由主进程弹保存对话框）不自动落盘；悬浮窗用独立透明无边框 `BrowserWindow`（`alwaysOnTop`+`showInactive`+`skipTaskbar`、整卡拖拽、位置持久化、默认关闭），而不是在主画面叠 HTML 蒙层（可跨频道/全屏/不同视频比例保持置顶）。
+
+### 落地改动
+
+| 文件 | 改动 |
+| --- | --- |
+| `subtitle.js` | 默认 `baseUrl='http://192.168.0.3:1234/v1'`、`model='hy-mt3-1.8b'`；新增 `isLegacyLoopbackLmStudioUrl` 做旧 loopback 迁移；`TRANSLATION_PROMPT_VERSION=2`（缓存 key `p2`）；`buildTranslationBody` 改官方单轮指令 + 官方采样参数 + 动态 `max_tokens` + 占位符保留指令；新增 `overlayEnabled/overlayFontSize/overlayOpacity` 配置与校验 |
+| `subtitle-export.js`（新增） | `formatSubtitleHistory(lines, format)` 输出 TXT、CSV（UTF-8 BOM，时间/语言/原文/译文）、SRT（`00:00:00,000`，重叠裁到下一句前 1ms）；过滤 discard/music/空行，限制字段与条数 |
+| `main.js`、`preload.js` | 新增悬浮窗 `overlayWin`（透明无边框、置顶、不抢焦点、跳任务栏、关闭隐藏、位置尺寸持久化到 `state.settings.overlayBounds`、退出销毁）；IPC `subtitle:overlay-sync` / `subtitle:overlay-state` / `subtitle:export-history`（系统保存对话框写 UTF-8 文件）及 `overlay:update` 事件；preload 暴露 `subtitleExportHistory/subtitleOverlaySync/subtitleOverlayGetState/onOverlayUpdate` |
+| `renderer/app.js` | 新增 `subtitleHistory`（最多 2000 条）、`subtitleSession` 延迟指标（首字幕/首译文/已记录句数）、`recordSubtitleHistory`、`scheduleOverlaySync`（约 30ms 节流最新 2 行）、`updateSubtitleLatencyUI`、`exportSubtitleHistory`；启动采集重置会话，discard 时移除历史；调试对象暴露 `exportSubtitleHistory`、`subtitleState` 增 `latency/historyCount/overlayPayload` |
+| `renderer/index.html`、`renderer/styles.css` | 模型输入加 datalist（`hy-mt3-1.8b`/`hy-mt2-1.8b`）；新增悬浮窗开关、字号 14–40、透明度 30–100、会话延迟状态、导出格式（CSV/SRT/TXT）与导出按钮；hint 改局域网 LM Studio；Redis 占位符改 `redis://host:6379/0` |
+| `renderer/overlay.html`、`renderer/overlay.js`（新增） | 独立悬浮字幕页：深色半透明卡片、最近 2 条双语字幕、可拖拽、支持字号/透明度/显示原文、`正在聆听…` 与音乐/错误样式、CSP 仅允许 self 脚本与内联样式 |
+| `tests/translation-scheduling.test.js`、`tests/translation-cache-store.test.js`、`tests/subtitle-export.test.js`（新增） | 更新默认模型/地址、loopback 迁移、overlay 校验、p2 key、官方 prompt/采样/占位符断言；新增 4 条导出格式单测 |
+| `package.json`、`package-lock.json`、`.gitignore` | 版本 1.2.10；三平台 artifactName 改 `TV-Atlas-1.2.10-*`；`build.files` 加入 `subtitle-export.js`；忽略 `release-1.2.10/` |
+| `HANDOFF.md`、`README.md`、`docs/wiki/**` | 同步 1.2.10 调研、选型、改动、验证、产物与 Release 文档（旧版本 release 文档中的历史默认值/地址不改） |
+
+### 验证摘要
+
+- 单测：`node --test tests/music-classification.test.js tests/translation-scheduling.test.js tests/translation-cache-store.test.js tests/translation-dictionary.test.js tests/smart-turn.test.js tests/subtitle-export.test.js` → **63/63 PASS**。
+- 真实 LM Studio（`192.168.0.3:1234/v1`、`hy-mt3-1.8b`）默认配置 `testTranslation` ok 210ms（`大家好，欢迎来到直播。`）；便携探针内 ok 98ms（`大家好，欢迎收看直播。`）。
+- 真实 SenseVoice + Hy-MT3 e2e（100ms 切片）：韩语 `ko_live.wav` 首译文 1284ms、final 4117/8262/8331ms、requests=6、SQLite 2 条、final 翻译 179ms；日语 `test_wavs_ja.wav` 首译文 1701ms、final 5194/7084ms、requests=5，投机复用成功。
+- 持久化缓存 cold/warm（同 dataDir 新建第二引擎）：cold 6 请求/2 条落盘/0 命中/2 写入 → warm 4 请求/2 条/磁盘命中 2/累计命中 2/0 写入，`PASS_CHECKS` 全 true（p2 key 生效）。
+- Windows 1.2.10 便携包干净 profile 探针（`release-1.2.10/verify/win-1.2.10-portable-probe.png(.log)`）：exit=0；`version=1.2.10`；默认模型/地址与弹窗输入框一致；双 ASR + Smart Turn ready；overlay 控件存在且重开默认关闭、字号 24px/透明度 85%、导出选项 `["csv","srt","txt"]`、空记录点击导出提示正确；overlayCheck 启用 created=true visible=false → sync 两行 visible=true → 关闭 enabled=false visible=false；悬浮窗离线渲染预览 `win-1.2.10-overlay-preview.png` 已目视确认。
+- 曾短暂尝试整屏截图验证悬浮窗，发现抓到用户桌面其他窗口后立即删除临时截图（未入库/未交付），改为离线渲染 + 状态断言验证。
+
+### 产物与遗留
+
+- Windows x64：`release-1.2.10/TV-Atlas-1.2.10-win-x64.exe`，**427,047,082 bytes**，SHA-256 `73B3EE34EA236412C3F1BF74654D960056CFDFE542B42EEB64D048D39DF38DC6`；`release-1.2.10/verify/` 保存探针与悬浮窗预览证据。
+- 1.2.0–1.2.9 旧产物与 GitHub Release 全部保留；未构建 Linux/macOS 1.2.10。
+- 未纳入/后续可评估：FireRedVAD/神经 VAD、音源隔离、内置 llama.cpp/权重（本轮用户明确先用 LM Studio）、上一句上下文（A/B 更慢）、悬浮窗多屏/全屏兼容性实测、导出样式定制。
+- 发布状态：已构建验证；GitHub Release v1.2.10 发布记录待回填（随后按发布流程补充 release id / asset id / tag commit）。
 
 ## 1.2.9 详细记录（2026-12-19）
 

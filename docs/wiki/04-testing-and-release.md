@@ -150,20 +150,31 @@
 - 默认配置真实 LM Studio 冒烟（不显式传模型名，直接使用 `DEFAULT_SUBTITLE_CONFIG`）：`subtitle.testTranslation()` 返回 `{"ok":true,"model":"hy-mt2-1.8b","ms":430,"translation":"大家好，欢迎观看直播。","error":""}`。
 - Windows 1.2.9 便携包干净 profile 探针（`release-1.2.9/verify/win-1.2.9-portable-probe.png(.log)`）：exit=0；`version=1.2.9`；`cfg.model="hy-mt2-1.8b"`、`state.config.model="hy-mt2-1.8b"`、弹窗 `#subtitleModel` 值 `hy-mt2-1.8b`、`modelDefaultOk=true`；`subtitleTest(cfg)` 返回 `{ok:true, model:"hy-mt2-1.8b", ms:499, translation:"大家好，欢迎观看直播。"}`；`baseUrl=http://127.0.0.1:1234/v1`、`apiKeyEmpty=true`、`engine=auto`、`previewMode=early`、`dictionaryEnabled=true`、`cacheBackend=sqlite`；双 ASR 与 Smart Turn ready；缓存状态文案与短语包 825 条正常。
 
+### 1.2.10 Hy-MT3 / 字幕体验测试结果（2026-12-20）
+
+- 单元测试：`node --test tests/music-classification.test.js tests/translation-scheduling.test.js tests/translation-cache-store.test.js tests/translation-dictionary.test.js tests/smart-turn.test.js tests/subtitle-export.test.js` → **63/63 PASS**。新增/更新断言覆盖：默认模型 `hy-mt3-1.8b` 与默认地址 `http://192.168.0.3:1234/v1`；旧 loopback `:1234/v1` 自动迁移且自定义地址/模型保留；官方单轮 prompt 无 system/上下文、采样参数、动态 `max_tokens`、占位符专用指令；p2 缓存 key 与旧 p1 隔离；overlay 配置校验（默认关闭/字号/透明度）；TXT/CSV/SRT 导出（BOM、字段、时间格式、重叠裁剪、过滤 discard/音乐）。
+- 真实 LM Studio 冒烟（`192.168.0.3:1234/v1`、默认配置、`hy-mt3-1.8b`）：`testTranslation` → `{"ok":true,"model":"hy-mt3-1.8b","ms":210,"translation":"大家好，欢迎来到直播。"}`；干净 profile 探针内 `subtitleTest` → `{"ok":true,"model":"hy-mt3-1.8b","ms":98,"translation":"大家好，欢迎收看直播。"}`。
+- 真实 SenseVoice + LM Studio `hy-mt3-1.8b` e2e（100ms 切片）：
+  - 韩语 `ko_live.wav`：首译文 1284ms（草稿字典命中），final 4117 / 8262 / 8331ms，requests=6，SQLite 2 条，短语包 exact 4 次，翻译 final 179ms；对照 1.2.8/hy-mt2 final 4105/7915/8090ms（同量级，LM Studio 调度有抖动）。
+  - 日语 `test_wavs_ja.wav`：首译文 1701ms，final 5194 / 7084ms，requests=5，投机复用正常，翻译质量正常。
+- 持久化缓存 cold/warm（同 dataDir 新建第二引擎）：cold `requests=6 sqliteEntries=2 cumulativeHits=0 hitRows=0 writes=2`；warm `requests=4 sqliteEntries=2 cumulativeHits=2 hitRows=2 diskHits=2 writes=0`；`PASS_CHECKS` 全 true，p2 key 生效、旧 p1 不干扰。
+- Windows 1.2.10 便携包干净 profile 探针（`release-1.2.10/verify/win-1.2.10-portable-probe.png(.log)`）：exit=0；`version=1.2.10`；`cfg/state.config/弹窗输入框` 均为 `hy-mt3-1.8b` + `http://192.168.0.3:1234/v1`，`modelDefaultOk=true`；`subtitleTest` ok 98ms；双 ASR 与 Smart Turn ready；缓存状态 SQLite/短语包 825 条正常；`overlayControlsPresent=true`、重开弹窗默认关闭、字号 24px、透明度 85%、导出选项 `["csv","srt","txt"]`、空记录点击导出提示“暂无可导出的字幕记录…”；`overlayCheck`：开启后 `{enabled:true,created:true,visible:false}` → sync 后 `{visible:true,lineCount:2,config:{fontSize:24,opacity:0.85,showOriginal:true}}` → 关闭后 `{enabled:false,visible:false}`。悬浮窗离线渲染预览 `release-1.2.10/verify/win-1.2.10-overlay-preview.png`（900×180，两行双语）已目视检查。
+- 构建产物：`release-1.2.10/TV-Atlas-1.2.10-win-x64.exe`，**427,047,082 bytes**，SHA-256 `73B3EE34EA236412C3F1BF74654D960056CFDFE542B42EEB64D048D39DF38DC6`。
+
 ## 3. 打包检查
 
 ```powershell
-# Windows（当前 package.json 版本 1.2.9）
+# Windows（当前 package.json 版本 1.2.10）
 npm run dist
-# 产物：dist\TV-Atlas-1.2.9-win-x64.exe
+# 产物：dist\TV-Atlas-1.2.10-win-x64.exe
 # 保留旧版时指定独立输出目录：
-npx electron-builder --win portable --x64 --config.directories.output=release-1.2.9
+npx electron-builder --win portable --x64 --config.directories.output=release-1.2.10
 ```
 
 - `extraResources`：`sensevoice/models/sense-voice` → `resources/sensevoice/models/sense-voice`；`whisper/models` → `resources/whisper/models`；`smart-turn/models` → `resources/smart-turn/models`（1.2.8 新增）。
-- `asarUnpack`：两个 worker 脚本 + `node_modules/**`（含 `sherpa-onnx-node`、`sherpa-onnx-win-x64`、`onnxruntime-node`、`ioredis`）；`build.files` 包含 `translation-cache-store.js`（1.2.4）、`smart-turn.js`（1.2.8）。
-- 检查 `win-unpacked/resources` 下模型（含 `smart-turn/models/LICENSE`）与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes；1.2.4 为 418,778,011 bytes；1.2.5 为 418,780,247 bytes（SHA-256 `2A43EDDE8D67DFFCE6DE9E2220FDF8D364498EC2BF1DCA1F3C94E37C21547003`）；1.2.6 为 418,788,471 bytes（SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`）；1.2.7 为 418,796,562 bytes（SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`）；1.2.8 为 **427,040,301 bytes**（SHA-256 `7A8B6E5C65EFA942259AF557B878DACFABF8306F16DA8D27F7AD801181818E70`，增量约 8.2MB 主要为 Smart Turn int8 模型与 onnxruntime-node win32 运行时）；1.2.9 为 **427,040,296 bytes**（SHA-256 `482539B3E0D96167421D9C2F596B743032E8D722CA14B4043249114B0B3CE988`，仅默认模型与版本元数据变化，体积基本一致）。
-- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/`、`release-1.2.2/`、`release-1.2.3/`、`release-1.2.4/`、`release-1.2.5/`、`release-1.2.6/`、`release-1.2.7/`、`release-1.2.8/` **不要删除或覆盖**；1.2.9 输出到 `release-1.2.9/`（已加入 `.gitignore`）。
+- `asarUnpack`：两个 worker 脚本 + `node_modules/**`（含 `sherpa-onnx-node`、`sherpa-onnx-win-x64`、`onnxruntime-node`、`ioredis`）；`build.files` 包含 `translation-cache-store.js`（1.2.4）、`smart-turn.js`（1.2.8）、`subtitle-export.js`（1.2.10）。
+- 检查 `win-unpacked/resources` 下模型（含 `smart-turn/models/LICENSE`）与 `app.asar.unpacked` 文件存在；1.2.0 便携 exe 实际体积 418,616,220 bytes（约 399.2 MB，比 1.1.3 的约 249 MB 增加约 170 MB，主要为 SenseVoice int8 模型与 sherpa-onnx 原生库）；1.2.1 为 418,617,743 bytes；1.2.2 为 418,619,203 bytes；1.2.3 为 418,621,695 bytes；1.2.4 为 418,778,011 bytes；1.2.5 为 418,780,247 bytes（SHA-256 `2A43EDDE8D67DFFCE6DE9E2220FDF8D364498EC2BF1DCA1F3C94E37C21547003`）；1.2.6 为 418,788,471 bytes（SHA-256 `0AC03649E23A2BCC4CFD369C7D06A6437EF26CEA397D2AA5464E2752DC2D77E9`）；1.2.7 为 418,796,562 bytes（SHA-256 `149F6B70F05C8DA0FDA9623A44E20706780B2B9D87E4A6F2AA5F1BF6C7FD72F7`）；1.2.8 为 **427,040,301 bytes**（SHA-256 `7A8B6E5C65EFA942259AF557B878DACFABF8306F16DA8D27F7AD801181818E70`，增量约 8.2MB 主要为 Smart Turn int8 模型与 onnxruntime-node win32 运行时）；1.2.9 为 **427,040,296 bytes**（SHA-256 `482539B3E0D96167421D9C2F596B743032E8D722CA14B4043249114B0B3CE988`，仅默认模型与版本元数据变化，体积基本一致）；1.2.10 为 **427,047,082 bytes**（SHA-256 `73B3EE34EA236412C3F1BF74654D960056CFDFE542B42EEB64D048D39DF38DC6`，新增悬浮窗资源/导出模块，体积 +6.8KB）。
+- 旧版本 `dist\TV-Atlas-1.1.3-win-x64.exe`、`release-dist\` 内 1.1.3 资产、`release-1.2.0/` 四平台资产、`release-1.2.1/`、`release-1.2.2/`、`release-1.2.3/`、`release-1.2.4/`、`release-1.2.5/`、`release-1.2.6/`、`release-1.2.7/`、`release-1.2.8/`、`release-1.2.9/` **不要删除或覆盖**；1.2.10 输出到 `release-1.2.10/`（已加入 `.gitignore`）。
 
 ### Linux / macOS 交叉构建（2026-12-18 实际流程）
 

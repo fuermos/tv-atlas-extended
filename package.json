@@ -1,7 +1,7 @@
 {
   "name": "tv-atlas-win",
   "productName": "TV Atlas",
-  "version": "1.2.9",
+  "version": "1.2.10",
   "description": "Explore live TV from around the world on a rotatable globe — desktop/web port of dincercelik.tv-atlas, with low-latency Windows Chinese subtitles",
   "author": "TV Atlas port",
   "main": "main.js",
@@ -35,6 +35,7 @@
       "preload.js",
       "login-preload.js",
       "subtitle.js",
+      "subtitle-export.js",
       "smart-turn.js",
       "translation-cache-store.js",
       "translation-dictionary.js",
@@ -107,7 +108,7 @@
       ]
     },
     "portable": {
-      "artifactName": "TV-Atlas-1.2.9-win-x64.exe",
+      "artifactName": "TV-Atlas-1.2.10-win-x64.exe",
       "requestExecutionLevel": "user",
       "useZip": true
     },
@@ -126,7 +127,7 @@
       ]
     },
     "appImage": {
-      "artifactName": "TV-Atlas-1.2.9-linux-x64.AppImage",
+      "artifactName": "TV-Atlas-1.2.10-linux-x64.AppImage",
       "compression": "gzip"
     },
     "mac": {
@@ -141,7 +142,7 @@
           ]
         }
       ],
-      "artifactName": "TV-Atlas-1.2.9-mac-${arch}.zip"
+      "artifactName": "TV-Atlas-1.2.10-mac-${arch}.zip"
     }
   },
   "dependencies": {

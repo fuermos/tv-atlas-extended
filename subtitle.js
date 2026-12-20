@@ -41,7 +41,8 @@ const MIN_PERSIST_CACHE_CHARS = 4
 const SMART_TURN_TIMEOUT_MS = 220
 // Bump when the translation system prompt / output contract changes so old
 // cached translations do not silently override the new prompt's results.
-const TRANSLATION_PROMPT_VERSION = 1
+// 1.2.10: p2 = Hy-MT3 official single-turn instruction + official sampling.
+const TRANSLATION_PROMPT_VERSION = 2
 
 const REALTIME_VAD = {
   preRollFrames: 4,
@@ -70,21 +71,39 @@ const ACCURATE_VAD = {
 }
 
 const DEFAULT_SUBTITLE_CONFIG = {
-  baseUrl: 'http://127.0.0.1:1234/v1',
+  // 1.2.10: Hy-MT3 via a shared LAN LM Studio endpoint. Users without a GPU
+  // can point this at any OpenAI-compatible server; loopback old defaults are
+  // migrated below so existing installs stop calling 127.0.0.1.
+  baseUrl: 'http://192.168.0.3:1234/v1',
   apiKey: '',
-  model: 'hy-mt2-1.8b',
+  model: 'hy-mt3-1.8b',
   sourceLanguage: 'auto',
   showOriginal: true,
   engine: 'auto',
   cacheBackend: 'sqlite',
   redisUrl: '',
   previewMode: 'early',
-  dictionaryEnabled: true
+  dictionaryEnabled: true,
+  overlayEnabled: false,
+  overlayFontSize: 24,
+  overlayOpacity: 0.85
 }
 
 const ENGINE_LABELS = {
   sensevoice: 'SenseVoice int8 · 实时低延迟',
   whisper: 'Whisper base · 多语言'
+}
+
+function isLegacyLoopbackLmStudioUrl(value) {
+  try {
+    const parsed = new URL(String(value || ''))
+    const host = parsed.hostname.toLowerCase()
+    if (!(host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]')) return false
+    if (String(parsed.port || '') !== '1234') return false
+    return /^\/v1\/?$/i.test(parsed.pathname || '')
+  } catch (error) {
+    return false
+  }
 }
 
 function sanitizeSubtitleConfig(input, base) {
@@ -100,6 +119,7 @@ function sanitizeSubtitleConfig(input, base) {
     baseUrl = fallback.baseUrl
   }
   baseUrl = baseUrl.replace(/\/+$/, '').slice(0, 500)
+  if (isLegacyLoopbackLmStudioUrl(baseUrl)) baseUrl = DEFAULT_SUBTITLE_CONFIG.baseUrl
 
   const apiKey = source.apiKey !== undefined
     ? String(source.apiKey || '').trim().slice(0, 400)
@@ -142,6 +162,17 @@ function sanitizeSubtitleConfig(input, base) {
   const dictionaryEnabled = source.dictionaryEnabled !== undefined
     ? source.dictionaryEnabled !== false
     : fallback.dictionaryEnabled !== false
+  const overlayEnabled = source.overlayEnabled !== undefined
+    ? source.overlayEnabled === true
+    : fallback.overlayEnabled === true
+  const fontSizeRaw = Number(source.overlayFontSize !== undefined ? source.overlayFontSize : fallback.overlayFontSize)
+  const overlayFontSize = Number.isFinite(fontSizeRaw)
+    ? Math.max(14, Math.min(48, Math.round(fontSizeRaw)))
+    : 24
+  const opacityRaw = Number(source.overlayOpacity !== undefined ? source.overlayOpacity : fallback.overlayOpacity)
+  const overlayOpacity = Number.isFinite(opacityRaw)
+    ? Math.max(0.2, Math.min(1, opacityRaw))
+    : 0.85
 
   return {
     baseUrl,
@@ -153,7 +184,10 @@ function sanitizeSubtitleConfig(input, base) {
     cacheBackend,
     redisUrl,
     previewMode,
-    dictionaryEnabled
+    dictionaryEnabled,
+    overlayEnabled,
+    overlayFontSize,
+    overlayOpacity
   }
 }
 
@@ -260,30 +294,42 @@ function chatCompletionsUrl(baseUrl) {
   return base + '/chat/completions'
 }
 
-const TRANSLATE_SYSTEM_PROMPT = [
-  '你是电视直播的实时字幕翻译器。',
-  '把用户给出的原文翻译成自然、简短、口语化的简体中文。',
-  '如果原文只是正在说的一句话的前半部分，只翻译当前内容，不要脑补后半句。',
-  '只输出简体中文译文，不要解释，不要加引号、括号或“译文：”之类的前缀。',
-  '如果原文已经是中文，就输出通顺的简体中文原文，不要改成其他语言。',
-  '人名、地名、数字、节目名和专有名词保持准确，可以保留常见英文缩写。'
-].join('')
+// 1.2.10 Hy-MT3 official prompt: a single user instruction, no system prompt.
+// A/B on LM Studio (hy-mt3-1.8b, 10 multilingual snippets) showed this plus
+// the official sampling had the lowest first-token / total latency.
+const TRANSLATE_INSTRUCTION_PROMPT = '将以下文本翻译为简体中文，注意只需要输出翻译后的结果，不要额外解释：\n\n'
+const TRANSLATE_GLOSSARY_PROMPT = '请将以下文本翻译为简体中文，注意只需要输出翻译后的结果，不要额外解释。译文必须原样保留源文本中的 ⟦G1⟧、⟦G2⟧ 等占位符，不得遗漏、改写或翻译占位符：\n\n'
+const TRANSLATION_SAMPLING = Object.freeze({
+  temperature: 0.7,
+  top_p: 0.6,
+  top_k: 20,
+  repetition_penalty: 1.05
+})
+const GLOSSARY_PLACEHOLDER_PATTERN = /⟦G\d+⟧/
+
+function translationPromptFor(text) {
+  return (GLOSSARY_PLACEHOLDER_PATTERN.test(text) ? TRANSLATE_GLOSSARY_PROMPT : TRANSLATE_INSTRUCTION_PROMPT) + text
+}
+
+function translationMaxTokens(text, stream) {
+  // Official Hy-MT recommends up to 4096 tokens; live subtitle lines are short.
+  // Keep a safe ceiling for long lines while avoiding runaway generations.
+  const length = String(text || '').length
+  return Math.max(128, Math.min(512, Math.ceil(length * 2 + (stream ? 48 : 64))))
+}
 
 function buildTranslationBody(config, text, previousPair, stream) {
-  const messages = [{ role: 'system', content: TRANSLATE_SYSTEM_PROMPT }]
-  if (previousPair && previousPair.source && previousPair.translation) {
-    messages.push({ role: 'user', content: previousPair.source })
-    messages.push({ role: 'assistant', content: previousPair.translation })
-  }
-  messages.push({ role: 'user', content: text })
+  const value = String(text || '')
   return {
     model: config.model,
-    messages,
-    temperature: 0,
-    max_tokens: stream ? 140 : 180,
+    // 1.2.10: pure single-turn prompt (previous context messages increased
+    // latency in A/B and are kept out of the live request for now).
+    messages: [{ role: 'user', content: translationPromptFor(value) }],
+    ...TRANSLATION_SAMPLING,
+    max_tokens: translationMaxTokens(value, stream),
     stream: Boolean(stream),
-    // Harmless for non-thinking models (hy-mt2, instruct models) and prevents
-    // thinking-capable local models from spending the token budget on reasoning.
+    // Harmless for non-thinking models (hy-mt3/hy-mt2, instruct models) and
+    // prevents thinking-capable local models from spending the budget on reasoning.
     chat_template_kwargs: { enable_thinking: false }
   }
 }

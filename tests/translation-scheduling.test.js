@@ -113,25 +113,33 @@ test('countPreviewUnits counts CJK units, tokens and meaningful characters', () 
   assert.equal(jp.cjk, 8)
 })
 
-test('buildTranslationBody disables thinking and keeps streaming budget', () => {
-  const config = { model: 'hy-mt2-1.8b', baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '' }
+test('buildTranslationBody uses Hy-MT3 single-turn prompt and official sampling', () => {
+  const config = { model: 'hy-mt3-1.8b', baseUrl: 'http://192.168.0.3:1234/v1', apiKey: '' }
   const streamBody = buildTranslationBody(config, 'Hello there', null, true)
-  assert.equal(streamBody.model, 'hy-mt2-1.8b')
+  assert.equal(streamBody.model, 'hy-mt3-1.8b')
   assert.equal(streamBody.stream, true)
-  assert.equal(streamBody.max_tokens, 140)
-  assert.equal(streamBody.temperature, 0)
+  assert.equal(streamBody.max_tokens, 128)
+  assert.equal(streamBody.temperature, 0.7)
+  assert.equal(streamBody.top_p, 0.6)
+  assert.equal(streamBody.top_k, 20)
+  assert.equal(streamBody.repetition_penalty, 1.05)
   assert.deepEqual(streamBody.chat_template_kwargs, { enable_thinking: false })
-  assert.equal(streamBody.messages.length, 2)
+  assert.equal(streamBody.messages.length, 1)
+  assert.equal(streamBody.messages[0].role, 'user')
+  assert.ok(streamBody.messages[0].content.startsWith('将以下文本翻译为简体中文'))
+  assert.ok(streamBody.messages[0].content.endsWith('\n\nHello there'))
 
+  // 1.2.10 A/B: previous pair is not sent as extra turns in the pure single-turn prompt.
   const finalBody = buildTranslationBody(config, 'Good evening', { source: 'Hello there', translation: '你好' }, false)
   assert.equal(finalBody.stream, false)
-  assert.equal(finalBody.max_tokens, 180)
-  assert.equal(finalBody.messages.length, 4)
-  assert.equal(finalBody.messages[1].role, 'user')
-  assert.equal(finalBody.messages[1].content, 'Hello there')
-  assert.equal(finalBody.messages[2].role, 'assistant')
-  assert.equal(finalBody.messages[2].content, '你好')
-  assert.equal(finalBody.messages[3].content, 'Good evening')
+  assert.equal(finalBody.messages.length, 1)
+  assert.ok(finalBody.messages[0].content.endsWith('\n\nGood evening'))
+
+  const longBody = buildTranslationBody(config, 'A'.repeat(400), null, true)
+  assert.equal(longBody.max_tokens, 512)
+
+  const glossaryBody = buildTranslationBody(config, 'Apple released the ⟦G1⟧ today in ⟦G2⟧.', null, false)
+  assert.match(glossaryBody.messages[0].content, /原样保留源文本中的 ⟦G1⟧、⟦G2⟧ 等占位符/)
 })
 
 test('cleanTranslation strips wrappers without trimming normal text', () => {
@@ -360,14 +368,35 @@ test('speculative translation is reused only for the same normalized final text'
   assert.equal(canReuseSpeculativeTranslation('...', '...', '随便'), false)
 })
 
-test('default translation model is hy-mt2-1.8b and legacy config fills it in', () => {
-  assert.equal(DEFAULT_SUBTITLE_CONFIG.model, 'hy-mt2-1.8b')
-  assert.equal(sanitizeSubtitleConfig({}, DEFAULT_SUBTITLE_CONFIG).model, 'hy-mt2-1.8b')
-  assert.equal(sanitizeSubtitleConfig({ model: '  ' }, DEFAULT_SUBTITLE_CONFIG).model, 'hy-mt2-1.8b')
+test('default translation model is hy-mt3-1.8b and LAN endpoint migrates legacy loopback', () => {
+  assert.equal(DEFAULT_SUBTITLE_CONFIG.model, 'hy-mt3-1.8b')
+  assert.equal(DEFAULT_SUBTITLE_CONFIG.baseUrl, 'http://192.168.0.3:1234/v1')
+  assert.equal(sanitizeSubtitleConfig({}, DEFAULT_SUBTITLE_CONFIG).model, 'hy-mt3-1.8b')
+  assert.equal(sanitizeSubtitleConfig({ model: '  ' }, DEFAULT_SUBTITLE_CONFIG).model, 'hy-mt3-1.8b')
   assert.equal(sanitizeSubtitleConfig({ model: 'custom-model' }, DEFAULT_SUBTITLE_CONFIG).model, 'custom-model')
-  // 旧 state.json 没有 model 字段时，由默认配置补齐。
+  // 旧 state.json 没有 model 字段时由默认配置补齐；旧 LM Studio loopback 默认地址迁到局域网地址。
   const legacyState = { baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '' }
-  assert.equal(sanitizeSubtitleConfig(legacyState, DEFAULT_SUBTITLE_CONFIG).model, 'hy-mt2-1.8b')
+  const migrated = sanitizeSubtitleConfig(legacyState, DEFAULT_SUBTITLE_CONFIG)
+  assert.equal(migrated.model, 'hy-mt3-1.8b')
+  assert.equal(migrated.baseUrl, 'http://192.168.0.3:1234/v1')
+  assert.equal(sanitizeSubtitleConfig({ baseUrl: 'http://localhost:1234/v1' }, DEFAULT_SUBTITLE_CONFIG).baseUrl, 'http://192.168.0.3:1234/v1')
+  assert.equal(sanitizeSubtitleConfig({ baseUrl: 'http://127.0.0.1:12345/v1' }, DEFAULT_SUBTITLE_CONFIG).baseUrl, 'http://127.0.0.1:12345/v1')
+  assert.equal(sanitizeSubtitleConfig({ baseUrl: 'http://192.168.0.50:1234/v1' }, DEFAULT_SUBTITLE_CONFIG).baseUrl, 'http://192.168.0.50:1234/v1')
+})
+
+test('overlay settings default off and sanitize font size and opacity', () => {
+  assert.equal(DEFAULT_SUBTITLE_CONFIG.overlayEnabled, false)
+  assert.equal(DEFAULT_SUBTITLE_CONFIG.overlayFontSize, 24)
+  assert.equal(DEFAULT_SUBTITLE_CONFIG.overlayOpacity, 0.85)
+  const defaults = sanitizeSubtitleConfig({}, DEFAULT_SUBTITLE_CONFIG)
+  assert.equal(defaults.overlayEnabled, false)
+  assert.equal(defaults.overlayFontSize, 24)
+  assert.equal(defaults.overlayOpacity, 0.85)
+  assert.equal(sanitizeSubtitleConfig({ overlayEnabled: true, overlayFontSize: 5, overlayOpacity: 0 }, DEFAULT_SUBTITLE_CONFIG).overlayFontSize, 14)
+  assert.equal(sanitizeSubtitleConfig({ overlayEnabled: true, overlayFontSize: 99 }, DEFAULT_SUBTITLE_CONFIG).overlayFontSize, 48)
+  assert.equal(sanitizeSubtitleConfig({ overlayOpacity: 0 }, DEFAULT_SUBTITLE_CONFIG).overlayOpacity, 0.2)
+  assert.equal(sanitizeSubtitleConfig({ overlayOpacity: 5 }, DEFAULT_SUBTITLE_CONFIG).overlayOpacity, 1)
+  assert.equal(sanitizeSubtitleConfig({ overlayEnabled: true }, DEFAULT_SUBTITLE_CONFIG).overlayEnabled, true)
 })
 
 test('previewMode defaults to early for legacy config and sanitizes invalid values', () => {
@@ -404,15 +433,15 @@ test('translation cache is LRU-bounded and keyed by endpoint/model/normalized te
   const key1 = translationCacheKey(cfg, 'Hello there!')
   const key2 = translationCacheKey(cfg, 'hello there')
   assert.equal(key1, key2)
-  assert.ok(key1.startsWith('v3|zh-Hans|p1|http://127.0.0.1:1234/v1|hy-mt2-1.8b|gnone|'))
+  assert.ok(key1.startsWith('v3|zh-Hans|p2|http://127.0.0.1:1234/v1|hy-mt2-1.8b|gnone|'))
   assert.notEqual(key1, translationCacheKey(cfg, 'Good evening'))
   assert.notEqual(key1, translationCacheKey({ ...cfg, model: 'other' }, 'Hello there!'))
   assert.notEqual(key1, translationCacheKey(cfg, 'Hello there!', 'abc123def456'), 'glossary hash is part of the cache key')
   assert.equal(translationCacheKey(cfg, '５０％！'), translationCacheKey(cfg, '50%!'))
-  // 1.2.8 legacy read-through key matches the 1.2.4–1.2.7 v2 shape.
+  // 1.2.8 legacy read-through key matches the v2 shape; 1.2.10 bumped prompt version to p2 so old p1 rows do not stale-hit.
   assert.equal(
     translationLegacyCacheKey(cfg, 'Hello there!'),
-    'v2|zh-Hans|p1|http://127.0.0.1:1234/v1|hy-mt2-1.8b|hellothere'
+    'v2|zh-Hans|p2|http://127.0.0.1:1234/v1|hy-mt2-1.8b|hellothere'
   )
   assert.equal(normalizeLegacyComparableSource('  Hello,   WORLD! '), 'helloworld')
   assert.notEqual(normalizeLegacyComparableSource('５０％'), normalizeComparableSource('５０％'))

@@ -35,6 +35,13 @@
     subtitleBaseUrl: $('subtitleBaseUrl'), subtitleModel: $('subtitleModel'),
     subtitleApiKey: $('subtitleApiKey'), subtitleLanguage: $('subtitleLanguage'),
     subtitleShowOriginal: $('subtitleShowOriginal'), subtitleEngineState: $('subtitleEngineState'),
+    subtitleOverlayEnabled: $('subtitleOverlayEnabled'),
+    subtitleOverlayFontSize: $('subtitleOverlayFontSize'),
+    subtitleOverlayFontSizeValue: $('subtitleOverlayFontSizeValue'),
+    subtitleOverlayOpacity: $('subtitleOverlayOpacity'),
+    subtitleOverlayOpacityValue: $('subtitleOverlayOpacityValue'),
+    subtitleLatencyState: $('subtitleLatencyState'),
+    subtitleExportFormat: $('subtitleExportFormat'), subtitleExportBtn: $('subtitleExportBtn'),
     subtitlePreviewMode: $('subtitlePreviewMode'),
     subtitleDictionaryEnabled: $('subtitleDictionaryEnabled'),
     subtitleCacheBackend: $('subtitleCacheBackend'), subtitleRedisUrl: $('subtitleRedisUrl'),
@@ -1155,9 +1162,104 @@
   let subtitleLines = []
   let subtitleActiveLineId = ''
   let subtitleLineSeq = 0
+  let subtitleHistory = []
+  let subtitleOverlayTimer = null
   let subtitleEngine = { available: false, loading: true, ready: false, error: '', active: false, engine: '', model: '' }
-  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early', dictionaryEnabled: true }
+  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early', dictionaryEnabled: true, overlayEnabled: false, overlayFontSize: 24, overlayOpacity: 0.85 }
   let subtitleCachePollTimer = null
+  let subtitleSession = createSubtitleSession()
+
+  function createSubtitleSession() {
+    return { startedAt: 0, firstOriginalAt: 0, firstTranslationAt: 0, finals: 0 }
+  }
+
+  function subtitleElapsedMs() {
+    return subtitleSession.startedAt ? Math.max(0, Math.round(performance.now() - subtitleSession.startedAt)) : 0
+  }
+
+  function formatSubtitleSeconds(ms) {
+    return (Math.max(0, ms) / 1000).toFixed(1) + 's'
+  }
+
+  function markFirstSubtitleOriginal() {
+    if (subtitleSession.startedAt && !subtitleSession.firstOriginalAt) {
+      subtitleSession.firstOriginalAt = subtitleElapsedMs()
+    }
+  }
+
+  function markFirstSubtitleTranslation() {
+    if (subtitleSession.startedAt && !subtitleSession.firstTranslationAt) {
+      subtitleSession.firstTranslationAt = subtitleElapsedMs()
+    }
+  }
+
+  function updateSubtitleLatencyUI() {
+    if (!el.subtitleLatencyState) return
+    if (!subtitleSession.startedAt) {
+      el.subtitleLatencyState.textContent = '尚未开始字幕'
+      return
+    }
+    const parts = [
+      '首字幕 ' + (subtitleSession.firstOriginalAt ? formatSubtitleSeconds(subtitleSession.firstOriginalAt) : '等待中'),
+      '首译文 ' + (subtitleSession.firstTranslationAt ? formatSubtitleSeconds(subtitleSession.firstTranslationAt) : '等待中'),
+      '已记录 ' + subtitleHistory.length + ' 句'
+    ]
+    el.subtitleLatencyState.textContent = parts.join(' · ')
+  }
+
+  function recordSubtitleHistory(line, endMs) {
+    if (!line || line.music) return
+    const original = String(line.original || '').trim()
+    const translation = String(line.translation || '').trim()
+    if (!original && !translation) return
+    const end = Number.isFinite(Number(endMs))
+      ? Math.max(0, Math.round(Number(endMs)))
+      : subtitleElapsedMs()
+    let record = subtitleHistory.find(item => item.id === line.id)
+    if (!record) {
+      record = {
+        id: line.id,
+        startMs: Number.isFinite(Number(line.startMs)) ? Math.max(0, Math.round(Number(line.startMs))) : end,
+        endMs: end,
+        language: line.language || '',
+        original,
+        translation,
+        error: line.error || ''
+      }
+      subtitleHistory.push(record)
+      if (subtitleHistory.length > 2000) subtitleHistory.shift()
+    } else {
+      record.endMs = end
+      record.language = line.language || record.language
+      record.original = original || record.original
+      record.translation = translation || record.translation
+      record.error = line.error || ''
+    }
+    subtitleSession.finals = subtitleHistory.length
+    updateSubtitleLatencyUI()
+  }
+
+  function currentOverlayPayload() {
+    return {
+      visible: Boolean(subtitleActive || subtitleStarting || Boolean(subtitleError)),
+      lines: subtitleLines.slice(-2).map(line => ({
+        original: line.original || '',
+        translation: line.translation || '',
+        pending: Boolean(line.pending),
+        error: line.error || '',
+        music: Boolean(line.music)
+      }))
+    }
+  }
+
+  function scheduleOverlaySync() {
+    if (typeof TA.subtitleOverlaySync !== 'function') return
+    if (subtitleOverlayTimer) return
+    subtitleOverlayTimer = setTimeout(() => {
+      subtitleOverlayTimer = null
+      try { TA.subtitleOverlaySync(currentOverlayPayload()) } catch (error) { /* ignore */ }
+    }, 30)
+  }
 
   function canUseSubtitles() {
     return typeof TA.subtitleStartCapture === 'function' &&
@@ -1216,7 +1318,9 @@
         pending: false,
         final: false,
         language: '',
-        music: false
+        music: false,
+        startMs: subtitleElapsedMs(),
+        endMs: 0
       }
       subtitleLines.push(line)
       while (subtitleLines.length > 3) subtitleLines.shift()
@@ -1304,6 +1408,8 @@
 
   function updateSubtitleUI() {
     const supported = canUseSubtitles()
+    scheduleOverlaySync()
+    updateSubtitleLatencyUI()
     if (el.pipCcBtn) {
       el.pipCcBtn.hidden = !supported
       el.pipCcBtn.classList.toggle('selected', subtitleActive)
@@ -1466,6 +1572,8 @@
     const startSeq = ++subtitleStartSeq
     subtitleError = ''
     clearSubtitleLines()
+    subtitleHistory = []
+    subtitleSession = createSubtitleSession()
     updateSubtitleUI()
     try {
       const started = await TA.subtitleStartCapture()
@@ -1481,6 +1589,8 @@
       }
       subtitleActive = true
       subtitleStarting = false
+      subtitleSession = createSubtitleSession()
+      subtitleSession.startedAt = performance.now()
       updateSubtitleUI()
     } catch (error) {
       if (startSeq !== subtitleStartSeq) {
@@ -1534,6 +1644,7 @@
         clearMusicStateIfNeeded(line)
         line.original = String((payload && payload.original) || '')
         line.language = String((payload && payload.language) || line.language || '')
+        if (line.original) markFirstSubtitleOriginal()
         if (!line.translation) line.pending = true
         if (!payload || !payload.final || subtitleLines[subtitleLines.length - 1] === line) {
           subtitleActiveLineId = line.id
@@ -1561,10 +1672,18 @@
           line.final = false
         }
         const text = String((payload && payload.translation) || '')
-        if (text) line.translation = text
+        if (text) {
+          line.translation = text
+          markFirstSubtitleTranslation()
+        }
         line.translated = Boolean(payload && payload.translated === true)
         line.error = String((payload && payload.error) || '')
         line.pending = line.translation ? false : (!line.original && !line.final)
+        if (payload && payload.final === true) {
+          line.final = true
+          line.endMs = subtitleElapsedMs()
+          recordSubtitleHistory(line, line.endMs)
+        }
         if (!line.final && subtitleLines[subtitleLines.length - 1] === line) subtitleActiveLineId = line.id
         updateSubtitleUI()
       })
@@ -1576,6 +1695,7 @@
           const id = payload.id ? String(payload.id) : ''
           if (id) {
             subtitleLines = subtitleLines.filter(line => line.id !== id)
+            subtitleHistory = subtitleHistory.filter(record => record.id !== id)
             if (subtitleActiveLineId === id) {
               subtitleActiveLineId = subtitleLines.length ? subtitleLines[subtitleLines.length - 1].id : ''
             }
@@ -1606,13 +1726,74 @@
         line.error = String((payload && payload.error) || '')
         line.pending = false
         line.final = true
+        line.endMs = subtitleElapsedMs()
         line.language = String((payload && payload.language) || line.language || '')
+        if (line.translation) markFirstSubtitleTranslation()
+        recordSubtitleHistory(line, line.endMs)
         if (!subtitleActiveLineId || subtitleLines[subtitleLines.length - 1] === line) subtitleActiveLineId = line.id
         updateSubtitleUI()
       })
     }
     TA.subtitleState().then(status => applySubtitleStatus(status)).catch(() => { updateSubtitleUI() })
     updateSubtitleUI()
+  }
+
+  function updateOverlayControlLabels() {
+    if (el.subtitleOverlayFontSizeValue && el.subtitleOverlayFontSize) {
+      el.subtitleOverlayFontSizeValue.textContent = String(Math.round(Number(el.subtitleOverlayFontSize.value) || 24)) + 'px'
+    }
+    if (el.subtitleOverlayOpacityValue && el.subtitleOverlayOpacity) {
+      el.subtitleOverlayOpacityValue.textContent = String(Math.round(Number(el.subtitleOverlayOpacity.value) || 85)) + '%'
+    }
+  }
+
+  function showSubtitleMessage(text, kind) {
+    if (!el.subtitleTestResult) return
+    el.subtitleTestResult.hidden = false
+    el.subtitleTestResult.className = 'sub-test-result' + (kind ? ' ' + kind : '')
+    el.subtitleTestResult.textContent = text
+  }
+
+  async function exportSubtitleHistory() {
+    if (typeof TA.subtitleExportHistory !== 'function') return
+    if (!subtitleHistory.length) {
+      showSubtitleMessage('暂无可导出的字幕记录：先开启字幕播放一段，再回来导出。', 'error')
+      return
+    }
+    const button = el.subtitleExportBtn
+    const originalLabel = button ? button.textContent : ''
+    if (button) {
+      button.disabled = true
+      button.textContent = '导出中…'
+    }
+    try {
+      const format = el.subtitleExportFormat ? el.subtitleExportFormat.value : 'csv'
+      const result = await TA.subtitleExportHistory({
+        format,
+        lines: subtitleHistory.map(record => ({
+          startMs: record.startMs,
+          endMs: record.endMs,
+          language: record.language,
+          original: record.original,
+          translation: record.translation,
+          error: record.error
+        }))
+      })
+      if (result && result.ok) {
+        showSubtitleMessage(`已导出 ${result.count || subtitleHistory.length} 条字幕：${result.path || ''}`, 'ok')
+      } else if (result && result.canceled) {
+        showSubtitleMessage('已取消导出', '')
+      } else {
+        showSubtitleMessage('导出失败：' + ((result && result.error) || '未知错误'), 'error')
+      }
+    } catch (error) {
+      showSubtitleMessage('导出失败：' + subtitleErrorText(error), 'error')
+    } finally {
+      if (button) {
+        button.disabled = false
+        button.textContent = originalLabel
+      }
+    }
   }
 
   function fillSubtitleModal() {
@@ -1640,6 +1821,18 @@
     }
     if (el.subtitleDictionaryEnabled) el.subtitleDictionaryEnabled.checked = subtitleConfig.dictionaryEnabled !== false
     el.subtitleShowOriginal.checked = subtitleConfig.showOriginal !== false
+    if (el.subtitleOverlayEnabled) el.subtitleOverlayEnabled.checked = subtitleConfig.overlayEnabled === true
+    if (el.subtitleOverlayFontSize) {
+      const size = Number(subtitleConfig.overlayFontSize)
+      el.subtitleOverlayFontSize.value = String(Number.isFinite(size) ? Math.max(14, Math.min(40, Math.round(size))) : 24)
+    }
+    if (el.subtitleOverlayOpacity) {
+      const opacity = Number(subtitleConfig.overlayOpacity)
+      const percent = Number.isFinite(opacity) ? Math.round(Math.max(0.3, Math.min(1, opacity)) * 100) : 85
+      el.subtitleOverlayOpacity.value = String(percent)
+    }
+    updateOverlayControlLabels()
+    updateSubtitleLatencyUI()
     if (el.subtitleCacheBackend) {
       const backend = subtitleConfig.cacheBackend || 'sqlite'
       const hasBackend = Array.from(el.subtitleCacheBackend.options).some(option => option.value === backend)
@@ -1785,6 +1978,9 @@
       showOriginal: el.subtitleShowOriginal.checked,
       previewMode: el.subtitlePreviewMode ? el.subtitlePreviewMode.value : 'early',
       dictionaryEnabled: el.subtitleDictionaryEnabled ? el.subtitleDictionaryEnabled.checked : true,
+      overlayEnabled: el.subtitleOverlayEnabled ? el.subtitleOverlayEnabled.checked : false,
+      overlayFontSize: el.subtitleOverlayFontSize ? (Number(el.subtitleOverlayFontSize.value) || 24) : 24,
+      overlayOpacity: el.subtitleOverlayOpacity ? (Number(el.subtitleOverlayOpacity.value) || 85) / 100 : 0.85,
       cacheBackend: el.subtitleCacheBackend ? el.subtitleCacheBackend.value : 'sqlite',
       redisUrl: el.subtitleRedisUrl ? el.subtitleRedisUrl.value.trim() : ''
     }
@@ -2287,6 +2483,9 @@
     el.subtitleCancelBtn.addEventListener('click', closeSubtitleSettings)
     el.subtitleSaveBtn.addEventListener('click', saveSubtitleSettings)
     el.subtitleTestBtn.addEventListener('click', testSubtitleSettings)
+    if (el.subtitleOverlayFontSize) el.subtitleOverlayFontSize.addEventListener('input', updateOverlayControlLabels)
+    if (el.subtitleOverlayOpacity) el.subtitleOverlayOpacity.addEventListener('input', updateOverlayControlLabels)
+    if (el.subtitleExportBtn) el.subtitleExportBtn.addEventListener('click', exportSubtitleHistory)
     if (el.subtitleCacheClearBtn) el.subtitleCacheClearBtn.addEventListener('click', clearSubtitleCache)
     el.subtitleModal.addEventListener('mousedown', event => {
       if (event.target === el.subtitleModal) closeSubtitleSettings()
@@ -2517,8 +2716,12 @@
           lines: subtitleLines.map(line => Object.assign({}, line)),
           activeLineId: subtitleActiveLineId,
           engine: subtitleEngine,
-          config: subtitleConfig
+          config: subtitleConfig,
+          latency: Object.assign({}, subtitleSession),
+          historyCount: subtitleHistory.length,
+          overlayPayload: currentOverlayPayload()
         }),
+        exportSubtitleHistory,
         video
       }
     }

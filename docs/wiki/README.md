@@ -6,9 +6,9 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [01-architecture.md](01-architecture.md) | 当前桌面端、Web 版整体架构；1.2.8 低延迟字幕管线、纯音乐识别、完整分句/尽早草稿预览、句末投机翻译、内存 LRU + SQLite/可选 Redis 持久化缓存（v3 key + v2 读透迁移）、断句完整度与 Smart Turn 语义端点、内置短语包（825 条）/术语表本地优先查找与 IPC 事件 |
-| [02-technology-options.md](02-technology-options.md) | 字幕延迟问题的技术选型、GitHub 调研对比、为何采用 SenseVoice + LocalAgreement + 流式翻译，以及完整分句/提前收句/持久化 KV 缓存/草稿预览与投机翻译、开源翻译字典/记忆库技术评估、1.2.8 缓存治理与断句完整度/Smart Turn 取舍 |
-| [03-evolution.md](03-evolution.md) | 从 Web/Docker 到多平台桌面端、1.1.3 Whisper 字幕、1.2.0 低延迟字幕、1.2.1 纯音乐识别、1.2.2 hy-mt2 翻译调度、1.2.3 完整分句与翻译缓存、1.2.4 持久化 KV 缓存、1.2.5 草稿预览与句末投机翻译、1.2.6 内置短语包与术语表、1.2.7 内置短语包扩充到 825 条、1.2.8 缓存治理与语义断句的演进路线 |
+| [01-architecture.md](01-architecture.md) | 当前桌面端、Web 版整体架构；1.2.10 字幕管线（Hy-MT3 via LM Studio 官方单轮调用 + 动态 max_tokens）、纯音乐识别、完整分句/尽早草稿预览、句末投机翻译、内存 LRU + SQLite/可选 Redis 持久化缓存（v3 key/p2 + v2 读透迁移）、断句完整度与 Smart Turn 语义端点、内置短语包（825 条）/术语表本地优先查找、会话延迟指标、字幕历史 TXT/CSV/SRT 导出与独立悬浮字幕窗 |
+| [02-technology-options.md](02-technology-options.md) | 字幕延迟问题的技术选型、GitHub 调研对比、SenseVoice + LocalAgreement + 流式翻译取舍、完整分句/提前收句/持久化 KV 缓存/草稿预览与投机翻译、开源翻译字典/记忆库评估、1.2.8 缓存治理与断句完整度/Smart Turn、1.2.10 Hy-MT3 via LM Studio/官方参数 A/B/默认地址迁移/字幕体验增强取舍 |
+| [03-evolution.md](03-evolution.md) | 从 Web/Docker 到多平台桌面端、1.1.3 Whisper 字幕、1.2.0 低延迟字幕、1.2.1 纯音乐识别、1.2.2 hy-mt2 翻译调度、1.2.3 完整分句与翻译缓存、1.2.4 持久化 KV 缓存、1.2.5 草稿预览与句末投机翻译、1.2.6 短语包与术语表、1.2.7 短语包扩充、1.2.8 缓存治理与语义断句、1.2.9 默认 hy-mt2-1.8b、1.2.10 Hy-MT3/字幕体验的演进路线 |
 | [04-testing-and-release.md](04-testing-and-release.md) | 音频测试桩、启动探针、打包/发布检查清单、已知限制 |
 | [05-iteration-log.md](05-iteration-log.md) | 每轮迭代记录：问题排查、改动、关键取舍、验证、产物与遗留（后续迭代按模板追加） |
 | [releases/v1.1.3.md](releases/v1.1.3.md) | 1.1.3：多平台桌面端 + Windows Whisper 实时字幕 |
@@ -22,6 +22,7 @@
 | [releases/v1.2.7.md](releases/v1.2.7.md) | 1.2.7：内置短语包扩充到 825 条（ja 327 / ko 244 / en 254），短句近似候选上限 600（Windows，已发布 GitHub Release） |
 | [releases/v1.2.8.md](releases/v1.2.8.md) | 1.2.8：缓存统计修复/缓存 key v3 与 v2 读透迁移/草稿与碎片不落盘/单飞合并；断句完整度 + Smart Turn v3.2 语义端点（Windows，已发布 GitHub Release） |
 | [releases/v1.2.9.md](releases/v1.2.9.md) | 1.2.9：默认翻译模型改为 `hy-mt2-1.8b`，替代早期默认 `qwen3-4b-instruct-2507`（Windows，已发布 GitHub Release） |
+| [releases/v1.2.10.md](releases/v1.2.10.md) | 1.2.10：默认接入 LM Studio `hy-mt3-1.8b`（默认 `http://192.168.0.3:1234/v1`）+ 官方单轮 prompt/采样参数/p2 缓存；会话延迟指标、字幕历史 TXT/CSV/SRT 导出、独立置顶悬浮字幕窗（Windows，已构建验证，待发布） |
 
 ## 项目定位与许可
 
@@ -32,7 +33,8 @@
 
 ## 当前状态（2026-12）
 
-- 最新版本：**1.2.9**（已发布 GitHub Release `v1.2.9`，Windows x64 便携单文件：默认翻译模型由早期 `qwen3-4b-instruct-2507` 改为轻量专用翻译模型 `hy-mt2-1.8b`；新版本/干净配置开箱即用，旧配置中已保存的模型名保持不变；缓存 key、断句、提示词与其他行为沿用 1.2.8）；**1.2.8** 为缓存统计修复、v3 key + v2 读透迁移、草稿/碎片不落盘、单飞合并、断句完整度 + Smart Turn v3.2 语义端点；**1.2.7** 为内置短语包 825 条（ja 327 / ko 244 / en 254）；**1.2.6** 为内置短语包 + 术语表 + 重复音折叠/短句近似匹配（已发布 GitHub Release `v1.2.6`）；**1.2.5** 为无标点语言尽早草稿预览 + 句末投机翻译；**1.2.4** 为持久化类 Redis KV 翻译缓存（SQLite 默认 + 内存 LRU + 可选 Redis）；**1.2.3** 为完整分句翻译/提前收句/内存 LRU；**1.2.2** 已发布 GitHub Release `v1.2.2`；多平台发布版仍为 **1.2.0**（Windows x64 便携单文件 + Linux x64 AppImage + macOS x64 / arm64 zip）。
+- 最新版本：**1.2.10**（Windows x64 便携单文件已构建验证，待发布 GitHub Release `v1.2.10`：默认翻译模型切换为 `hy-mt3-1.8b`、默认接口 `http://192.168.0.3:1234/v1`（旧 loopback 默认自动迁移，使用方无需显卡/本地模型）、Hy-MT3 官方单轮 prompt + 官方采样参数 + 动态 `max_tokens`、缓存 key 升级 p2；新增会话延迟指标、字幕历史 TXT/CSV/SRT 导出与独立置顶悬浮字幕窗）；**1.2.9** 为默认翻译模型 `hy-mt2-1.8b`（已发布 GitHub Release `v1.2.9`）；**1.2.8** 为缓存统计修复、v3 key + v2 读透迁移、草稿/碎片不落盘、单飞合并、断句完整度 + Smart Turn v3.2 语义端点；**1.2.7** 为内置短语包 825 条（ja 327 / ko 244 / en 254）；**1.2.6** 为内置短语包 + 术语表 + 重复音折叠/短句近似匹配（已发布 GitHub Release `v1.2.6`）；**1.2.5** 为无标点语言尽早草稿预览 + 句末投机翻译；**1.2.4** 为持久化类 Redis KV 翻译缓存（SQLite 默认 + 内存 LRU + 可选 Redis）；**1.2.3** 为完整分句翻译/提前收句/内存 LRU；**1.2.2** 已发布 GitHub Release `v1.2.2`；多平台发布版仍为 **1.2.0**（Windows x64 便携单文件 + Linux x64 AppImage + macOS x64 / arm64 zip）。
+- 1.2.10 验证：单测 **63/63**（新增默认模型/地址迁移/官方 prompt 参数/占位符指令/overlay 配置/字幕导出测试）；真实 LM Studio 默认配置 `testTranslation` ok 210ms；真实 SenseVoice + `hy-mt3-1.8b` e2e 韩语首译文 1284ms/final 4117/8262/8331ms、日语首译文 1701ms/final 5194/7084ms；持久化缓存 cold 6 请求 → warm 4 请求/2 磁盘命中/累计 2 命中/0 写入；Windows 1.2.10 便携包干净 profile 探针 exit=0（`version=1.2.10`、默认 `hy-mt3-1.8b` + `192.168.0.3:1234/v1`、`subtitleTest` ok 98ms、双 ASR + Smart Turn ready、悬浮窗启用/同步/关闭与空记录导出提示正常）。
 - 1.2.9 验证：单测 58/58（新增默认模型/旧配置缺省补齐/自定义模型保留测试）；默认配置真实 LM Studio 冒烟返回 `{ok:true, model:"hy-mt2-1.8b", ms:430, translation:"大家好，欢迎观看直播。"}`；1.2.9 便携 exe 干净 profile 探针通过（`version=1.2.9`、`cfg.model=hy-mt2-1.8b`、`state.config.model=hy-mt2-1.8b`、弹窗输入框值 `hy-mt2-1.8b`、`subtitleTest` ok 499ms、双 ASR + Smart Turn ready）。
 - 1.2.8 验证：单测 57/57（新增缓存治理/完整度/端点决策/单飞/Smart Turn 推理等）；Smart Turn 模型真实 wav 概率探针句末显著升高；真实 SenseVoice + `hy-mt2-1.8b` e2e 日文 `pack_ja` 3 句 final 全短语包 exact（1976/4553/6927ms）、英文 `pack_en` 4 句全 exact 且 requests=0（1602/4002/6186/8678ms）、韩语 `ko_live` 3 句 4105/7915/8090ms（尾部短句 `silence_turn` turn=0.99）；双会话持久化 e2e cold 6 请求/2 条落盘 → warm 4 请求/2 条磁盘命中/累计命中 2 次/0 写入；预置 v2 旧缓存升级后命中旧译文并迁移 v3；音乐/语音集成 7/7；1.2.8 便携 exe 干净 profile 探针通过（`version=1.2.8`、双引擎与 Smart Turn ready、缓存状态含“磁盘累计命中 / 语义断句 Smart Turn 已就绪”）。
 - 1.2.7 验证：单测 47/47（新增 1 条扩充包抽样与长句近似测试）；短语包校验 `entries=825 duplicates=0 invalid=0`（ja 327 / ko 244 / en 254）；真实 SenseVoice + `hy-mt2-1.8b` e2e 用新增条目组成的日/韩/英音频，最终句全部短语包精确命中（英文 requests=0；日 requests=3、韩 requests=2 均为草稿预览调用）；1.2.7 便携 exe 干净 profile 探针通过（`version=1.2.7`、双引擎 ready、`dictionaryEnabled=true`、`phrases=825, fuzzyCandidates=824, glossary=0`、设置页显示“短语包 825 条”）。

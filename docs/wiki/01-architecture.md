@@ -57,7 +57,7 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
    - 句末静音/超长触发 `partial:false` 最终解码；**发起最终解码前先调用 `startSpeculativeTranslation`**，用 `lastHypothesis || committedText` 并行发起投机翻译（1.2.5）；1.2.8 调整顺序为先启动 speculative 再 `abortPartialTranslation`，使 speculative 可 join 正在进行的 partial 单飞请求并在 partial 取消后继续完成；最终文本与 speculative 候选规范化一致时在 `finalizeUtteranceTextAsync` 中直接复用其译文（`translate final speculative reused`），否则取消并走常规最终翻译；最终文本覆盖显示。
    - 中文/粤语：部分文本若已是中文，直接作为译文预览/最终译文，不调用翻译接口。
 4. **流式翻译（主进程 → OpenAI 兼容接口）**
-   - 请求 `/chat/completions`：`stream:true`、`temperature:0`、`max_tokens:140`、`chat_template_kwargs:{enable_thinking:false}`，系统提示要求“只翻译当前内容、不脑补后半句、只输出简体中文”，并携带上一句原文/译文作为上下文。
+   - 请求 `/chat/completions`（1.2.10 起）：`stream:true`；**Hy-MT3 官方推荐单轮指令**（只看原文，无 system prompt、不附带上一句上下文；含术语表占位符时追加“原样保留 ⟦Gn⟧ 占位符，不翻译/删除”说明）；采样参数 `temperature:0.7`、`top_p:0.6`、`top_k:20`、`repetition_penalty:1.05`；`max_tokens = max(128, min(512, ceil(len*2 + (stream ? 48 : 64))))`；`chat_template_kwargs:{enable_thinking:false}`。1.2.9 及以前为 system+user 双消息、`temperature:0`、`max_tokens:140` 并附带上一句中英对照；1.2.10 A/B 显示旧上下文方案延迟更高且无质量增益，改为官方单轮（详见 `02-technology-options.md` 6.6）。
    - SSE 逐行解析 `data:`，`choices[0].delta.content` 累加后清洗（去代码块/前缀/包裹引号），节流 ~60ms 发送增量译文事件；`lastEmittedTranslation` 避免流式回调与 Promise 完成时重复发送相同译文。
    - **短语包 / 术语表本地优先（1.2.6，1.2.7 扩充）**：在查 KV 缓存与调用模型之前，`translation-dictionary.js` 先做本地查找：`normalizeDictionarySource`（NFKC + 小写 + 去空白标点）后依次尝试 `lang|norm` 精确、全表唯一源、折叠重复假名/谚文后的精确匹配、≤24 字符短句近似（相似度 ≥0.94、候选上限 `FUZZY_MAX_CANDIDATES=600`）；命中即直接产出译文（日志 `translate partial|final dictionary hit layer=exact|fuzzy`），不发请求。术语表命中先用 `⟦G1⟧` 占位保护再交给模型，返回后 `restore` 还原。内置包随 asar 打包（`dictionary/phrases.jsonl`，1.2.7 共 825 条：ja 327 / ko 244 / en 254），用户包放 `<dataDir>/dictionary/*.jsonl`，用户包同 key 覆盖内置；设置项 `dictionaryEnabled` 可整体关闭。`subtitleCacheStats()` 返回 `dictionary.{phrases,glossary,fuzzyCandidates,hits,misses,lastError}`。
 - **尽早草稿预览（1.2.5）**：`previewMode`（默认 `early` / 可选 `clause`）。`previewTranslationSourceFor(text, config)` 先调用 `previewTranslationSource` 取闭合分句（有闭合分句时始终优先且 `draft:false`）；`early` 模式下若没有闭合分句、且稳定前缀 `isUsefulEarlyDraftSource`（CJK/假名/谚文单位 ≥4），返回 `{source: 稳定前缀, draft: true}` 发一次草稿预览译文；英文等拉丁文本不做早期草稿。每个 utterance **最多一个早期草稿**（`partialDraft` 标记），避免长句期间反复重译闪烁；闭合分句仍可正常升级覆盖。部分翻译事件 payload 增加 `provisional`，日志 `translate partial ok mode=draft|clause`；草稿译文同样写入持久化缓存。`clause` 模式保持 1.2.4 的完整分句行为。
@@ -68,19 +68,21 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
      - **内存 LRU 512 条**（前端热缓存，命中返回 `layer=memory`）。
      - **SQLite 持久化 KV（默认）**：Electron 45 内置 Node 24 的 `node:sqlite`（零原生依赖、无需 rebuild），文件 `<dataDir>/translation-cache.sqlite`；`PRAGMA journal_mode=WAL`、`synchronous=NORMAL`、`busy_timeout=3000`；表 `translation_cache(key PK, source_norm, source_text, translation, model, base_url, target_lang, prompt_version, created_at, last_hit_at, hit_count)` + `last_hit_at` 索引。默认上限 TTL 30 天、最多 50,000 条、文件+WAL+SHM 共 50MB；写入时 `ON CONFLICT(key) DO UPDATE`，每 64 次写入执行 maintenance（删除过期、按 `last_hit_at` 保留最近条目、超体积时按最旧 10% 批次裁剪并 `wal_checkpoint(TRUNCATE)`）；打开时也会维护一次。只保存成功非空译文；读取时校验 `source_norm` 防止归一化碰撞错误命中；损坏库（头部不是 SQLite）及 `-wal`/`-shm` 改名为 `.corrupt-<时间戳>` 保留，不自动删除并重建空库；`node:sqlite` 不可用（或 dataDir 不可写）时自动回退纯内存并在 stats 中报告 `effective=memory`。1.2.8 `stats()` 新增 `cumulativeHits`（`SUM(hit_count)`）与 `hitRows`（`hit_count>0` 的行数），`getCacheStats` async await 后返回，修复 UI 永远显示 0。
      - **可选 Redis 后端**：`cacheBackend=redis` + `redisUrl`（仅允许 `redis:` / `rediss:`，存入 `state.json`、不写日志）；懒加载 `ioredis@6.2.0`，`lazyConnect`、连接超时 800ms、单次命令超时 180ms；key=`tvatlas:tr:v1:` + sha256(缓存 key)，值直接存译文字符串并带 `EX` TTL（默认 30 天）；查询先 memory 再 Redis 再本地 SQLite；写入同时写 Redis 与本地 SQLite 作为断线兜底；Redis 失败后 30 秒内跳过 Redis，直接使用内存+SQLite；`clear()` 用 SCAN+DEL 删除本前缀 keys。
-     - **缓存 key 与失效（1.2.8 升 v3）**：`v3|zh-Hans|p1|baseUrl(去尾斜杠)|model|g<glossaryHash>|<normalizeComparableSource(text)>`（`TRANSLATION_TARGET_LANG='zh-Hans'`、`TRANSLATION_PROMPT_VERSION=1`；改提示词/目标语言时递增版本）；`normalizeComparableSource` 增加 `NFKC` 归一化；`glossaryHash` 取自 `translation-dictionary.getGlossaryHash()`（SHA-256 前 12 位，无术语表为 `none`）；接口地址、模型、目标语言、提示词版本、术语表内容任一变化自然隔离；忽略大小写/空白/标点，不含 API Key 与上一句上下文以最大化重复命中率。
+     - **缓存 key 与失效（1.2.8 升 v3，1.2.10 p1→p2）**：`v3|zh-Hans|p2|baseUrl(去尾斜杠)|model|g<glossaryHash>|<normalizeComparableSource(text)>`（`TRANSLATION_TARGET_LANG='zh-Hans'`、`TRANSLATION_PROMPT_VERSION=2`；改提示词/目标语言时递增版本）；`normalizeComparableSource` 使用 `NFKC` 归一化；`glossaryHash` 取自 `translation-dictionary.getGlossaryHash()`（SHA-256 前 12 位，无术语表为 `none`）；接口地址、模型、目标语言、提示词版本、术语表内容任一变化自然隔离；忽略大小写/空白/标点，不含 API Key 与上一句上下文以最大化重复命中率。1.2.10 因 prompt/采样参数变更升为 p2，旧 p1 行不命中但保留不删，按 TTL/LRU 淘汰。
      - **治理规则（1.2.8）**：草稿 partial（`isDraft`）只以 `{memoryOnly:true}` 读写内存 LRU，不落 SQLite/Redis；`isPersistableCacheSource` 要求归一化长度 ≥4（`MIN_PERSIST_CACHE_CHARS=4`），避免“去죠。”类 3 字碎片和一次性半句污染 SQLite；speculative/partial 被 final 复用时由 final 写入最终 key 持久化；`createTranslationSingleflight` 合并相同 key 的并发翻译请求（流式回调共享，每个调用方仍收到增量）；1.2.8 调整 speculative 与 abort partial 顺序使 speculative 可 join 在途 partial 请求。
      - **旧缓存读透迁移（1.2.8）**：v3 未命中且当前无术语表（`glossaryHash==='none'`）时，按 1.2.4–1.2.7 的 v2 key（旧归一化不含 NFKC）再查 SQLite/Redis，命中即复用旧译文并异步写入 v3（日志 `translate cache migrated v2->v3 layer=...`）；配置了术语表时不复用 v2，避免绕过术语保护。旧行保留不删除，按 TTL/LRU 自然淘汰。
      - **异步查询与生命周期**：`maybeStartPartialTranslation` 与 `finalizeUtteranceTextAsync` 异步查缓存，并带 `finalRequested` / `partialCacheSeq` / 会话 epoch 等校验，丢弃或切换会话后旧查询不会回写；最终翻译用 `finalTranslationStarted` 防重复启动；`resetSession` 不清缓存；`stop()` 关闭 SQLite/Redis 连接；`clearTranslationCache()` 清空三层并重置统计，SQLite 执行 `VACUUM` + `wal_checkpoint(TRUNCATE)` 收缩文件。缓存命中分别记录 `translate partial cache hit ... layer=...` / `translate final cache hit ... layer=...`。
      - 隐私边界：SQLite 文件含识别原文与译文；设置里提供“清空翻译缓存”与“仅内存（不落盘）”切换。`node:sqlite` 在开发用 Node 22/24 会输出 ExperimentalWarning，属正常现象；缓存仅在 Electron 主进程访问，无跨进程写竞争。
-   - **关于真正的 LLM KV cache**：由 LM Studio/llama.cpp 服务端管理，OpenAI 兼容接口不能直接控制；系统提示词与上下文格式保持固定前缀便于服务端自行复用；应用层结果缓存（内存+SQLite/Redis）等价实现“同样内容不二次请求翻译”，两者互补。
-   - **句末最终翻译（1.2.2/1.2.3/1.2.5）**：最终解码时先检查中文直通与最终缓存；缓存未命中后检查并行 speculative 候选——`normalizeComparableSource(speculative.source) === normalizeComparableSource(finalText)` 时等待其完成并经 `canReuseSpeculativeTranslation` 校验后复用，写最终缓存与 `previousPair`（日志 `translate final speculative reused`）；不匹配/失败则 `cleanupSpeculativeTranslation` abort 并继续；然后用 `canReusePartialTranslation` 比较规范化文本（忽略大小写/空白/标点）；若已完成的稳定前缀（`partialDone=true`）与最终文本一致则直接复用译文并更新 `previousPair`，否则取消未完成的部分翻译并发起最终翻译。说明：真正的 LLM KV cache 由 LM Studio/llama.cpp 服务端管理，OpenAI 兼容接口不能直接控制；系统提示词保持稳定前缀便于服务端复用，应用层结果缓存等价实现相同内容不二次请求。
+   - **关于真正的 LLM KV cache**：由 LM Studio/llama.cpp 服务端管理，OpenAI 兼容接口不能直接控制；1.2.10 官方单轮 prompt 更短、服务端 prefix 更简单，应用层结果缓存（内存+SQLite/Redis）继续消除相同内容二次翻译，两者互补。
+   - **句末最终翻译（1.2.2/1.2.3/1.2.5）**：最终解码时先检查中文直通与最终缓存；缓存未命中后检查并行 speculative 候选——`normalizeComparableSource(speculative.source) === normalizeComparableSource(finalText)` 时等待其完成并经 `canReuseSpeculativeTranslation` 校验后复用，写最终缓存（1.2.10 起不再写/使用 `previousPair` 上下文）（日志 `translate final speculative reused`）；不匹配/失败则 `cleanupSpeculativeTranslation` abort 并继续；然后用 `canReusePartialTranslation` 比较规范化文本（忽略大小写/空白/标点）；若已完成的稳定前缀（`partialDone=true`）与最终文本一致则直接复用译文，否则取消未完成的部分翻译并发起最终翻译。
    - 兼容不回 SSE 的 OpenAI 兼容实现（若响应 `application/json` 则直接取 `message.content`）。
    - **噪声行清理（1.2.2）**：SenseVoice/Whisper 最终判为噪声、语音过短、请求失败或队列溢出的句子由 `discardUtterance` 中止翻译并发送 `subtitle-result {id, discard:true, final:false}`，渲染层按 id 移除临时字幕行，避免残留 `翻译中…`。
 5. **渲染层滚动字幕带**
    - 最多保留最近 3 条字幕；普通小窗显示最近 2 条，展开小窗显示最近 3 条。
    - 每条由原文（小字）和译文（大字）组成；最新一条高亮，旧条半透明；译文流式原位更新；中文直通时原文与译文相同时只显示大字一份，避免重复。
    - 状态 chip 显示“实时字幕 · 模型名 / 翻译中… / 翻译失败原因 / 引擎加载中”。
+   - **会话指标与字幕历史（1.2.10）**：`renderer/app.js` 记录 `subtitleLatency`（首字幕/首译文相对开始采集的毫秒）与 `subtitleHistory`（每句 `startedAt`/`endedAt` 相对毫秒、原文、译文、语言、状态；停止后保留，新会话清空，最多 2000 条）；设置页状态行显示延迟与句数；导出时 `subtitleHistory` 经 `subtitle:export-history` IPC 交给主进程，主进程 `dialog.showSaveDialog` 选择目标路径后调用 `subtitle-export.js` 的 `formatSubtitleHistory` 写 TXT/CSV/SRT。
+   - **独立悬浮字幕窗（1.2.10）**：主进程创建透明、无边框、`alwaysOnTop`、`skipTaskbar`、`showInactive` 的 `BrowserWindow`（`renderer/overlay.html` + `overlay.js`），默认关闭；渲染层用 30ms 节流把最近 2 条字幕与显示配置发给主进程 `subtitle:overlay-sync`，主进程 `webContents.send('overlay:update', payload)` 转发；悬浮窗整卡 `-webkit-app-region: drag` 可拖动，位置尺寸节流回存 `state.settings.overlayBounds`；关闭只隐藏，主窗口退出时销毁。
 
 ## 3. IPC 与配置
 
@@ -95,21 +97,25 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 | `subtitleClearCache()` | `subtitle:cache-clear` | 清空内存、SQLite、Redis 本前缀缓存并重置统计（1.2.4） |
 | `subtitleStartCapture()` / `subtitleStopCapture()` | `subtitle:start` / `subtitle:stop` | 开始/结束字幕会话 |
 | `subtitleAudio(buffer)` | `subtitle:audio` | 发送 Int16 PCM |
+| `subtitleExportHistory(payload)` | `subtitle:export-history` | 弹出保存对话框导出当前会话字幕记录（payload `{format, lines}`，format CSV/SRT/TXT；1.2.10） |
+| `subtitleOverlaySync(payload)` / `subtitleOverlayGetState()` | `subtitle:overlay-sync` / `subtitle:overlay-state` | 同步渲染层字幕与悬浮窗配置、读取悬浮窗状态（1.2.10） |
 
 ### 主进程 → 渲染层
 
 | 事件 | 载荷 | 说明 |
 | --- | --- | --- |
 | `subtitle-status` | `{available, loading, ready, error, active, engine, model, worker, language, engines, smartTurn}` | 任一引擎加载/失败/启动/停止时广播；1.2.8 起含 `smartTurn` 状态 |
-| `subtitle-original` | `{id, original, stableOriginal, language, final, music?, ts}` | 部分或最终原文（带行 id）；纯音乐预览带 `music: true` |
+| `subtitle-original` | `{id, original, stableOriginal, language, final, music?, ts}` | 部分或最终原文（带行 id、时间戳）；纯音乐预览带 `music: true`；1.2.10 起渲染层据此记录首字幕耗时与历史原文 |
 | `subtitle-translation` | `{id, translation, translated, done, error, music?, provisional?, ts}` | 流式增量译文；1.2.5 起部分/草稿译文带 `provisional` |
 | `subtitle-result` | `{id, original, translation, translated, error, language, final, music?, ts}` 或 `{id, discard:true, final:false, ts}` | 一句最终结果；纯音乐结果 `music: true`、原文/译文均为“音乐”；`discard:true` 表示丢弃噪声/失败行，渲染层移除对应字幕行 |
 
 ### 配置项（`DEFAULT_SUBTITLE_CONFIG`）
 
-`{ baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '', model: 'hy-mt2-1.8b', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early', dictionaryEnabled: true, cacheBackend: 'sqlite', redisUrl: '' }`
+`{ baseUrl: 'http://192.168.0.3:1234/v1', apiKey: '', model: 'hy-mt3-1.8b', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early', dictionaryEnabled: true, cacheBackend: 'sqlite', redisUrl: '', overlayEnabled: false, overlayFontSize: 24, overlayOpacity: 0.85 }`
 
-- `model`: 1.2.9 起默认 `hy-mt2-1.8b`（1.2.0–1.2.8 默认 `qwen3-4b-instruct-2507`）；旧配置缺省或空字符串时自动补默认模型，已保存的用户自定义模型名保持不变。
+- `baseUrl`: 1.2.10 起默认 `http://192.168.0.3:1234/v1`（共享局域网 LM Studio，使用方无需显卡/本地模型）；旧配置若仍为 `127.0.0.1` / `localhost` / `[::1]` 且端口路径为 `:1234/v1` 的旧默认值，`sanitizeSubtitleConfig` 会迁移到新默认；其他自定义主机/端口保留。
+- `model`: 1.2.10 起默认 `hy-mt3-1.8b`（1.2.9 默认 `hy-mt2-1.8b`；1.2.0–1.2.8 默认 `qwen3-4b-instruct-2507`）；旧配置缺省或空字符串时自动补默认模型，已保存的用户自定义模型名保持不变。
+- `overlayEnabled` / `overlayFontSize`（14–40） / `overlayOpacity`（0.3–1，界面 30–100%）: 1.2.10 新增悬浮字幕窗配置，默认关闭、24px、85%；窗口位置尺寸存 `state.settings.overlayBounds`。
 
 - `engine`: `auto` | `realtime` | `accurate`，1.2.0 新增。
 - `sourceLanguage`: 支持 `auto` 与 20+ 语言代码（1.2.0 增加 `yue` 粤语）。
@@ -117,7 +123,7 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 - `cacheBackend`: `sqlite`（默认，本地持久化）| `memory`（仅内存不落盘）| `redis`（共享 Redis，失败回退内存+SQLite），1.2.4 新增。
 - `redisUrl`: 可空；非空时必须为 `redis:` 或 `rediss:` 地址，仅 Redis 模式使用，不写日志，1.2.4 新增。
 - `dictionaryEnabled`: 默认 `true`；关闭后不查短语包/术语表，直接走 KV 缓存与 LLM，1.2.6 新增；旧配置缺省补 `true`。
-- `sanitizeSubtitleConfig` 校验协议（http/https）、长度、语言代码、引擎枚举、预览模式枚举、缓存后端枚举、Redis URL 协议与 `dictionaryEnabled` 布尔值，防止非法配置；旧 `state.json` 缺省字段自动补齐为默认模型 `hy-mt2-1.8b`（1.2.9+）、`previewMode: 'early'`、`dictionaryEnabled: true`、`cacheBackend: 'sqlite'` / 空字符串。
+- `sanitizeSubtitleConfig` 校验协议（http/https）、长度、语言代码、引擎枚举、预览模式枚举、缓存后端枚举、Redis URL 协议与 `dictionaryEnabled` 布尔值、悬浮窗字号/透明度范围，并迁移旧回路 LM Studio 默认地址，防止非法配置；旧 `state.json` 缺省字段自动补齐为默认模型 `hy-mt3-1.8b`（1.2.10+）、默认地址 `http://192.168.0.3:1234/v1`、`previewMode: 'early'`、`dictionaryEnabled: true`、`cacheBackend: 'sqlite'` / 空字符串、`overlayEnabled:false` / `overlayFontSize:24` / `overlayOpacity:0.85`。
 
 ## 4. 为什么两个 ASR 引擎用独立子进程
 

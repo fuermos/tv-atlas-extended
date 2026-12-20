@@ -42,9 +42,9 @@ function cacheKeyFor(baseUrl, model, text, glossaryHash) {
 
 test('1.2.8 cache key is v3 and varies by endpoint, model, glossary hash, prompt version and normalized text', () => {
   assert.equal(TRANSLATION_TARGET_LANG, 'zh-Hans')
-  assert.equal(TRANSLATION_PROMPT_VERSION, 1)
+  assert.equal(TRANSLATION_PROMPT_VERSION, 2)
   const base = cacheKeyFor('http://127.0.0.1:1234/v1/', 'hy-mt2-1.8b', '  Hello   world!  ')
-  assert.ok(base.startsWith('v3|zh-Hans|p1|http://127.0.0.1:1234/v1|hy-mt2-1.8b|gnone|'))
+  assert.ok(base.startsWith('v3|zh-Hans|p2|http://127.0.0.1:1234/v1|hy-mt2-1.8b|gnone|'))
   const same = cacheKeyFor('http://127.0.0.1:1234/v1', 'hy-mt2-1.8b', 'Hello world!')
   assert.equal(base, same)
   const otherModel = cacheKeyFor('http://127.0.0.1:1234/v1', 'qwen4-35b-a3b', 'Hello world!')

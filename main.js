@@ -4,7 +4,7 @@
 
 const {
   app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, nativeTheme,
-  clipboard, globalShortcut, screen, session, shell, desktopCapturer
+  clipboard, globalShortcut, screen, session, shell, desktopCapturer, dialog
 } = require('electron')
 const path = require('path')
 const fs = require('fs')
@@ -20,6 +20,7 @@ const {
   sanitizeSubtitleConfig,
   DEFAULT_SUBTITLE_CONFIG
 } = require(path.join(__dirname, 'subtitle.js'))
+const { formatSubtitleHistory, subtitleExportExtension } = require(path.join(__dirname, 'subtitle-export.js'))
 
 const MAX_RESPONSE_BYTES = 4194304
 const CACHE_MINUTES = 1440
@@ -85,6 +86,7 @@ function defaultState() {
     lastStation: null,
     settings: {
       windowBounds: null,
+      overlayBounds: null,
       maximized: false,
       theme: 'dark',
       subtitles: { ...DEFAULT_SUBTITLE_CONFIG }
@@ -145,6 +147,14 @@ function loadState() {
           x: Math.round(bounds.x), y: Math.round(bounds.y),
           width: Math.max(900, Math.round(bounds.width)),
           height: Math.max(600, Math.round(bounds.height))
+        }
+      }
+      const overlayBounds = parsed.settings.overlayBounds
+      if (overlayBounds && ['x', 'y', 'width', 'height'].every(k => Number.isFinite(overlayBounds[k]))) {
+        base.settings.overlayBounds = {
+          x: Math.round(overlayBounds.x), y: Math.round(overlayBounds.y),
+          width: Math.max(320, Math.min(2000, Math.round(overlayBounds.width))),
+          height: Math.max(90, Math.min(800, Math.round(overlayBounds.height)))
         }
       }
       base.settings.maximized = parsed.settings.maximized === true
@@ -234,6 +244,8 @@ async function isCacheStale(entry) {
 // Window
 // ---------------------------------------------------------------------------
 let win = null
+let overlayWin = null
+let lastOverlayPayload = null
 let tray = null
 let quitting = false
 let latestStatus = null
@@ -569,6 +581,135 @@ function sendToRenderer(channel, payload) {
 }
 
 // ---------------------------------------------------------------------------
+// 1.2.10 floating subtitle overlay window (transparent, always on top)
+// ---------------------------------------------------------------------------
+function overlayWindowBounds() {
+  const saved = state.settings && state.settings.overlayBounds
+  if (saved) {
+    const visible = screen.getAllDisplays().some(display => {
+      const area = display.workArea
+      return saved.x + saved.width > area.x + 40 && saved.x < area.x + area.width - 40 &&
+        saved.y + saved.height > area.y + 40 && saved.y < area.y + area.height - 40
+    })
+    if (visible) return saved
+  }
+  const area = screen.getPrimaryDisplay().workArea
+  const width = Math.min(900, Math.max(420, area.width - 120))
+  const height = 180
+  return {
+    x: Math.round(area.x + (area.width - width) / 2),
+    y: Math.round(area.y + area.height - height - 48),
+    width,
+    height
+  }
+}
+
+function rememberOverlayBounds() {
+  if (!overlayWin || overlayWin.isDestroyed() || overlayWin.isMinimized()) return
+  state.settings.overlayBounds = overlayWin.getBounds()
+  saveStateSoon()
+}
+
+function overlayRenderConfig() {
+  const cfg = (state.settings && state.settings.subtitles) || {}
+  return {
+    fontSize: Number.isFinite(Number(cfg.overlayFontSize)) ? Math.max(14, Math.min(48, Math.round(Number(cfg.overlayFontSize)))) : 24,
+    opacity: Number.isFinite(Number(cfg.overlayOpacity)) ? Math.max(0.2, Math.min(1, Number(cfg.overlayOpacity))) : 0.85,
+    showOriginal: cfg.showOriginal !== false
+  }
+}
+
+function normalizeOverlayPayload(raw) {
+  if (!raw || typeof raw !== 'object') return { visible: false, lines: [] }
+  const lines = Array.isArray(raw.lines) ? raw.lines.slice(-3).map(line => ({
+    original: String((line && line.original) || '').slice(0, 600),
+    translation: String((line && line.translation) || '').slice(0, 600),
+    pending: Boolean(line && line.pending),
+    error: String((line && line.error) || '').slice(0, 240),
+    music: Boolean(line && line.music)
+  })) : []
+  return { visible: raw.visible === true, lines }
+}
+
+function overlayPayloadForRenderer() {
+  if (!lastOverlayPayload) return null
+  return Object.assign({}, lastOverlayPayload, { config: overlayRenderConfig() })
+}
+
+function ensureOverlayWindow() {
+  if (overlayWin && !overlayWin.isDestroyed()) return overlayWin
+  const bounds = overlayWindowBounds()
+  overlayWin = new BrowserWindow({
+    ...bounds,
+    minWidth: 320,
+    minHeight: 90,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    hasShadow: false,
+    resizable: true,
+    movable: true,
+    focusable: true,
+    title: 'TV Atlas Subtitles',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false
+    }
+  })
+  try { overlayWin.setAlwaysOnTop(true, 'screen-saver') } catch (error) { /* ignore */ }
+  try { overlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }) } catch (error) { /* ignore */ }
+  overlayWin.loadFile(path.join(__dirname, 'renderer', 'overlay.html'))
+  overlayWin.on('move', rememberOverlayBounds)
+  overlayWin.on('resize', rememberOverlayBounds)
+  overlayWin.on('close', event => {
+    if (!quitting) {
+      event.preventDefault()
+      overlayWin.hide()
+    }
+  })
+  overlayWin.on('closed', () => { overlayWin = null })
+  overlayWin.webContents.on('did-finish-load', () => {
+    if (lastOverlayPayload && overlayWin && !overlayWin.isDestroyed()) {
+      try { overlayWin.webContents.send('overlay:update', overlayPayloadForRenderer()) } catch (error) { /* ignore */ }
+    }
+    updateOverlayWindow()
+  })
+  return overlayWin
+}
+
+function updateOverlayWindow() {
+  const enabled = Boolean(state.settings && state.settings.subtitles && state.settings.subtitles.overlayEnabled)
+  const visible = enabled && lastOverlayPayload && lastOverlayPayload.visible === true
+  if (!enabled || !visible) {
+    if (overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible()) overlayWin.hide()
+    return
+  }
+  const ow = ensureOverlayWindow()
+  if (ow.webContents.isLoading()) return
+  if (!ow.isVisible()) {
+    try { ow.showInactive() } catch (error) { try { ow.show() } catch (showError) { /* ignore */ } }
+  }
+}
+
+function pushOverlayPayload(raw) {
+  lastOverlayPayload = normalizeOverlayPayload(raw)
+  const enabled = Boolean(state.settings && state.settings.subtitles && state.settings.subtitles.overlayEnabled)
+  if (enabled) {
+    const ow = ensureOverlayWindow()
+    if (!ow.webContents.isLoading()) {
+      try { ow.webContents.send('overlay:update', overlayPayloadForRenderer()) } catch (error) { /* ignore */ }
+    }
+  }
+  updateOverlayWindow()
+}
+
+// ---------------------------------------------------------------------------
 // Tray icon and menu
 // ---------------------------------------------------------------------------
 function trayIcon(active) {
@@ -711,11 +852,53 @@ ipcMain.handle('subtitle:set-config', (_event, patch) => {
   state.settings.subtitles = sanitizeSubtitleConfig(patch, state.settings.subtitles)
   saveStateSoon()
   subtitleEngine.resetSession()
+  if (state.settings.subtitles.overlayEnabled) {
+    const ow = ensureOverlayWindow()
+    if (lastOverlayPayload && !ow.webContents.isLoading()) {
+      try { ow.webContents.send('overlay:update', overlayPayloadForRenderer()) } catch (error) { /* ignore */ }
+    }
+  }
+  updateOverlayWindow()
   return state.settings.subtitles
 })
 ipcMain.handle('subtitle:test', (_event, config) => subtitleEngine.testTranslation(config))
 ipcMain.handle('subtitle:cache-stats', () => subtitleEngine.getCacheStats())
 ipcMain.handle('subtitle:cache-clear', () => subtitleEngine.clearTranslationCache())
+ipcMain.handle('subtitle:export-history', async (_event, payload) => {
+  try {
+    const format = subtitleExportExtension(payload && payload.format)
+    const lines = payload && Array.isArray(payload.lines) ? payload.lines : []
+    const content = formatSubtitleHistory(lines, format)
+    if (!content) return { ok: false, error: '暂无可导出的字幕记录' }
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
+    const filters = format === 'csv'
+      ? [{ name: 'CSV', extensions: ['csv'] }]
+      : (format === 'srt' ? [{ name: 'SubRip 字幕', extensions: ['srt'] }] : [{ name: '文本', extensions: ['txt'] }])
+    const options = {
+      title: '导出字幕记录',
+      defaultPath: path.join(app.getPath('documents'), `tv-atlas-subtitles-${stamp}.${format}`),
+      filters
+    }
+    const result = win && !win.isDestroyed()
+      ? await dialog.showSaveDialog(win, options)
+      : await dialog.showSaveDialog(options)
+    if (!result || result.canceled || !result.filePath) return { ok: false, canceled: true }
+    await fsp.writeFile(result.filePath, content, 'utf8')
+    return { ok: true, path: result.filePath, count: lines.length, format }
+  } catch (error) {
+    return { ok: false, error: String((error && error.message) || error) }
+  }
+})
+ipcMain.on('subtitle:overlay-sync', (_event, payload) => {
+  pushOverlayPayload(payload)
+})
+ipcMain.handle('subtitle:overlay-state', () => ({
+  enabled: Boolean(state.settings.subtitles && state.settings.subtitles.overlayEnabled),
+  created: Boolean(overlayWin && !overlayWin.isDestroyed()),
+  visible: Boolean(overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible()),
+  bounds: overlayWin && !overlayWin.isDestroyed() ? overlayWin.getBounds() : null,
+  payload: overlayPayloadForRenderer()
+}))
 ipcMain.handle('subtitle:start', async () => {
   try {
     const status = await subtitleEngine.beginCapture()
@@ -815,6 +998,10 @@ if (!gotLock) {
   app.on('before-quit', () => {
     quitting = true
     subtitleEngine.stop()
+    if (overlayWin && !overlayWin.isDestroyed()) {
+      try { overlayWin.destroy() } catch (error) { /* ignore */ }
+      overlayWin = null
+    }
     rememberBounds()
     saveStateNow()
     globalShortcut.unregisterAll()

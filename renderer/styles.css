@@ -809,6 +809,12 @@ body.web #closeBtn { display: none; }
 .sub-input:focus { border-color: var(--accent); }
 .sub-check { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg); cursor: pointer; }
 .sub-check input { margin: 0; accent-color: var(--accent); }
+.sub-slider-row { display: flex; gap: 14px; align-items: stretch; }
+.sub-slider-field { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.sub-slider-field input[type="range"] { width: 100%; accent-color: var(--accent); }
+.sub-export-row { display: flex; gap: 8px; align-items: center; }
+.sub-export-select { flex: 1; min-width: 0; }
+.sub-export-row .sub-btn { flex: 0 0 auto; white-space: nowrap; }
 .sub-hint { font-size: 11px; line-height: 1.6; color: var(--dim); }
 .sub-test-result {
   padding: 7px 9px;
