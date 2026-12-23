@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; connect-src 'self' http: https:; media-src 'self' blob: http: https:; worker-src 'self' blob:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https: http:; connect-src 'self' http: https:; media-src 'self' blob: http: https:; worker-src 'self' blob:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; style-src 'self' 'unsafe-inline'; script-src 'self'">
   <title>TV Atlas</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -10,10 +10,15 @@
   <div id="app">
     <header class="header" id="header">
       <div class="title">TV ATLAS</div>
+      <div class="source-switch" id="sourceSwitch" role="tablist" aria-label="Content source">
+        <button class="source-btn selected" type="button" role="tab" aria-selected="true" data-source="tv">TV</button>
+        <button class="source-btn" type="button" role="tab" aria-selected="false" data-source="radio">Radio</button>
+      </div>
       <div class="search-wrap">
-        <input id="searchInput" class="search-input" type="text" maxlength="128" spellcheck="false" autocomplete="off" placeholder="Search channel, country, or category">
+        <input id="searchInput" class="search-input" type="text" maxlength="128" spellcheck="false" autocomplete="off" placeholder="Search stations, countries, or genres">
       </div>
       <button id="randomBtn" class="icon-btn" type="button" title="Tune randomly (R)" aria-label="Tune randomly"></button>
+      <button id="themeBtn" class="icon-btn" type="button" title="外观主题与配色" aria-label="外观主题与配色"></button>
       <button id="updateBtn" class="icon-btn update-btn" type="button" title="检查更新（GitHub 一键升级）" aria-label="检查更新"></button>
       <button id="helpBtn" class="icon-btn help-text" type="button" title="Show controls (?)" aria-label="Show controls">?</button>
       <button id="closeBtn" class="icon-btn" type="button" title="Close to tray" aria-label="Close to tray"></button>
@@ -42,7 +47,8 @@
           <div class="pip-bar" id="pipBar">
             <div class="pip-title" id="pipTitle">TV Atlas</div>
             <div class="pip-actions">
-              <button id="pipCcBtn" class="pip-text-btn" type="button" title="实时中文字幕 (Ctrl+Shift+C)" hidden>字幕</button>
+              <button id="pipCcBtn" class="pip-text-btn" type="button" title="实时字幕识别 (Ctrl+Shift+C)" hidden>字幕</button>
+              <button id="pipTranslateBtn" class="pip-text-btn" type="button" title="字幕翻译开关（关闭后仅显示识别原文）" hidden>翻译</button>
               <button id="pipSubSettingsBtn" class="icon-btn pip-btn" type="button" title="字幕设置" aria-label="字幕设置" hidden></button>
               <button id="pipSignInBtn" class="pip-text-btn" type="button" title="Sign in to YouTube" hidden>登录 YouTube</button>
               <button id="pipOpenBtn" class="icon-btn pip-btn" type="button" title="Open in browser (uses your browser login)" aria-label="Open in browser" hidden></button>
@@ -51,6 +57,22 @@
             </div>
           </div>
           <div class="pip-stage" id="pipStage">
+            <div class="radio-stage" id="radioStage" hidden>
+              <div class="radio-stage-glow" id="radioStageGlow"></div>
+              <div class="radio-stage-body">
+                <div class="radio-art" id="radioArt">
+                  <img id="radioArtImg" alt="" referrerpolicy="no-referrer" hidden>
+                  <span id="radioArtFallback">FM</span>
+                </div>
+                <div class="radio-stage-info">
+                  <div class="radio-stage-kicker">LIVE RADIO</div>
+                  <div class="radio-stage-name" id="radioStageName"></div>
+                  <div class="radio-stage-meta" id="radioStageMeta"></div>
+                </div>
+                <div class="radio-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+              </div>
+              <div class="radio-stage-tip" id="radioStageTip">点上方「字幕」开启实时识别，用「翻译」开关切换原文/译文 · 识别系统正在播放的声音</div>
+            </div>
             <video id="videoPlayer" playsinline controls hidden></video>
             <iframe id="youtubeFrame" title="YouTube live player" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen hidden></iframe>
             <div class="pip-message" id="pipMessage" hidden></div>
@@ -83,7 +105,7 @@
         <div class="player-panel" id="playerPanel">
           <div class="player-info">
             <div class="station-logo" id="stationLogo" hidden>
-              <img id="stationLogoImg" alt="">
+              <img id="stationLogoImg" alt="" referrerpolicy="no-referrer">
             </div>
             <div class="player-text">
               <div class="now-playing" id="nowPlaying">Nothing playing</div>
@@ -241,7 +263,7 @@
               <button id="subtitleExportBtn" class="sub-btn" type="button">导出字幕记录</button>
             </div>
           </div>
-          <div class="sub-hint">SenseVoice 与 Whisper 随应用启动和退出；默认用 SenseVoice 做增量实时识别（中 / 英 / 日 / 韩 / 粤），其他语言自动回退 Whisper。识别的是系统正在播放的声音，建议单独播放 TV Atlas。默认通过局域网 LM Studio（192.168.0.3:1234/v1）调用 Hy-MT3（hy-mt3-1.8b），使用方无需本地显卡；也可改成其他 OpenAI 兼容服务。快捷键 Ctrl+Shift+C 开关字幕。翻译缓存默认保存到本地 SQLite（30 天 / 5 万条 / 50MB 上限）；Redis 模式会同时写入本地作为断线回退。 </div>
+          <div class="sub-hint">SenseVoice 与 Whisper 随应用启动和退出；默认用 SenseVoice 做增量实时识别（中 / 英 / 日 / 韩 / 粤），其他语言自动回退 Whisper。识别的是系统正在播放的声音，建议单独播放 TV Atlas。默认通过局域网 LM Studio（192.168.0.3:1234/v1）调用 Hy-MT3（hy-mt3-1.8b），使用方无需本地显卡；也可改成其他 OpenAI 兼容服务。快捷键 Ctrl+Shift+C 开关字幕识别；“字幕”和“翻译”为两个独立开关：关闭翻译后仅显示识别原文、不调用翻译模型。翻译缓存默认保存到本地 SQLite（30 天 / 5 万条 / 50MB 上限）；Redis 模式会同时写入本地作为断线回退。 </div>
           <div class="sub-test-result" id="subtitleTestResult" hidden></div>
         </div>
         <div class="sub-dialog-actions">
@@ -249,6 +271,46 @@
           <span class="sub-spacer"></span>
           <button id="subtitleCancelBtn" class="sub-btn" type="button">取消</button>
           <button id="subtitleSaveBtn" class="sub-btn primary" type="button">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="sub-modal" id="themeModal" hidden>
+      <div class="sub-dialog theme-dialog" role="dialog" aria-modal="true" aria-label="外观主题与配色">
+        <div class="sub-dialog-head">
+          <div class="sub-dialog-title">外观主题与配色</div>
+          <button id="themeModalCloseBtn" class="icon-btn" type="button" title="Close" aria-label="Close"></button>
+        </div>
+        <div class="sub-dialog-body">
+          <div class="sub-field">
+            <span class="sub-label">主题预设</span>
+            <div class="theme-presets" id="themePresets">
+              <button class="theme-preset" type="button" data-preset="midnight"><i style="--sw-bg:#13131d;--sw-accent:#7c7ca8"></i><span>午夜</span></button>
+              <button class="theme-preset" type="button" data-preset="ocean"><i style="--sw-bg:#0b1420;--sw-accent:#4aa8d8"></i><span>海洋</span></button>
+              <button class="theme-preset" type="button" data-preset="aurora"><i style="--sw-bg:#141020;--sw-accent:#8e7cf0"></i><span>极光</span></button>
+              <button class="theme-preset" type="button" data-preset="forest"><i style="--sw-bg:#0e1713;--sw-accent:#5cc89a"></i><span>森林</span></button>
+              <button class="theme-preset" type="button" data-preset="ember"><i style="--sw-bg:#1a1210;--sw-accent:#f08a5d"></i><span>琥珀</span></button>
+              <button class="theme-preset" type="button" data-preset="dawn"><i style="--sw-bg:#f3ede2;--sw-accent:#b0663c"></i><span>晨光</span></button>
+            </div>
+          </div>
+          <div class="theme-color-row">
+            <span class="sub-label">强调色</span>
+            <input id="themeAccentInput" class="theme-color-input" type="color" value="#7c7ca8" aria-label="强调色">
+            <span id="themeAccentValue" class="theme-color-value">#7c7ca8</span>
+            <button id="themeAccentReset" class="sub-btn theme-reset-color" type="button" hidden>跟随主题</button>
+          </div>
+          <div class="theme-color-row">
+            <span class="sub-label">背景色</span>
+            <input id="themeBackgroundInput" class="theme-color-input" type="color" value="#13131d" aria-label="背景色">
+            <span id="themeBackgroundValue" class="theme-color-value">#13131d</span>
+            <button id="themeBackgroundReset" class="sub-btn theme-reset-color" type="button" hidden>跟随主题</button>
+          </div>
+          <div class="sub-hint" id="themeHint">选择主题预设会应用整套配色；也可以单独调整强调色和背景色。修改即时生效并自动保存，地球仪、面板和地图会同步使用新配色。</div>
+        </div>
+        <div class="sub-dialog-actions">
+          <button id="themeResetBtn" class="sub-btn" type="button">恢复默认</button>
+          <span class="sub-spacer"></span>
+          <button id="themeDoneBtn" class="sub-btn primary" type="button">完成</button>
         </div>
       </div>
     </div>

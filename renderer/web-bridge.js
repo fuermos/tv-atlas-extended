@@ -113,7 +113,9 @@
       return Promise.resolve(Date.now() - (Number(entry.mtimeMs) || 0) > CACHE_MINUTES * 60 * 1000)
     },
     stateGet: () => Promise.resolve(Object.assign({
-      favorites: [], recent: [], volume: 70, muted: false, lastStation: null
+      favorites: [], recent: [], volume: 70, muted: false, lastStation: null,
+      contentMode: 'tv', radioFavorites: [], radioRecent: [], lastRadioStation: null,
+      appearance: { preset: '', accent: '', background: '' }
     }, state)),
     stateSet: patch => {
       if (patch && typeof patch === 'object') {
@@ -122,11 +124,24 @@
         if (Number.isFinite(Number(patch.volume))) state.volume = Math.max(0, Math.min(100, Math.round(Number(patch.volume))))
         if ('muted' in patch) state.muted = patch.muted === true
         if ('lastStation' in patch) state.lastStation = patch.lastStation
+        if (patch.contentMode === 'radio' || patch.contentMode === 'tv') state.contentMode = patch.contentMode
+        if (Array.isArray(patch.radioFavorites)) state.radioFavorites = patch.radioFavorites.slice(0, 500)
+        if (Array.isArray(patch.radioRecent)) state.radioRecent = patch.radioRecent.slice(0, 30)
+        if ('lastRadioStation' in patch) state.lastRadioStation = patch.lastRadioStation
+        if (patch.appearance && typeof patch.appearance === 'object') state.appearance = patch.appearance
         saveStateSoon()
       }
       return Promise.resolve(true)
     },
     clipboardWrite: text => { copyText(text); return Promise.resolve(true) },
+    openExternal: url => {
+      try {
+        const parsed = new URL(String(url || ''))
+        if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) return Promise.resolve(false)
+        window.open(parsed.href, '_blank', 'noopener,noreferrer')
+        return Promise.resolve(true)
+      } catch (error) { return Promise.resolve(false) }
+    },
     windowMinimize: () => Promise.resolve(false),
     windowClose: () => Promise.resolve(false),
     windowToggleMaximize: () => Promise.resolve(false),

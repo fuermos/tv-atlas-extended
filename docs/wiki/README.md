@@ -25,6 +25,7 @@
 | [releases/v1.2.10.md](releases/v1.2.10.md) | 1.2.10：默认接入 LM Studio `hy-mt3-1.8b`（默认 `http://192.168.0.3:1234/v1`）+ 官方单轮 prompt/采样参数/p2 缓存；会话延迟指标、字幕历史 TXT/CSV/SRT 导出、独立置顶悬浮字幕窗（Windows，已发布 GitHub Release） |
 | [releases/v1.2.11.md](releases/v1.2.11.md) | 1.2.11：多平台打包（Windows x64 便携 exe、Linux x64 AppImage、macOS x64/arm64 zip）+ 应用内 GitHub Release 检查/下载/SHA-256 校验/一键升级 + GitHub Actions 多平台构建 workflow |
 | [releases/v1.2.12.md](releases/v1.2.12.md) | 1.2.12：旧 `state.json` 中历史默认翻译模型（`hy-mt2-1.8b` / `qwen3-4b-instruct-2507`）按 `defaultsVersion: 2` 一次性迁移到 `hy-mt3-1.8b`，自定义模型与迁移后手动选择保留；四平台同步构建发布 |
+| [releases/v1.3.0.md](releases/v1.3.0.md) | 1.3.0：整合 Radio Browser 收音机模式与 TV/Radio 切换（含 M3U/PLS 中继解析、收音机字幕复用）；字幕与翻译拆成两个独立开关；6 套主题（午夜/海洋/极光/森林/琥珀/晨光）+ 自定义强调色/背景色；GitHub 同类项目调研与后续改进路线；四平台同步发布 |
 
 ## 项目定位与许可
 
@@ -35,7 +36,9 @@
 
 ## 当前状态（2026-12）
 
-- 最新版本：**1.2.12**（已发布 GitHub Release [`v1.2.12`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.12)，release id `489849852`，tag 指向 `e092f20`：修复旧 `state.json` 已保存的历史默认翻译模型未跟随升级的问题，引入 `SUBTITLE_CONFIG_VERSION = 2` 与 `migrateLegacySubtitleDefaults`，旧配置缺 `defaultsVersion` 时一次性把 `hy-mt2-1.8b` / `qwen3-4b-instruct-2507` 映射到 `hy-mt3-1.8b`，自定义模型与迁移后手动选择保留；同步构建 Windows/Linux/macOS 四平台包；实时字幕仍仅 Windows 启用）。
+- 最新版本：**1.3.0**（2026-12-23）：整合 **Radio Browser 收音机模式**（TV/Radio 切换、500 个带地理坐标热门台、国家/搜索/随机/收藏/最近、M3U/PLS/M3U8 中继解析、收音机复用实时字幕）；**字幕 / 翻译双开关**（关闭翻译时仅显示识别原文且不调用翻译模型/短语包/缓存，在途翻译中止）；**6 套主题 + 自定义强调色/背景色**（`state.appearance` 持久化并同步地球仪配色）；同步构建 Windows / Linux / macOS 四平台包。详见 [releases/v1.3.0.md](releases/v1.3.0.md)。
+- 1.3.0 验证摘要：单测 **80/80**（74 + 收音机核心 5 + `translateEnabled` 1）；Radio Browser 真实冒烟（`de1` 镜像，world 500 / JP 141 / jazz 161 / random 60）；源码 Electron 与 Windows 便携包探针验证收音机播放（`Jazz24`、`101 SMOOTH JAZZ`）、字幕复用、收藏与模式隔离持久化、6 主题切换与自定义配色持久化、字幕原文模式（关闭翻译时 `translation=""`、不显示“翻译中/失败”、悬浮 payload 去重）、恢复翻译开关；`consoleErrors=[]`。Linux/macOS 交叉构建验证见发布页。
+- 上一版本：**1.2.12**（已发布 GitHub Release [`v1.2.12`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.12)，release id `489849852`，tag 指向 `e092f20`：修复旧 `state.json` 已保存的历史默认翻译模型未跟随升级的问题，引入 `SUBTITLE_CONFIG_VERSION = 2` 与 `migrateLegacySubtitleDefaults`，旧配置缺 `defaultsVersion` 时一次性把 `hy-mt2-1.8b` / `qwen3-4b-instruct-2507` 映射到 `hy-mt3-1.8b`，自定义模型与迁移后手动选择保留；同步构建 Windows/Linux/macOS 四平台包；实时字幕仍仅 Windows 启用）。
 - 1.2.12 验证：单测 **74/74**（新增 1 条默认模型迁移测试）；Windows 1.2.12 便携包旧配置迁移探针 exit=0（旧 `127.0.0.1` + `hy-mt2-1.8b` 启动后迁移为 `192.168.0.3` + `hy-mt3-1.8b` + `defaultsVersion:2`，设置弹窗显示一致；手动改回 `hy-mt2-1.8b` 保存后保留且版本仍为 2）；干净 profile 探针确认默认 `hy-mt3-1.8b` / `192.168.0.3:1234/v1` / `defaultsVersion:2`；Linux AppImage headless 探针迁移后配置/state 一致并截图正常；macOS x64/arm64 zip `unzip -t`、架构、Info.plist 版本与 `app.asar` 内容（更新器/迁移函数/版本 1.2.12）检查通过，详见 [releases/v1.2.12.md](releases/v1.2.12.md)。
 - 上一版本：**1.2.11**（GitHub Release [`v1.2.11`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.11)，release id `489695101`，tag 指向 `66a484c`：恢复 Windows x64 便携 exe、Linux x64 AppImage、macOS x64 / arm64 zip 四平台包，并新增应用内 GitHub Release 检查、下载进度、SHA-256 校验与一键升级（Windows portable / Linux AppImage / macOS zip 各自替换策略）；实时字幕仍仅 Windows 启用）。
 - 1.2.11 验证：单测 **73/73**（新增 `tests/updater.test.js` 10 条：semver、平台映射、资产选择、API/Atom 回退、URL 白名单、下载+SHA-256+复用、失败清理）；Windows 便携包干净 profile 探针 exit=0（`version=1.2.11`、平台 Windows x64、更新弹窗/API 检查成功、无更新状态正确）；开发态模拟可用更新确认红点、Release notes、下载并一键升级按钮；Linux AppImage headless 探针 exit=0（`version=1.2.11`、平台 Linux x64、API 检查成功）；macOS x64/arm64 zip 完整性与结构检查通过（`unzip -t`、Info.plist 1.2.11、x86_64/arm64、`app.asar` 含 `updater.js`），详见 [releases/v1.2.11.md](releases/v1.2.11.md)。

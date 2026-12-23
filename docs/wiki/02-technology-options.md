@@ -368,3 +368,41 @@
 - 1.2.11 一键升级边界：当前 GitHub Release 未启用代码签名/公证，升级校验为 HTTPS + GitHub API SHA-256 digest + 大小校验（Atom 回退无 digest，仅 HTTPS/大小校验）；无差分下载，每次升级约 350–430MB。Windows 升级依赖 PowerShell helper 在当前进程退出后启动新 exe；Linux 自动替换依赖 `APPIMAGE` 环境变量；macOS 自动替换要求安装位置可写且不在 AppTranslocation/只读卷，否则回退手动安装。GitHub API 未认证限额约 60 次/小时，超出时使用 atom 回退或稍后重试。
 - 1.2.11 Linux/macOS 包仍不启用实时字幕（仅 Windows 有系统回环采集与字幕引擎）；非 Windows 的字幕支持仍待后续跨平台音频采集方案。
 - 1.2.12 默认模型迁移只对缺少 `defaultsVersion: 2` 的旧配置执行一次，且只映射已知历史默认值 `hy-mt2-1.8b` / `qwen3-4b-instruct-2507`；自定义模型名、以及迁移后在设置里手动选回的 `hy-mt2-1.8b` 会保留。迁移到 `hy-mt3-1.8b` 后首次翻译会重新请求并写入新模型 key 的缓存（旧模型缓存不复用，但不删除）。Linux/macOS 设置弹窗不提供字幕配置入口（实时字幕仅 Windows）。
+## 8. 1.3.0 调研、双源整合与可定制外观（2026-12-23）
+
+### 8.1 GitHub 同类项目调研（实际检索结果）
+- **IPTV/播放器**：`4gray/iptvnator`（约 8162 stars，TypeScript，2026-12-23 更新）— 跨平台 IPTV 播放器，支持 M3U/M3U8、Xtream Codes、Live TV 分组/搜索/收藏、电影剧集、外部 MPV/VLC/IINA 播放、自托管 PWA 与键盘操作；参考其内容源管理、分组与播放器体验。其他：`m3ue/m3u-editor`（922 stars，自托管 M3U/EPG 管理）、`ahXN00/OwnTV`（991 stars，Android TV IPTV）、`infinitel8p/Extreme-InfiniTV`（232 stars，跨平台 IPTV）。
+- **电台播放器**：`sreyassanker/nostuwavzz`（2 stars，TypeScript，2026-08-22）— 基于 radio-browser.info，3D globe + 离线优先本地目录 + SQLite/IndexedDB 全文检索 + favicon 缓存 + 自动重连/缓冲/睡眠定时 + 跨平台 Tauri；最值得借鉴的是“目录本地缓存 + 检索 + 台标缓存 + 断线恢复”。`akhildec24/www-radio`（0 stars，JavaScript）— Radio Browser + 3D globe + 国家/语言/标签/码率筛选 + 无坐标国家估算，验证我们 globe + 国家估算的接入方式。目录与 API：`segler-alex/radiobrowser-api-rust`（236 stars）、`ivandotv/radio-browser-api`（118 stars）确认 Radio Browser 免费开放目录与镜像可切换。
+- **字幕/翻译**：`ryviuszero/Fast-Sub`（9 stars，本地优先字幕生成/翻译桌面端）、`Zaious/ownvoice-meet`（167 stars，实时字幕）、`msmahdinejad/avorythm`（102 stars，实时翻译/字幕/配音）、`MuuCake/LiveCaptions-Translator-Buddy`（88 stars）。
+- **结论**：我们的实时字幕链路已领先多数同类；优先把“电视 + 收音机双源”整合进同一地球仪/播放器/字幕体系；后续按路线补“本地全文检索缓存、台标磁盘缓存、睡眠定时/自动重连、自定义 M3U/EPG 导入”。
+
+### 8.2 收音机数据源与缓存：为什么选 Radio Browser
+- Radio Browser 免费开放、无需 API Key、支持 `search`/`countrycode`/`random`/`has_geo_info` 与镜像列表；对轻量开源桌面应用比自建目录/Xtream 账户更合适。
+- 方案对比：
+  - **只走单一镜像**：简单但单点故障；采用 `de1 → at1 → nl1 → fi1 → all` 顺序回退 + 记住可用镜像；
+  - **只靠网络实时查询**：每次切换/搜索延迟高；采用 24h 文件缓存（world 500、重点国家）+ 10 分钟搜索内存缓存 + 失败回退旧缓存；
+  - **全量同步所有电台**：目录巨大且首次启动慢；采用热门 500 带坐标 + 国家/搜索按需加载，渲染层本地预览与远程合并。
+- 统一数据模型：Radio Browser 行规范成与 Famelack 相同的 station 字段并加 `kind:'radio'`，因此收藏/最近/搜索/地球仪/字幕播放器全部复用；用独立 `radioFavorites/radioRecent/radioWorld` 缓存与 `S.libraries` 隔离，避免两源串数据。
+
+### 8.3 播放列表流中继：M3U/PLS 解析 vs HLS
+- 收音机目录中大量 `url_resolved` 指向 `.m3u/.m3u8/.pls` 或返回 `mpegurl`/`scpls` 类型；浏览器/Electron `<video>` 不能直接播放 M3U/PLS。
+- 方案对比：
+  - **直接丢给 Hls.js**：只对 HLS 有效，M3U/PLS 仍失败；
+  - **在渲染层拉取解析**：会受 CORS、混合内容影响；
+  - **复用本地 `/stream` 中继并在主进程解析**：`handleStream` 区分 HLS（重写播放列表）与普通 M3U/PLS（`extractFirstPlaylistUrl` 取首个流后 302 到 `/stream?url=...`），同时保留公共地址校验（SSRF 防护）与 16MB 限制；收音机与 HLS 电视共用中继，行为可单测可回退。
+- 取舍：解析器只取首个合法流、不递归无限跳转；相对 URL 用 `new URL(url, baseUrl)` 规范化，支持 PLS `FileN=` 与 M3U 注释；无法识别为播放列表的响应原样回传或 502。
+
+### 8.4 字幕 / 翻译双开关的架构取舍
+- 目标：翻译模型在局域网共享（可能无显卡/计费/占用），用户可能只想看原文或临时关翻译；必须彻底停止翻译请求，而不是只隐藏 UI。
+- 方案对比：
+  - **只在渲染层隐藏译文**：实现简单但仍在请求模型/占缓存，违背“关闭翻译”的本意；
+  - **主进程引擎级门控 + 渲染层展示适配**（采用）：`translateEnabled` 进入字幕配置与状态持久化；引擎在所有翻译入口（草稿预览、句末投机、最终翻译）提前返回，关闭时中止在途请求并让当前句回退原文；渲染层只显示原文主字幕，纯音乐仍只显示“音乐”，悬浮窗同步去重；
+  - **把字幕按钮拆成模式选择菜单**：多操作步骤；采用并排两个按钮（「字幕」与「翻译」）直接切换，保存偏好。
+
+### 8.5 外观主题与自定义配色的取舍
+- 方案对比：
+  - **仅保留深/浅两套 + 系统主题**：不满足“做几个主题 + 整体颜色可调”；
+  - **引入 CSS-in-JS/设计系统**：对现有原生 DOM/CSS 应用过重；
+  - **CSS 变量预设 + 内联自定义变量覆盖 + Canvas 调色板同步**（采用）：每套主题只定义一组 `--bg/--fg/--accent/--map-*` 变量；`body[data-theme]` 与 `body.light/dark` 负责预设切换；自定义强调色/背景色以内联 CSS 变量覆盖，并根据背景亮度自动选择深/浅文字与地图配色；`applyPalette()` 同步地球仪渲染。
+- 兼容与数据：`appearance` 存入 `state.json` 顶层（默认 `{preset:'', accent:'', background:''}`），旧配置自动补默认；`preset:''` 跟随旧主进程明暗主题，显式主题或自定义背景优先；颜色只接受 `#rrggbb`，防止注入异常样式。
+

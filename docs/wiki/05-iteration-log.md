@@ -24,6 +24,42 @@
 
 | 1.2.12 | 2026-12-20 | 旧 `state.json` 默认翻译模型迁移到 `hy-mt3-1.8b` | `subtitle.js` 新增 `SUBTITLE_CONFIG_VERSION = 2`、`LEGACY_DEFAULT_MODELS`（hy-mt2-1.8b / qwen3-4b-instruct-2507）与 `migrateLegacySubtitleDefaults`；`DEFAULT_SUBTITLE_CONFIG`/`sanitizeSubtitleConfig` 保留 `defaultsVersion`；`main.js` `loadState()` 在 sanitize 前迁移；迁移后手动选择保留；新增 1 条迁移单测；版本 1.2.12 + 三平台 artifactName + 四平台包构建 | 单测 74/74（Node 22）；Windows 便携包旧配置迁移探针 exit=0（`127.0.0.1`+`hy-mt2-1.8b` → `192.168.0.3`+`hy-mt3-1.8b`+`defaultsVersion:2`，弹窗显示一致，手动改回 hy-mt2 保存保留）；干净 profile 探针默认值正确；Linux AppImage headless 迁移探针 exit=0 且 state 迁移一致；macOS x64/arm64 zip 完整性/架构/Info.plist/app.asar 内容检查通过 | 四平台 1.2.12 包已构建并本地保留在 `release-1.2.12/`（Windows 427,060,146 bytes、Linux 375,392,686、macOS x64 363,280,508、macOS arm64 359,129,672）；已发布 GitHub Release `v1.2.12`（release id `489849852`，tag 指向 `e092f20`，四平台资产均 `state=uploaded` 且 digest 与本地一致，asset id：Windows `909801792`、Linux `909809497`、macOS x64 `909816672`、macOS arm64 `909824124`）；旧产物与旧 Release 全部保留；见 [releases/v1.2.12.md](releases/v1.2.12.md) |
 
+| 1.3.0 | 2026-12-23 | 双源整合（TV / Radio）+ 字幕/翻译双开关 + 多主题自定义配色（2026-12-23） | 接入 Radio Browser 多镜像/24h 缓存/radio-world/country/search/random、M3U/PLS 中继解析、TV/Radio 切换与独立收藏/最近/缓存、收音机舞台与字幕复用；`translateEnabled` 引擎级门控 + `abortPendingTranslations()` + 双按钮；6 套主题 + 自定义强调色/背景色（`state.appearance` + 地球仪调色板同步）；GitHub 同类项目调研 | 单测 **80/80**；Radio Browser 真实冒烟（500/141/161/60）；源码 + Windows 便携包探针（收音机播放/字幕、主题/自定义色/浅色、翻译关仅原文且无译文、恢复翻译）；Linux AppImage headless（radio 500、dawn、state 落盘）；macOS x64/arm64 zip 完整性 + asar 检查 | 四平台 1.3.0 包本地保留在 `release-1.3.0/`；已发布 GitHub Release `v1.3.0`（元数据见 HANDOFF 与 `releases/v1.3.0.md`）；旧产物与旧 Release 全部保留 |
+
+## 1.3.0 详细记录（2026-12-23）
+
+### 目标与问题
+
+- 用户要求不再只做原版移植：先 GitHub 调研并给出整体改进方向，实际整合收音机（TV/Radio 可切换，收音机也能字幕/翻译）；随后追加“字幕和翻译做成两个开关”“做几个主题”“整体外观颜色要可以调整”。
+- 现状缺口：只有电视单源；字幕与翻译绑定在一个开关中；界面只有深/浅两套主题，无法自定义配色；收音机目录/播放列表解析未接入。
+
+### 调研与选型
+
+- 调研 `4gray/iptvnator`、`sreyassanker/nostuwavzz`、`akhildec24/www-radio`、`segler-alex/radiobrowser-api-rust`、`ivandotv/radio-browser-api`、`ryviuszero/Fast-Sub`、`Zaious/ownvoice-meet`、`msmahdinejad/avorythm`、`MuuCake/LiveCaptions-Translator-Buddy`、`m3ue/m3u-editor`、`ahXN00/OwnTV`、`infinitel8p/Extreme-InfiniTV`（详见 `02-technology-options.md` 第 8 节）。
+- 选择 Radio Browser + 多镜像回退 + 24h 目录缓存 + 统一 station 模型；流中继在主进程解析普通 M3U/PLS 首个流，HLS 继续重写；翻译开关做引擎级门控以彻底停止请求；主题用 CSS 变量预设 + 内联自定义变量 + Canvas 调色板同步。
+
+### 落地改动
+
+- 后端 `server/core.js`：版本 1.3.0；`RADIO_UA`/`MAX_RADIO_BYTES`/`DEFAULT_RADIO_MIRRORS`；`radioFetch`/`normalizeRadioRows`/`cachedRadioFetch`；`radio-world`/`radio-more`/`radio-country`/`radio-search`/`radio-random`；`handleStream` 支持 M3U/PLS 302 与 HLS 重写；导出 playlist helpers。
+- 桌面与 Web 状态：`main.js`/`web-bridge.js` 增加 `contentMode`、`radioFavorites`、`radioRecent`、`lastRadioStation`、`appearance`；`sanitizeStation` 增加 `kind`；`cachePath` 支持 radio 缓存；`external:open` 允许无 userinfo http/https；`subtitle:set-translation-enabled` IPC + `abortPendingTranslations`。
+- 字幕引擎 `subtitle.js`：`translateEnabled` 默认开启/兼容旧配置/可关；`isTranslationEnabled`；预览/投机/最终翻译入口全部门控；关闭时当前句原文回退；`getStatus().translationEnabled`。
+- 渲染层：TV/Radio 切换器、独立源缓存库、模式切换竞态保护、收音机舞台/台标/FM 回退/均衡器/收藏最近、收音机经 `/stream` 代理；字幕与翻译双按钮、关闭翻译时原文大号主字幕/音乐单行/悬浮窗去重；主题弹窗 6 预设 + 强调色/背景色自定义 + 自动明暗与地图派生 + `state.appearance` 持久化；台标 `no-referrer`。
+- 测试与文档：`tests/radio-core.test.js` 5 条 + `translateEnabled` 单测 1 条；HANDOFF/README/wiki 架构、选型、演进、测试、迭代记录与 `releases/v1.3.0.md`。
+
+### 验证摘要
+
+- `node --test`：**80/80 PASS**（Windows Node 22）。
+- Radio Browser 真实冒烟：`de1` 镜像；`radio-world` 500（首条 Classic Vinyl HD US，约 2.9s）、`radio-country JP` 141、`radio-search jazz` 161、`radio-random` 60。
+- 源码 `probe-radio-1.3.0.js`：Radio 500/搜索 161/播放 `Jazz24` 本地 relay/舞台/收藏最近与模式隔离/字幕可启动/无 console error。
+- 源码 + 便携包 `probe-ui-1.3.0.js`：6 主题、ocean/dawn 计算变量与持久化、自定义 accent/bg 持久化、重置默认；收音机播放 `101 SMOOTH JAZZ`；翻译关后 `translationEnabled=false`、字幕 chip 含“原文”、识别行 `translation=""`（真实语音“昨天把它修好了。”与“音乐”）、悬浮 payload 去重；恢复翻译 `translationEnabled=true`；`consoleErrors=[]`。截图见 `release-1.3.0/verify/ui-portable/`。
+- Linux AppImage 远端 headless：`version=1.3.0`、Radio 500、6 预设、dawn `#f3ede2`/`#b0663c`、state 落盘 `contentMode=radio`/`appearance.preset=dawn`/`translateEnabled=true`。
+- macOS x64/arm64 zip：`unzip -tq` 通过、架构 x86_64/arm64、Info.plist 1.3.0、两包 `app.asar` 包含 updater/双开关/主题/Radio 核心与版本 1.3.0（未在真实 macOS 设备 GUI 启动）。
+
+### 产物与遗留
+
+- 四平台 1.3.0 产物保存在 `release-1.3.0/`（Windows 427,072,396 bytes / Linux 375,404,999 / macOS x64 363,292,078 / macOS arm64 359,141,242）；旧 `release-1.2.0`–`release-1.2.12` 与旧 Release 不动。
+- 遗留：无签名/公证、无差分下载、GitHub API 限流回退 Atom、macOS 自动替换未实机验证、Linux/macOS 字幕未启用；收音机台标依赖第三方 favicon（回退 FM）；暂未做 EPG/睡眠定时/自定义 M3U 导入/本地全文检索（写入后续路线）。
+
 ## 1.2.12 详细记录（2026-12-20）
 
 ### 目标与问题

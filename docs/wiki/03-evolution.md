@@ -206,3 +206,23 @@
 - 1.1.3 及更早的产物保留在本机 `dist/`、`release-dist/`，未经用户确认不删除、不覆盖；发布新版本只用新文件名。
 - 配置文件中的旧字幕配置会被 `sanitizeSubtitleConfig` 自动补齐 `engine: 'auto'`、1.2.4 新增 `cacheBackend: 'sqlite'` 与 `redisUrl: ''`、1.2.5 新增 `previewMode: 'early'`、1.2.10 新增 `overlayEnabled: false` / `overlayFontSize: 24` / `overlayOpacity: 0.85`，并把旧默认 `127.0.0.1`/`localhost`/`[::1]` 的 `:1234/v1` 地址迁移到 `http://192.168.0.3:1234/v1`、缺省模型补 `hy-mt3-1.8b`；1.2.12 新增 `defaultsVersion: 2` 并在 `loadState()` 一次性把缺少版本的旧配置中的历史默认模型 `hy-mt2-1.8b` / `qwen3-4b-instruct-2507` 迁移到 `hy-mt3-1.8b`（自定义模型与迁移后的手动选择保留），无需手动迁移；旧版无持久化缓存文件，首次启动 1.2.4+ 自动创建 `translation-cache.sqlite`（或选“仅内存”不落盘）；悬浮窗位置尺寸存于 `state.settings.overlayBounds`。
 - 两个模型均不提交 Git；构建前运行 `npm run model:fetch`。
+
+## 阶段十七：1.3.0 — 双源整合（TV / Radio）+ 字幕翻译双开关 + 多主题自定义配色（2026-12-23）
+
+- **定位变化**：从“原版电视移植 + 字幕增强”推进为自有产品：同一地球仪与播放器内整合电视频道与网络电台，统一搜索/收藏/最近/字幕/翻译体验。
+- **收音机整合**：
+  - 接入 Radio Browser 多镜像（`de1/at1/nl1/fi1/all` 回退）与 24h 本地目录缓存；新增 `radio-world`/`radio-more`/`radio-country`/`radio-search`/`radio-random` 服务端动作；
+  - 播放流统一走本地 `/stream` 中继，新增普通 M3U/PLS 首个流解析 + 302，与既有 HLS 重写并存；SSRF 防护与大小限制保留；
+  - 顶部 TV/Radio 切换器、Radio 标签、收音机舞台（台标/FM 回退、LIVE RADIO、元信息、动态光晕、均衡器）、收藏/最近/上次电台隔离持久化；模式切换防竞态；
+  - Windows 收音机播放复用系统回环实时字幕与翻译（已探针验证 `101 SMOOTH JAZZ` 播放 + 字幕启动 + 识别到语音/音乐）。
+- **字幕 / 翻译双开关**：`translateEnabled` 配置 + 引擎级门控 + `abortPendingTranslations()`；UI 拆分「字幕」与「翻译」两按钮；关闭翻译时只显示原文、纯音乐显示“音乐”，不调用短语包/缓存/模型、不显示翻译中/失败；开启即恢复完整翻译链路。
+- **多主题 + 自定义配色**：6 套主题（午夜/海洋/极光/森林/琥珀/晨光浅色）+ 强调色/背景色自定义（自动明暗与地图派生）+ `state.appearance` 持久化 + 地球仪 Canvas 同步。
+- **调研与验证**：GitHub 同类项目调研（iptvnator、nostuwavzz、www-radio 等）写入 wiki 02 第 8 节；单测 80/80；Radio Browser 真实冒烟与源码/Windows 便携包探针通过；四平台同步构建发布。
+- **后续路线（基于 1.3.0 调研与整体软件评估，按优先级）**：
+  1. **高**：本地电台目录全文检索缓存（借鉴 nostuwavzz 的 SQLite FTS/离线目录）、台标 favicon 本地磁盘缓存（失效自动 FM 回退更稳定）；
+  2. **高**：播放体验补齐——睡眠定时、自动重连/缓冲状态提示、电台/频道自定义 M3U 导入与分组（参考 iptvnator/m3u-editor）；
+  3. **中**：EPG 节目单与“正在播放”元信息（Radio Browser 不提供统一 EPG，可用 ICY 元数据/在线节目单按需扩展）；
+  4. **中**：字幕延迟继续优化——LRC/上下文术语记忆、热词自动积累与短语包增量更新（用户提出的“累计翻译数据打包/初始化常用语言”继续迭代）；
+  5. **中**：Linux/macOS 实时字幕（PipeWire/PulseAudio monitor、ScreenCaptureKit/BlackHole 采集与平台二进制打包）；
+  6. **低**：多语言界面、更多主题预设/壁纸、电台音质选择与均衡器可视化增强。
+

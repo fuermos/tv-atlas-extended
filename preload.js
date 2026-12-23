@@ -64,6 +64,7 @@ contextBridge.exposeInMainWorld('tvAtlas', {
   subtitleState: () => ipcRenderer.invoke('subtitle:state'),
   subtitleGetConfig: () => ipcRenderer.invoke('subtitle:get-config'),
   subtitleSetConfig: config => ipcRenderer.invoke('subtitle:set-config', config),
+  subtitleSetTranslationEnabled: enabled => ipcRenderer.invoke('subtitle:set-translation-enabled', enabled !== false),
   subtitleTest: config => ipcRenderer.invoke('subtitle:test', config),
   subtitleCacheStats: () => ipcRenderer.invoke('subtitle:cache-stats'),
   subtitleClearCache: () => ipcRenderer.invoke('subtitle:cache-clear'),

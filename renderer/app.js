@@ -18,7 +18,14 @@
   const el = {
     body: document.body,
     header: $('header'), searchInput: $('searchInput'), randomBtn: $('randomBtn'),
+    sourceSwitch: $('sourceSwitch'),
     updateBtn: $('updateBtn'), helpBtn: $('helpBtn'), closeBtn: $('closeBtn'),
+    themeBtn: $('themeBtn'), themeModal: $('themeModal'), themeModalCloseBtn: $('themeModalCloseBtn'),
+    themeDoneBtn: $('themeDoneBtn'), themeResetBtn: $('themeResetBtn'),
+    themePresets: $('themePresets'), themeAccentInput: $('themeAccentInput'),
+    themeBackgroundInput: $('themeBackgroundInput'), themeAccentValue: $('themeAccentValue'),
+    themeBackgroundValue: $('themeBackgroundValue'), themeAccentReset: $('themeAccentReset'),
+    themeBackgroundReset: $('themeBackgroundReset'),
     updateModal: $('updateModal'), updateModalCloseBtn: $('updateModalCloseBtn'),
     updateCurrentVersion: $('updateCurrentVersion'), updatePlatformBadge: $('updatePlatformBadge'),
     updateStatusText: $('updateStatusText'), updateProgress: $('updateProgress'),
@@ -33,10 +40,13 @@
     zoomInBtn: $('zoomInBtn'), zoomOutBtn: $('zoomOutBtn'),
     mapHint: $('mapHint'), signalCount: $('signalCount'),
     videoPip: $('videoPip'), pipBar: $('pipBar'), pipTitle: $('pipTitle'),
-    pipCcBtn: $('pipCcBtn'), pipSubSettingsBtn: $('pipSubSettingsBtn'),
+    pipCcBtn: $('pipCcBtn'), pipTranslateBtn: $('pipTranslateBtn'), pipSubSettingsBtn: $('pipSubSettingsBtn'),
     pipSignInBtn: $('pipSignInBtn'), pipOpenBtn: $('pipOpenBtn'),
     pipExpandBtn: $('pipExpandBtn'), pipCloseBtn: $('pipCloseBtn'),
     pipStage: $('pipStage'), pipMessage: $('pipMessage'),
+    radioStage: $('radioStage'), radioStageGlow: $('radioStageGlow'),
+    radioArtImg: $('radioArtImg'), radioArtFallback: $('radioArtFallback'),
+    radioStageName: $('radioStageName'), radioStageMeta: $('radioStageMeta'), radioStageTip: $('radioStageTip'),
     subtitleOverlay: $('subtitleOverlay'), subtitleChip: $('subtitleChip'),
     subtitleLines: $('subtitleLines'), subtitleEngine: $('subtitleEngine'),
     subtitleModal: $('subtitleModal'), subtitleModalCloseBtn: $('subtitleModalCloseBtn'),
@@ -70,6 +80,10 @@
   }
 
   const S = {
+    contentMode: 'tv',
+    appearance: { preset: '', accent: '', background: '' },
+    systemDark: true,
+    libraries: { tv: null, radio: null },
     countries: [],
     worldCountries: [],
     countryNames: {},
@@ -135,6 +149,112 @@
     return M.indexByUuid(S.favorites, uuid) >= 0
   }
 
+  // ------------------------------------------------------------ source modes
+  function isRadioMode() {
+    return S.contentMode === 'radio'
+  }
+
+  function sourceLabel() {
+    return isRadioMode() ? 'Radio Browser' : 'Famelack'
+  }
+
+  function activePatch(patch) {
+    if (!patch || typeof patch !== 'object' || !isRadioMode()) return patch
+    const mapped = Object.assign({}, patch)
+    if ('favorites' in mapped) { mapped.radioFavorites = mapped.favorites; delete mapped.favorites }
+    if ('recent' in mapped) { mapped.radioRecent = mapped.recent; delete mapped.recent }
+    if ('lastStation' in mapped) { mapped.lastRadioStation = mapped.lastStation; delete mapped.lastStation }
+    return mapped
+  }
+
+  function persistActiveState(patch) {
+    if (!patch || typeof patch !== 'object') return Promise.resolve(false)
+    return TA.stateSet(activePatch(patch)).catch(() => false)
+  }
+
+  function captureLibrary() {
+    if (!S.libraries || typeof S.libraries !== 'object') S.libraries = { tv: null, radio: null }
+    S.libraries[S.contentMode] = {
+      worldStations: S.worldStations,
+      favorites: S.favorites,
+      recent: S.recent,
+      lastStation: S.lastStation
+    }
+  }
+
+  function loadLibraryData(mode) {
+    const library = (S.libraries && S.libraries[mode]) || { worldStations: [], favorites: [], recent: [], lastStation: null }
+    S.worldStations = Array.isArray(library.worldStations) ? library.worldStations : []
+    S.favorites = Array.isArray(library.favorites) ? library.favorites : []
+    S.recent = Array.isArray(library.recent) ? library.recent : []
+    S.lastStation = library.lastStation || null
+  }
+
+  function resetBrowseView() {
+    S.results = []
+    S.mode = 'world'
+    S.activeCountryCode = ''
+    S.activeCountryName = ''
+    S.browsedCountryCode = ''
+    S.countryCacheLoaded = false
+    S.selectedIndex = -1
+    S.selectedStation = null
+    S.keyboardSelectionVisible = false
+    S.fetchError = ''
+    S.localError = ''
+    S.fetching = false
+    S.randomPending = false
+    S.randomEpoch += 1
+    S.lastRandomUuid = ''
+    S.worldExpansionMisses = 0
+    S.expandRunning = false
+    S.recordedStationUuid = ''
+    clearTimeout(expandTimer)
+    // Invalidate any in-flight fetch from the previous source so TV results
+    // can never be merged into the radio catalog (or vice versa).
+    fetchSequence += 1
+    activeFetch = null
+    pendingFetch = null
+  }
+
+  function updateModeChrome() {
+    const radio = isRadioMode()
+    if (el.sourceSwitch) {
+      for (const button of el.sourceSwitch.querySelectorAll('.source-btn')) {
+        const selected = button.dataset.source === (radio ? 'radio' : 'tv')
+        button.classList.toggle('selected', selected)
+        button.setAttribute('aria-selected', selected ? 'true' : 'false')
+      }
+    }
+    const worldTab = el.tabs ? el.tabs.querySelector('[data-mode="world"]') : null
+    if (worldTab) worldTab.textContent = radio ? 'Radio' : 'World'
+    if (el.searchInput) {
+      el.searchInput.placeholder = radio
+        ? 'Search radio stations, countries, or genres'
+        : 'Search channels, countries, or categories'
+    }
+    document.body.classList.toggle('radio-mode', radio)
+  }
+
+  function switchContentMode(mode) {
+    const next = mode === 'radio' ? 'radio' : 'tv'
+    if (S.contentMode === next) return
+    if (S.playerRunning) stopPlayer()
+    captureLibrary()
+    S.contentMode = next
+    loadLibraryData(next)
+    resetBrowseView()
+    clearTimeout(searchDebounceTimer)
+    cancelPendingFetch()
+    setSearchText('')
+    setActiveCountry('', '')
+    updateModeChrome()
+    setStationList('world', S.worldStations)
+    updatePlayer()
+    TA.stateSet({ contentMode: next }).catch(() => {})
+    loadInitialWorld()
+  }
+
   // ------------------------------------------------------------------- globe
   const globe = new window.TVGlobe(el.globeCanvas)
 
@@ -153,11 +273,182 @@
     })
   }
 
-  function setTheme(dark) {
-    document.body.classList.toggle('light', !dark)
-    document.body.classList.toggle('dark', Boolean(dark))
+  const THEME_PRESETS = {
+    midnight: { label: '午夜', dark: true, accent: '#7c7ca8', background: '#13131d' },
+    ocean: { label: '海洋', dark: true, accent: '#4aa8d8', background: '#0b1420' },
+    aurora: { label: '极光', dark: true, accent: '#8e7cf0', background: '#141020' },
+    forest: { label: '森林', dark: true, accent: '#5cc89a', background: '#0e1713' },
+    ember: { label: '琥珀', dark: true, accent: '#f08a5d', background: '#1a1210' },
+    dawn: { label: '晨光', dark: false, accent: '#b0663c', background: '#f3ede2' }
+  }
+  const THEME_VARS = [
+    '--bg', '--fg', '--faint', '--dim', '--accent',
+    '--map-bg', '--map-sphere', '--map-land', '--map-grid', '--map-outline', '--map-signal', '--map-tooltip',
+    '--control-fill', '--hover-fill', '--selected-fill', '--panel-fill', '--panel-border'
+  ]
+  let appearanceSaveTimer = null
+
+  function parseHexColor(value) {
+    const match = /^#?([0-9a-f]{6})$/i.exec(String(value || '').trim())
+    if (!match) return null
+    const n = parseInt(match[1], 16)
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 }
+  }
+
+  function toHexColor(rgb) {
+    const channel = value => Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0')
+    return '#' + channel(rgb.r) + channel(rgb.g) + channel(rgb.b)
+  }
+
+  function mixHexColor(a, b, ratio) {
+    const A = parseHexColor(a) || { r: 0, g: 0, b: 0 }
+    const B = parseHexColor(b) || { r: 0, g: 0, b: 0 }
+    const t = Math.max(0, Math.min(1, ratio))
+    return toHexColor({ r: A.r + (B.r - A.r) * t, g: A.g + (B.g - A.g) * t, b: A.b + (B.b - A.b) * t })
+  }
+
+  function shadeHexColor(hex, amount) {
+    const color = parseHexColor(hex) || { r: 0, g: 0, b: 0 }
+    const target = amount < 0 ? 0 : 255
+    const t = Math.max(0, Math.min(1, Math.abs(amount)))
+    return toHexColor({
+      r: color.r + (target - color.r) * t,
+      g: color.g + (target - color.g) * t,
+      b: color.b + (target - color.b) * t
+    })
+  }
+
+  function hexToRgba(hex, alpha) {
+    const color = parseHexColor(hex) || { r: 0, g: 0, b: 0 }
+    return `rgba(${color.r}, ${color.g}, ${color.b}, ${alpha})`
+  }
+
+  function colorLuminance(hex) {
+    const color = parseHexColor(hex)
+    if (!color) return 0
+    const linear = value => {
+      const v = value / 255
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+  }
+
+  function sanitizeAppearance(input) {
+    const source = input && typeof input === 'object' ? input : {}
+    return {
+      preset: typeof source.preset === 'string' && THEME_PRESETS[source.preset] ? source.preset : '',
+      accent: parseHexColor(source.accent) ? String(source.accent).toLowerCase() : '',
+      background: parseHexColor(source.background) ? String(source.background).toLowerCase() : ''
+    }
+  }
+
+  function applyAppearance() {
+    const appearance = sanitizeAppearance(S.appearance)
+    const explicitPreset = appearance.preset
+    const fallbackPreset = S.systemDark ? 'midnight' : 'dawn'
+    const presetId = explicitPreset || fallbackPreset
+    const preset = THEME_PRESETS[presetId] || THEME_PRESETS.midnight
+    const accentOverride = appearance.accent
+    const backgroundOverride = appearance.background
+    const light = backgroundOverride ? colorLuminance(backgroundOverride) > 0.42 : !preset.dark
+    const body = document.body
+    const style = body.style
+    for (const name of THEME_VARS) style.removeProperty(name)
+    body.dataset.theme = presetId
+    body.classList.toggle('light', light)
+    body.classList.toggle('dark', !light)
+    const accent = accentOverride || preset.accent
+    if (accentOverride) style.setProperty('--accent', accentOverride)
+    if (backgroundOverride) {
+      style.setProperty('--bg', backgroundOverride)
+      if (light) {
+        style.setProperty('--fg', '#1e2126')
+        style.setProperty('--faint', 'rgba(30, 33, 38, 0.14)')
+        style.setProperty('--dim', 'rgba(30, 33, 38, 0.58)')
+        style.setProperty('--control-fill', 'rgba(30, 33, 38, 0.07)')
+        style.setProperty('--hover-fill', 'rgba(30, 33, 38, 0.06)')
+        style.setProperty('--selected-fill', 'rgba(30, 33, 38, 0.11)')
+        style.setProperty('--panel-fill', 'rgba(30, 33, 38, 0.05)')
+        style.setProperty('--panel-border', 'rgba(30, 33, 38, 0.16)')
+        style.setProperty('--map-bg', shadeHexColor(backgroundOverride, -0.04))
+        style.setProperty('--map-sphere', shadeHexColor(backgroundOverride, -0.12))
+        style.setProperty('--map-land', mixHexColor(shadeHexColor(backgroundOverride, -0.32), accent, 0.18))
+        style.setProperty('--map-grid', '#3f454a')
+        style.setProperty('--map-outline', '#3c4247')
+        style.setProperty('--map-signal', '#202428')
+        style.setProperty('--map-tooltip', hexToRgba(backgroundOverride, 0.95))
+      } else {
+        style.setProperty('--fg', '#e6e8ec')
+        style.setProperty('--faint', 'rgba(230, 232, 236, 0.12)')
+        style.setProperty('--dim', 'rgba(230, 232, 236, 0.56)')
+        style.setProperty('--control-fill', 'rgba(230, 232, 236, 0.08)')
+        style.setProperty('--hover-fill', 'rgba(230, 232, 236, 0.06)')
+        style.setProperty('--selected-fill', 'rgba(230, 232, 236, 0.11)')
+        style.setProperty('--panel-fill', 'rgba(230, 232, 236, 0.04)')
+        style.setProperty('--panel-border', 'rgba(230, 232, 236, 0.2)')
+        style.setProperty('--map-bg', shadeHexColor(backgroundOverride, -0.55))
+        style.setProperty('--map-sphere', shadeHexColor(backgroundOverride, 0.03))
+        style.setProperty('--map-land', mixHexColor(shadeHexColor(backgroundOverride, 0.16), accent, 0.24))
+        style.setProperty('--map-grid', '#7d8791')
+        style.setProperty('--map-outline', '#9099a3')
+        style.setProperty('--map-signal', '#d9dee3')
+        style.setProperty('--map-tooltip', hexToRgba(shadeHexColor(backgroundOverride, -0.6), 0.94))
+      }
+    }
     applyPalette()
     updateTooltip()
+    syncAppearanceControls()
+  }
+
+  function syncAppearanceControls() {
+    if (!el.themePresets) return
+    const appearance = sanitizeAppearance(S.appearance)
+    const effectivePreset = appearance.preset || (S.systemDark ? 'midnight' : 'dawn')
+    for (const button of el.themePresets.querySelectorAll('.theme-preset')) {
+      button.classList.toggle('selected', button.dataset.preset === effectivePreset)
+    }
+    const computed = getComputedStyle(document.body)
+    const preset = THEME_PRESETS[effectivePreset] || THEME_PRESETS.midnight
+    const accent = parseHexColor(appearance.accent) ? appearance.accent
+      : (parseHexColor(computed.getPropertyValue('--accent').trim()) ? computed.getPropertyValue('--accent').trim() : preset.accent)
+    const background = parseHexColor(appearance.background) ? appearance.background
+      : (parseHexColor(computed.getPropertyValue('--bg').trim()) ? computed.getPropertyValue('--bg').trim() : preset.background)
+    if (el.themeAccentInput) el.themeAccentInput.value = accent
+    if (el.themeBackgroundInput) el.themeBackgroundInput.value = background
+    if (el.themeAccentValue) el.themeAccentValue.textContent = accent
+    if (el.themeBackgroundValue) el.themeBackgroundValue.textContent = background
+    if (el.themeAccentReset) el.themeAccentReset.hidden = !appearance.accent
+    if (el.themeBackgroundReset) el.themeBackgroundReset.hidden = !appearance.background
+  }
+
+  function persistAppearanceSoon() {
+    clearTimeout(appearanceSaveTimer)
+    appearanceSaveTimer = setTimeout(() => {
+      if (TA && typeof TA.stateSet === 'function') {
+        TA.stateSet({ appearance: Object.assign({}, S.appearance) }).catch(() => {})
+      }
+    }, 150)
+  }
+
+  function updateAppearance(patch) {
+    S.appearance = sanitizeAppearance(Object.assign({}, S.appearance, patch || {}))
+    applyAppearance()
+    persistAppearanceSoon()
+  }
+
+  function openThemeModal() {
+    if (!el.themeModal) return
+    el.themeModal.hidden = false
+    syncAppearanceControls()
+  }
+
+  function closeThemeModal() {
+    if (el.themeModal) el.themeModal.hidden = true
+  }
+
+  function setTheme(dark) {
+    S.systemDark = Boolean(dark)
+    applyAppearance()
   }
 
   function updateZoomButtons() {
@@ -311,11 +602,14 @@
   function emptyStateText() {
     if (S.fetchError) return S.fetchError
     if (S.localError) return S.localError
-    if (S.mode === 'favorites') return 'No favorites yet. Select a channel and press F.'
-    if (S.mode === 'recent') return 'No watch history yet.'
-    if (S.mode === 'search') return 'No channels match “' + el.searchInput.value.trim() + '”.'
-    if (S.mode === 'country') return 'No working channels found in ' + (S.activeCountryName || 'this country') + '.'
-    return 'No working channels found.'
+    const radio = isRadioMode()
+    if (S.mode === 'favorites') return radio ? 'No favorite stations yet. Select a station and press F.' : 'No favorites yet. Select a channel and press F.'
+    if (S.mode === 'recent') return radio ? 'No listening history yet.' : 'No watch history yet.'
+    if (S.mode === 'search') return 'No ' + (radio ? 'stations' : 'channels') + ' match “' + el.searchInput.value.trim() + '”.'
+    if (S.mode === 'country') return radio
+      ? 'No working stations found in ' + (S.activeCountryName || 'this country') + '.'
+      : 'No working channels found in ' + (S.activeCountryName || 'this country') + '.'
+    return radio ? 'No working radio stations found.' : 'No working channels found.'
   }
 
   function updateListOverlay() {
@@ -429,11 +723,12 @@
   }
 
   async function callFetchAction(action, value) {
-    if (action === 'world') return (await TA.api('world')).stations
-    if (action === 'world-more') return (await TA.api('world-more')).stations
-    if (action === 'search') return (await TA.api('search', value)).stations
-    if (action === 'country') return (await TA.api('country', { code: value })).stations
-    if (action === 'random') return (await TA.api('random', { exclusions: value })).stations
+    const radio = isRadioMode()
+    if (action === 'world') return (await TA.api(radio ? 'radio-world' : 'world')).stations
+    if (action === 'world-more') return (await TA.api(radio ? 'radio-more' : 'world-more')).stations
+    if (action === 'search') return (await TA.api(radio ? 'radio-search' : 'search', value)).stations
+    if (action === 'country') return (await TA.api(radio ? 'radio-country' : 'country', { code: value })).stations
+    if (action === 'random') return (await TA.api(radio ? 'radio-random' : 'random', { exclusions: value })).stations
     throw new Error('Unknown fetch action')
   }
 
@@ -479,6 +774,8 @@
   function handleFetchResult(action, value, stations, failure, epoch) {
     if (action === 'world' && stations) {
       S.worldStations = M.mergeStations(S.worldStations, stations, WORLD_LIMIT)
+      const cacheName = isRadioMode() ? 'radio-world' : 'world'
+      if (typeof TA.cacheWrite === 'function') TA.cacheWrite(cacheName, S.worldStations).catch(() => {})
     }
     if (action === 'random') {
       const playRandom = S.randomPending && epoch === S.randomEpoch
@@ -486,8 +783,8 @@
       if (S.mode !== 'random') return
       if (failure || stations === null) {
         S.fetchError = displayStations().length > 0
-          ? 'Showing cached channels · Famelack is unavailable'
-          : 'Famelack is unavailable. Try again shortly.'
+          ? 'Showing cached stations · ' + sourceLabel() + ' is unavailable'
+          : sourceLabel() + ' is unavailable. Try again shortly.'
         updateListOverlay(); updateMapOverlay()
         return
       }
@@ -510,8 +807,8 @@
 
     if (failure || stations === null) {
       S.fetchError = displayStations().length > 0
-        ? 'Showing cached channels · Famelack is unavailable'
-        : 'Famelack is unavailable. Try again shortly.'
+        ? 'Showing cached stations · ' + sourceLabel() + ' is unavailable'
+        : sourceLabel() + ' is unavailable. Try again shortly.'
       updateListOverlay(); updateMapOverlay()
       return
     }
@@ -519,7 +816,7 @@
 
     if (action === 'world') {
       setStationList('world', S.worldStations, true)
-      scheduleWorldExpansion(1200)
+      if (!isRadioMode()) scheduleWorldExpansion(1200)
     } else if (action === 'country') {
       applyCountryStations(value, stations)
     } else if (action === 'search') {
@@ -531,16 +828,20 @@
   let expandTimer = null
 
   function scheduleWorldExpansion(delay) {
+    if (isRadioMode()) return
     if (!S.worldStations.length || S.worldStations.length >= WORLD_LIMIT || S.worldExpansionMisses >= 3) return
     clearTimeout(expandTimer)
     expandTimer = setTimeout(runWorldExpansion, Math.max(500, Number(delay || 1600)))
   }
 
   async function runWorldExpansion() {
-    if (S.expandRunning || S.worldStations.length >= WORLD_LIMIT || S.worldExpansionMisses >= 3) return
+    if (isRadioMode() || S.expandRunning || S.worldStations.length >= WORLD_LIMIT || S.worldExpansionMisses >= 3) return
+    const modeAtStart = S.contentMode
+    const epochAtStart = S.randomEpoch
     S.expandRunning = true
     try {
       const result = await TA.api('world-more')
+      if (isRadioMode() || S.contentMode !== modeAtStart || S.randomEpoch !== epochAtStart) return
       const stations = result && result.stations
       if (!Array.isArray(stations) || stations.length === 0) {
         S.worldExpansionMisses += 1
@@ -668,6 +969,8 @@
     const countryStations = M.mergeStations(S.results, stations, 500)
     S.worldStations = M.prioritizeStations(countryStations, S.worldStations, WORLD_LIMIT)
     setStationList('country', countryStations, true)
+    const cacheName = (isRadioMode() ? 'radio-country-' : 'country-') + code
+    if (typeof TA.cacheWrite === 'function') TA.cacheWrite(cacheName, countryStations).catch(() => {})
   }
 
   const countryRefreshing = new Set()
@@ -675,8 +978,10 @@
   async function refreshCountryInBackground(code) {
     if (countryRefreshing.has(code)) return
     countryRefreshing.add(code)
+    const radioAtStart = isRadioMode()
     try {
-      const result = await TA.api('country', { code })
+      const result = await TA.api(radioAtStart ? 'radio-country' : 'country', { code })
+      if (isRadioMode() !== radioAtStart) return
       const stations = result && result.stations
       if (!Array.isArray(stations) || stations.length === 0) return
       if (S.mode === 'country' && S.browsedCountryCode === code) {
@@ -690,10 +995,11 @@
   }
 
   async function fetchCountryFlow(code) {
-    const cacheName = 'country-' + code
+    const radioAtStart = isRadioMode()
+    const cacheName = (radioAtStart ? 'radio-country-' : 'country-') + code
     let cache = null
     try { cache = await TA.cacheRead(cacheName) } catch (error) { cache = null }
-    if (S.mode !== 'country' || S.browsedCountryCode !== code) return
+    if (isRadioMode() !== radioAtStart || S.mode !== 'country' || S.browsedCountryCode !== code) return
     const valid = cache && Array.isArray(cache.data) && cache.data.length <= 500 &&
       cache.data.every(row => row && row.countryCode === code)
     if (valid) {
@@ -701,6 +1007,7 @@
       applyCountryStations(code, cache.data)
       let stale = true
       try { stale = await TA.cacheStale(cacheName) } catch (error) { stale = true }
+      if (isRadioMode() !== radioAtStart || S.mode !== 'country' || S.browsedCountryCode !== code) return
       if (stale) refreshCountryInBackground(code)
       return
     }
@@ -772,6 +1079,8 @@
   let youtubeSignedIn = false
   let youtubeAuthUnsub = null
   let volumeSaveTimer = null
+  let radioLogoUrl = ''
+  let playerLogoUrl = ''
 
   function canUseYouTubeLogin() {
     return typeof TA.youtubeLogin === 'function' && typeof TA.youtubeAuthStatus === 'function'
@@ -783,6 +1092,8 @@
 
   function updateYouTubeButtons() {
     const youtubeActive = Boolean(S.playerRunning && !S.playerStopped && S.playerType === 'youtube' && S.playingStation)
+    const radioActive = Boolean(S.playerRunning && !S.playerStopped && S.playingStation && S.playingStation.kind === 'radio')
+    const radioHomepage = radioActive && /^https?:\/\//i.test(S.playingStation.homepage || '') ? S.playingStation.homepage : ''
     const showLogin = youtubeActive && canUseYouTubeLogin()
     el.pipSignInBtn.hidden = !showLogin
     if (showLogin) {
@@ -791,7 +1102,8 @@
         ? 'YouTube is signed in inside TV Atlas — click to switch account'
         : 'Sign in to YouTube inside TV Atlas (separate from Edge/Chrome)'
     }
-    el.pipOpenBtn.hidden = !(youtubeActive && canOpenExternal())
+    el.pipOpenBtn.hidden = !(canOpenExternal() && ((youtubeActive) || Boolean(radioHomepage)))
+    if (radioHomepage) el.pipOpenBtn.title = '打开发电台主页'
   }
 
   async function refreshYouTubeAuthUI() {
@@ -829,6 +1141,7 @@
     try { video.removeAttribute('src'); video.load() } catch (error) { /* ignore */ }
     internalMediaChange = false
     video.hidden = true
+    if (el.radioStage) el.radioStage.hidden = true
     youtubeLoaded = false
     el.youtubeFrame.onload = null
     if (youtubeFrameUnsub) {
@@ -881,7 +1194,7 @@
     S.playerStopped = false
     S.streamError = ''
     S.playerError = ''
-    S.playerType = youtubeId(station) ? 'youtube' : 'stream'
+    S.playerType = station.kind === 'radio' ? 'stream' : (youtubeId(station) ? 'youtube' : 'stream')
 
     const index = M.indexByUuid(displayStations(), station.uuid)
     if (index >= 0 && index !== S.selectedIndex) setSelection(index, S.keyboardSelectionVisible)
@@ -890,7 +1203,7 @@
     highlightStationCountry(station, true)
     globe.setSelectedStation(station)
     S.lastStation = station
-    TA.stateSet({ lastStation: station }).catch(() => {})
+    persistActiveState({ lastStation: station })
 
     el.videoPip.hidden = false
     applyPipPosition()
@@ -948,10 +1261,16 @@
     attemptPlay(token)
 
     const url = String(station.url || '')
+    const radioStation = station.kind === 'radio' || isRadioMode()
     let pathname = ''
     try { pathname = new URL(url).pathname } catch (error) { pathname = '' }
-    if (/\.m3u8$/i.test(pathname) || /m3u8/i.test(url)) {
-      const source = TA.streamUrl(url)
+    const isHlsSource = /\.m3u8$/i.test(pathname) || /m3u8/i.test(url)
+    // Radio streams (and M3U/PLS station playlists) always go through the
+    // same-origin relay so plain playlists can be resolved and mixed content
+    // never blocks playback. TV streams keep their existing direct path.
+    const directSource = radioStation || isHlsSource ? TA.streamUrl(url) : url
+    if (isHlsSource) {
+      const source = directSource
       const HlsCtor = window.Hls
       if (HlsCtor && HlsCtor.isSupported && HlsCtor.isSupported()) {
         hls = new HlsCtor({
@@ -978,7 +1297,7 @@
         return
       }
     } else {
-      video.src = url
+      video.src = directSource
       try { video.load() } catch (error) { /* ignore */ }
     }
 
@@ -1010,7 +1329,7 @@
     if (token !== undefined && token !== playToken) return
     if (!S.playerRunning || S.playerStopped) return
     clearConnectTimers()
-    S.streamError = message || 'Could not play this channel'
+    S.streamError = message || (isRadioMode() ? 'Could not play this station' : 'Could not play this channel')
     S.playerPaused = true
     updatePlayer()
     reportStatus()
@@ -1068,7 +1387,7 @@
     if (!station || !station.uuid || S.recordedStationUuid === station.uuid) return
     S.recordedStationUuid = station.uuid
     S.recent = [station, ...S.recent.filter(row => row.uuid !== station.uuid)].slice(0, MAX_RECENT)
-    TA.stateSet({ recent: S.recent }).catch(() => {})
+    persistActiveState({ recent: S.recent })
     if (S.mode === 'recent') {
       const preferred = S.selectedStation ? S.selectedStation.uuid : station.uuid
       let index = M.indexByUuid(S.recent, preferred)
@@ -1170,10 +1489,12 @@
   let subtitleLines = []
   let subtitleActiveLineId = ''
   let subtitleLineSeq = 0
+  let subtitleTranslationEnabled = true
+  let subtitleTranslationSeq = 0
   let subtitleHistory = []
   let subtitleOverlayTimer = null
   let subtitleEngine = { available: false, loading: true, ready: false, error: '', active: false, engine: '', model: '' }
-  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early', dictionaryEnabled: true, overlayEnabled: false, overlayFontSize: 24, overlayOpacity: 0.85 }
+  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early', dictionaryEnabled: true, translateEnabled: true, overlayEnabled: false, overlayFontSize: 24, overlayOpacity: 0.85 }
   let subtitleCachePollTimer = null
   let subtitleSession = createSubtitleSession()
 
@@ -1250,13 +1571,17 @@
   function currentOverlayPayload() {
     return {
       visible: Boolean(subtitleActive || subtitleStarting || Boolean(subtitleError)),
-      lines: subtitleLines.slice(-2).map(line => ({
-        original: line.original || '',
-        translation: line.translation || '',
-        pending: Boolean(line.pending),
-        error: line.error || '',
-        music: Boolean(line.music)
-      }))
+      lines: subtitleLines.slice(-2).map(line => {
+        const original = line.original || ''
+        const translation = subtitleTranslationEnabled ? (line.translation || '') : (original || line.translation || '')
+        return {
+          original,
+          translation,
+          pending: subtitleTranslationEnabled && Boolean(line.pending),
+          error: subtitleTranslationEnabled ? (line.error || '') : '',
+          music: Boolean(line.music)
+        }
+      })
     }
   }
 
@@ -1340,8 +1665,8 @@
   function applyMusicLine(line, final) {
     line.music = true
     line.original = '音乐'
-    line.translation = '音乐'
-    line.translated = true
+    line.translation = subtitleTranslationEnabled ? '音乐' : ''
+    line.translated = subtitleTranslationEnabled
     line.error = ''
     line.pending = false
     line.final = Boolean(final)
@@ -1370,7 +1695,8 @@
   function renderSubtitleLines() {
     if (!el.subtitleLines) return
     el.subtitleLines.textContent = ''
-    const showOriginal = subtitleConfig.showOriginal !== false
+    const translateEnabled = subtitleTranslationEnabled
+    const showOriginal = subtitleConfig.showOriginal !== false || !translateEnabled
     let lines = subtitleLines
     if (!subtitleActive) {
       const hint = subtitleStarting ? '正在连接系统音频…' : (subtitleError ? '实时字幕未开启' : '')
@@ -1381,6 +1707,19 @@
     for (const line of lines) {
       const wrap = document.createElement('div')
       wrap.className = 'subtitle-line' + (line.id === subtitleActiveLineId || lines.length === 1 ? ' active' : '') + (line.music ? ' music' : '')
+      if (!translateEnabled) {
+        // Translation off: recognition keeps running and the recognized
+        // original is the primary caption (no pending/error/translation text).
+        const originalOnly = line.original || line.translation || (line.pending ? '正在聆听…' : '')
+        if (originalOnly) {
+          const mainEl = document.createElement('div')
+          mainEl.className = 'subtitle-translation' + (line.pending && !line.original ? ' pending' : '')
+          mainEl.textContent = originalOnly
+          wrap.appendChild(mainEl)
+        }
+        el.subtitleLines.appendChild(wrap)
+        continue
+      }
       const duplicateTranslation = Boolean(line.translation && line.original &&
         line.translation.trim() === line.original.trim())
       if (showOriginal && line.original && !duplicateTranslation) {
@@ -1422,7 +1761,15 @@
       el.pipCcBtn.hidden = !supported
       el.pipCcBtn.classList.toggle('selected', subtitleActive)
       el.pipCcBtn.textContent = subtitleActive ? '字幕 开' : '字幕'
-      el.pipCcBtn.title = subtitleActive ? '关闭实时中文字幕 (Ctrl+Shift+C)' : '开启实时中文字幕 (Ctrl+Shift+C)'
+      el.pipCcBtn.title = subtitleActive ? '关闭实时字幕识别 (Ctrl+Shift+C)' : '开启实时字幕识别 (Ctrl+Shift+C)'
+    }
+    if (el.pipTranslateBtn) {
+      el.pipTranslateBtn.hidden = !supported
+      el.pipTranslateBtn.classList.toggle('selected', subtitleTranslationEnabled)
+      el.pipTranslateBtn.textContent = subtitleTranslationEnabled ? '翻译 开' : '翻译'
+      el.pipTranslateBtn.title = subtitleTranslationEnabled
+        ? '翻译已开启：点击关闭，仅显示识别原文'
+        : '翻译已关闭：仅显示识别原文，点击开启翻译'
     }
     if (el.pipSubSettingsBtn) el.pipSubSettingsBtn.hidden = !supported
     if (!supported) return
@@ -1446,6 +1793,7 @@
 
     const showOverlay = Boolean(S.playerRunning && !S.playerStopped && (subtitleActive || subtitleStarting || subtitleError))
     el.subtitleOverlay.hidden = !showOverlay
+    if (el.radioStageTip) el.radioStageTip.hidden = showOverlay
     if (!showOverlay) return
 
     let chip = ''
@@ -1465,13 +1813,15 @@
       } else if (subtitleEngine.loading && !subtitleEngine.ready) {
         chip = '识别引擎正在加载模型…'
       } else if (subtitleEngine.ready) {
-        chip = '实时字幕 · ' + (subtitleEngine.model || 'SenseVoice')
+        chip = '实时字幕 · ' + (subtitleEngine.model || 'SenseVoice') + (subtitleTranslationEnabled ? '' : ' · 原文')
       }
-      if (line && line.error) {
-        chip = '翻译失败：' + line.error
-        chipError = true
-      } else if (line && line.pending && !line.translation) {
-        chip = '翻译中…'
+      if (subtitleTranslationEnabled) {
+        if (line && line.error) {
+          chip = '翻译失败：' + line.error
+          chipError = true
+        } else if (line && line.pending && !line.translation) {
+          chip = '翻译中…'
+        }
       }
     }
 
@@ -1494,6 +1844,12 @@
     }
     if (status.config && typeof status.config === 'object') {
       subtitleConfig = Object.assign({}, subtitleConfig, status.config)
+    }
+    if (status.translationEnabled !== undefined) {
+      subtitleTranslationEnabled = status.translationEnabled !== false
+    }
+    if (status.config && status.config.translateEnabled !== undefined) {
+      subtitleTranslationEnabled = status.config.translateEnabled !== false
     }
     updateSubtitleUI()
   }
@@ -1635,6 +1991,39 @@
     startSubtitleCapture()
   }
 
+  async function setSubtitleTranslationEnabled(enabled) {
+    if (!canUseSubtitles()) return
+    const next = enabled !== false
+    const seq = ++subtitleTranslationSeq
+    subtitleTranslationEnabled = next
+    subtitleConfig.translateEnabled = next
+    for (const line of subtitleLines) {
+      if (!line.translation) {
+        line.pending = false
+        line.error = ''
+      }
+    }
+    updateSubtitleUI()
+    try {
+      if (typeof TA.subtitleSetTranslationEnabled === 'function') {
+        const result = await TA.subtitleSetTranslationEnabled(next)
+        if (seq !== subtitleTranslationSeq) return
+        if (result && result.config && typeof result.config === 'object') {
+          subtitleConfig = Object.assign({}, subtitleConfig, result.config)
+          subtitleTranslationEnabled = result.config.translateEnabled !== false
+        }
+        if (result && result.status) applySubtitleStatus(result.status)
+      }
+    } catch (error) {
+      if (seq === subtitleTranslationSeq) updateSubtitleUI()
+    }
+  }
+
+  function toggleSubtitleTranslation() {
+    if (!canUseSubtitles()) return
+    setSubtitleTranslationEnabled(!subtitleTranslationEnabled)
+  }
+
   function initSubtitles() {
     if (!canUseSubtitles()) { updateSubtitleUI(); return }
     TA.onSubtitleStatus(status => applySubtitleStatus(status))
@@ -1653,7 +2042,7 @@
         line.original = String((payload && payload.original) || '')
         line.language = String((payload && payload.language) || line.language || '')
         if (line.original) markFirstSubtitleOriginal()
-        if (!line.translation) line.pending = true
+        if (!line.translation) line.pending = subtitleTranslationEnabled
         if (!payload || !payload.final || subtitleLines[subtitleLines.length - 1] === line) {
           subtitleActiveLineId = line.id
         }
@@ -1663,6 +2052,7 @@
     if (typeof TA.onSubtitleTranslation === 'function') {
       TA.onSubtitleTranslation(payload => {
         if (!subtitleActive) return
+        if (!subtitleTranslationEnabled) return
         if (payload && payload.music === true) {
           const line = musicLineFor(payload)
           applyMusicLine(line, Boolean(payload.final))
@@ -1728,15 +2118,18 @@
           line.pending = false
           line.final = false
         }
+        const payloadTranslation = String((payload && payload.translation) || '')
         line.original = String((payload && payload.original) || line.original || '')
-        line.translation = String((payload && payload.translation) || (payload && payload.original) || line.translation || '')
+        line.translation = subtitleTranslationEnabled
+          ? (payloadTranslation || line.original || line.translation || '')
+          : ''
         line.translated = Boolean(payload && payload.translated === true)
         line.error = String((payload && payload.error) || '')
         line.pending = false
         line.final = true
         line.endMs = subtitleElapsedMs()
         line.language = String((payload && payload.language) || line.language || '')
-        if (line.translation) markFirstSubtitleTranslation()
+        if (line.translation && subtitleTranslationEnabled) markFirstSubtitleTranslation()
         recordSubtitleHistory(line, line.endMs)
         if (!subtitleActiveLineId || subtitleLines[subtitleLines.length - 1] === line) subtitleActiveLineId = line.id
         updateSubtitleUI()
@@ -2177,7 +2570,7 @@
       if (!station) return
       S.favorites = [station, ...S.favorites.filter(row => row.uuid !== uuid)].slice(0, 500)
     }
-    TA.stateSet({ favorites: S.favorites }).catch(() => {})
+    persistActiveState({ favorites: S.favorites })
     if (S.mode === 'favorites') {
       const rows = S.favorites
       let nextIndex = -1
@@ -2189,20 +2582,31 @@
   }
 
   // --------------------------------------------------------------- UI updates
+  function radioGlowColor(seed) {
+    const text = String(seed || '')
+    let hash = 0
+    for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) >>> 0
+    const hues = [150, 182, 205, 258, 300, 330]
+    const hue = hues[hash % hues.length]
+    return `hsla(${hue}, 72%, 60%, 0.28)`
+  }
+
   function playerStatusText() {
     if (S.playerError) return S.playerError
     if (S.streamError) return S.streamError + '. Play to retry, or Next.'
-    if (!S.playerRunning) return 'Choose a signal to begin'
+    if (!S.playerRunning) return isRadioMode() ? 'Choose a station to begin' : 'Choose a signal to begin'
     const state = S.playerStopped ? 'Stopped' : (S.playerPaused ? 'Paused' : 'Live')
-    const queued = S.playlist.length > 1 ? ' · ' + S.playlist.length + ' channels queued' : ''
+    const queued = S.playlist.length > 1 ? ' · ' + S.playlist.length + (isRadioMode() ? ' stations queued' : ' channels queued') : ''
     return state + queued
   }
 
   function updatePlayer() {
-    const name = S.playingStation ? M.cleanText(S.playingStation.name) : ''
+    const station = S.playingStation
+    const name = station ? M.cleanText(station.name) : ''
     const active = S.playerRunning && !S.playerStopped
+    const radioPlaying = Boolean(active && station && station.kind === 'radio')
     el.nowPlaying.textContent = active
-      ? (name || 'Unknown channel')
+      ? (name || (radioPlaying ? 'Unknown station' : 'Unknown channel'))
       : 'Nothing playing'
     el.nowPlaying.classList.toggle('playing', S.playerRunning)
 
@@ -2210,8 +2614,68 @@
     el.playerStatus.textContent = status
     el.playerStatus.classList.toggle('error', Boolean(S.playerError || S.streamError))
 
-    // Famelack does not publish logos; the artwork slot stays hidden.
-    el.stationLogo.hidden = true
+    if (el.radioStage) {
+      el.radioStage.hidden = !radioPlaying
+      if (radioPlaying) {
+        el.radioStageName.textContent = name || 'Live radio'
+        const meta = M.stationDetails(station, 3)
+        el.radioStageMeta.textContent = meta || [station.country, station.codec].filter(Boolean).join(' · ') || 'Live stream'
+        el.radioStageTip.textContent = canUseSubtitles()
+          ? '点上方「字幕」开启实时识别与翻译 · 识别系统正在播放的声音'
+          : '收音机直播中 · 实时字幕与翻译目前仅在 Windows 桌面版可用'
+        el.radioStageGlow.style.background = radioGlowColor(station.uuid)
+        const favicon = typeof station.favicon === 'string' && /^https?:\/\//i.test(station.favicon) ? station.favicon : ''
+        if (favicon) {
+          if (radioLogoUrl !== favicon) {
+            radioLogoUrl = favicon
+            el.radioArtImg.hidden = true
+            el.radioArtFallback.hidden = false
+            el.radioArtImg.onload = () => {
+              if (radioLogoUrl !== favicon) return
+              el.radioArtImg.hidden = false
+              el.radioArtFallback.hidden = true
+            }
+            el.radioArtImg.onerror = () => {
+              if (radioLogoUrl !== favicon) return
+              radioLogoUrl = ''
+              el.radioArtImg.hidden = true
+              el.radioArtFallback.hidden = false
+            }
+            el.radioArtImg.src = favicon
+          }
+        } else {
+          radioLogoUrl = ''
+          el.radioArtImg.onload = null
+          el.radioArtImg.onerror = null
+          el.radioArtImg.hidden = true
+          el.radioArtImg.removeAttribute('src')
+          el.radioArtFallback.hidden = false
+        }
+      }
+    }
+
+    // TV channels have no logo; radio stations use their directory favicon.
+    const playerFavicon = radioPlaying && typeof station.favicon === 'string' && /^https?:\/\//i.test(station.favicon)
+      ? station.favicon : ''
+    if (playerFavicon) {
+      if (playerLogoUrl !== playerFavicon) {
+        playerLogoUrl = playerFavicon
+        el.stationLogo.hidden = true
+        el.stationLogoImg.onload = () => { if (playerLogoUrl === playerFavicon) el.stationLogo.hidden = false }
+        el.stationLogoImg.onerror = () => {
+          if (playerLogoUrl !== playerFavicon) return
+          playerLogoUrl = ''
+          el.stationLogo.hidden = true
+        }
+        el.stationLogoImg.src = playerFavicon
+      }
+    } else {
+      playerLogoUrl = ''
+      el.stationLogoImg.onload = null
+      el.stationLogoImg.onerror = null
+      if (el.stationLogoImg.getAttribute('src')) el.stationLogoImg.removeAttribute('src')
+      el.stationLogo.hidden = true
+    }
 
     // Favorite button for the playing channel
     const showFav = S.playerRunning && Boolean(S.playingStationUuid)
@@ -2270,6 +2734,7 @@
       running: S.playerRunning,
       paused: S.playerPaused,
       stopped: S.playerStopped,
+      contentMode: S.contentMode,
       stationName: S.playingStation ? M.cleanText(S.playingStation.name) : '',
       title: '',
       muted: S.playerMuted,
@@ -2284,6 +2749,7 @@
       title: 'KEYBOARD',
       controls: [
         { input: '/', action: 'Search' },
+        { input: 'TV / RADIO', action: 'Switch source (header)' },
         { input: 'UP / DOWN', action: 'Select channel' },
         { input: 'ENTER', action: 'Play selected channel' },
         { input: 'SPACE', action: 'Play or pause' },
@@ -2564,6 +3030,7 @@
   function bindEvents() {
     // Header
     el.randomBtn.addEventListener('click', event => { tuneRandom(); event.currentTarget.blur() })
+    if (el.themeBtn) el.themeBtn.addEventListener('click', event => { openThemeModal(); event.currentTarget.blur() })
     if (el.updateBtn) el.updateBtn.addEventListener('click', event => { openUpdateModal(true); event.currentTarget.blur() })
     el.helpBtn.addEventListener('click', event => { toggleControls(); event.currentTarget.blur() })
     el.closeBtn.addEventListener('click', event => { event.currentTarget.blur(); TA.windowClose() })
@@ -2592,6 +3059,16 @@
         else el.searchInput.blur()
       }
     })
+
+    // Source switch: TV (Famelack) <-> Radio (Radio Browser)
+    if (el.sourceSwitch) {
+      el.sourceSwitch.addEventListener('click', event => {
+        const button = event.target.closest('.source-btn')
+        if (!button) return
+        switchContentMode(button.dataset.source === 'radio' ? 'radio' : 'tv')
+        button.blur()
+      })
+    }
 
     // Tabs
     el.tabs.addEventListener('click', event => {
@@ -2654,12 +3131,18 @@
     el.pipOpenBtn.addEventListener('click', event => {
       event.stopPropagation()
       const station = S.playingStation
-      if (station && station.url && canOpenExternal()) TA.openExternal(station.url).catch(() => {})
+      const target = station && station.kind === 'radio' ? String(station.homepage || '') : (station && station.url ? String(station.url) : '')
+      if (target && /^https?:\/\//i.test(target) && canOpenExternal()) TA.openExternal(target).catch(() => {})
       event.currentTarget.blur()
     })
     el.pipCcBtn.addEventListener('click', event => {
       event.stopPropagation()
       toggleSubtitles()
+      event.currentTarget.blur()
+    })
+    if (el.pipTranslateBtn) el.pipTranslateBtn.addEventListener('click', event => {
+      event.stopPropagation()
+      toggleSubtitleTranslation()
       event.currentTarget.blur()
     })
     el.pipSubSettingsBtn.addEventListener('click', event => {
@@ -2695,6 +3178,28 @@
       el.updateShowFileBtn.addEventListener('click', showUpdateDownloaded)
       el.updateModal.addEventListener('mousedown', event => {
         if (event.target === el.updateModal) closeUpdateModal()
+      })
+    }
+    if (el.themeModal) {
+      if (el.themeModalCloseBtn) el.themeModalCloseBtn.addEventListener('click', closeThemeModal)
+      if (el.themeDoneBtn) el.themeDoneBtn.addEventListener('click', closeThemeModal)
+      if (el.themeResetBtn) el.themeResetBtn.addEventListener('click', () => updateAppearance({ preset: '', accent: '', background: '' }))
+      if (el.themePresets) el.themePresets.addEventListener('click', event => {
+        const button = event.target.closest('.theme-preset')
+        if (!button) return
+        updateAppearance({ preset: button.dataset.preset || '', accent: '', background: '' })
+        button.blur()
+      })
+      if (el.themeAccentInput) el.themeAccentInput.addEventListener('input', () => {
+        updateAppearance({ accent: el.themeAccentInput.value })
+      })
+      if (el.themeBackgroundInput) el.themeBackgroundInput.addEventListener('input', () => {
+        updateAppearance({ background: el.themeBackgroundInput.value })
+      })
+      if (el.themeAccentReset) el.themeAccentReset.addEventListener('click', () => updateAppearance({ accent: '' }))
+      if (el.themeBackgroundReset) el.themeBackgroundReset.addEventListener('click', () => updateAppearance({ background: '' }))
+      el.themeModal.addEventListener('mousedown', event => {
+        if (event.target === el.themeModal) closeThemeModal()
       })
     }
     bindPipDrag()
@@ -2741,6 +3246,13 @@
         if (event.key === 'Escape') {
           event.preventDefault()
           closeSubtitleSettings()
+        }
+        return
+      }
+      if (el.themeModal && !el.themeModal.hidden) {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          closeThemeModal()
         }
         return
       }
@@ -2803,6 +3315,8 @@
   // ----------------------------------------------------------------------- init
   function setupStaticDom() {
     el.randomBtn.innerHTML = I.svg('shuffle', 14)
+    if (el.themeBtn) el.themeBtn.innerHTML = I.svg('palette', 15)
+    if (el.themeModalCloseBtn) el.themeModalCloseBtn.innerHTML = I.svg('close', 13)
     el.closeBtn.innerHTML = I.svg('close', 14)
     el.zoomInBtn.innerHTML = I.svg('plus', 14)
     el.zoomOutBtn.innerHTML = I.svg('minus', 14)
@@ -2844,31 +3358,54 @@
 
   function applyInitialState(state) {
     if (!state) return
-    if (Array.isArray(state.favorites)) S.favorites = state.favorites.filter(row => row && row.uuid && row.name)
-    if (Array.isArray(state.recent)) S.recent = state.recent.filter(row => row && row.uuid && row.name)
+    const cleanList = rows => Array.isArray(rows) ? rows.filter(row => row && row.uuid && row.name) : []
+    S.libraries = {
+      tv: {
+        worldStations: [],
+        favorites: cleanList(state.favorites),
+        recent: cleanList(state.recent),
+        lastStation: state.lastStation && state.lastStation.uuid ? state.lastStation : null
+      },
+      radio: {
+        worldStations: [],
+        favorites: cleanList(state.radioFavorites),
+        recent: cleanList(state.radioRecent),
+        lastStation: state.lastRadioStation && state.lastRadioStation.uuid ? state.lastRadioStation : null
+      }
+    }
+    S.contentMode = state.contentMode === 'radio' ? 'radio' : 'tv'
+    S.appearance = sanitizeAppearance(state.appearance)
+    applyAppearance()
+    loadLibraryData(S.contentMode)
     if (Number.isFinite(Number(state.volume))) S.playerVolume = Math.max(0, Math.min(100, Math.round(Number(state.volume))))
     S.playerMuted = state.muted === true
-    S.lastStation = state.lastStation && state.lastStation.uuid ? state.lastStation : null
+    updateModeChrome()
     applyVolumeToMedia()
   }
 
   async function loadInitialWorld() {
+    const radio = isRadioMode()
+    const modeAtStart = S.contentMode
+    const cacheName = radio ? 'radio-world' : 'world'
     S.mode = 'world'
     S.results = S.worldStations
     updateTabs()
     renderList()
+    refreshGlobeStations()
     let cached = null
-    try { cached = await TA.cacheRead('world') } catch (error) { cached = null }
+    try { cached = await TA.cacheRead(cacheName) } catch (error) { cached = null }
+    if (S.contentMode !== modeAtStart) return
     if (cached && Array.isArray(cached.data) && cached.data.length > 0) {
       S.worldStations = M.mergeStations(S.worldStations, cached.data, WORLD_LIMIT)
       setStationList('world', S.worldStations, false)
-      scheduleWorldExpansion(800)
+      if (!radio) scheduleWorldExpansion(800)
       let stale = true
-      try { stale = await TA.cacheStale('world') } catch (error) { stale = true }
+      try { stale = await TA.cacheStale(cacheName) } catch (error) { stale = true }
+      if (S.contentMode !== modeAtStart) return
       if (stale) startFetch('world')
     } else {
       startFetch('world')
-      scheduleWorldExpansion(800)
+      if (!radio) scheduleWorldExpansion(800)
     }
   }
 
@@ -2932,6 +3469,9 @@
       window.__tvAtlas = {
         globe,
         state: () => S,
+        contentMode: () => S.contentMode,
+        switchContentMode,
+        loadInitialWorld,
         search,
         browseCountry,
         tuneRandom,
@@ -2944,9 +3484,16 @@
         stopPlayer,
         setPipExpanded,
         toggleSubtitles,
+        toggleSubtitleTranslation,
+        setSubtitleTranslationEnabled,
+        appearance: () => Object.assign({}, S.appearance),
+        setAppearance: updateAppearance,
+        openThemeModal,
+        closeThemeModal,
         subtitleState: () => ({
           active: subtitleActive,
           starting: subtitleStarting,
+          translationEnabled: subtitleTranslationEnabled,
           error: subtitleError,
           lines: subtitleLines.map(line => Object.assign({}, line)),
           activeLineId: subtitleActiveLineId,

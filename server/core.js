@@ -15,14 +15,27 @@ const dns = require('dns').promises
 const net = require('net')
 const { Readable } = require('stream')
 
-const VERSION = '1.1.0'
+const VERSION = '1.3.0'
 const USER_AGENT = `TVAtlas/${VERSION} (Omarchy shell plugin web port)`
+const RADIO_UA = `TVAtlas/${VERSION} (https://github.com/fuermos/tv-atlas-extended)`
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
 
 const MAX_CATALOG_BYTES = 33554432
 const MAX_FILE_BYTES = 4194304
+const MAX_RADIO_BYTES = 16 * 1024 * 1024
 const MAX_STREAM_PLAYLIST_BYTES = 8 * 1024 * 1024
 const CATALOG_CACHE_MINUTES = 1440
+const RADIO_CACHE_MINUTES = 1440
+
+// Community Radio Browser directory mirrors. A working mirror is remembered
+// for the process lifetime; the rest are retried on failure.
+const DEFAULT_RADIO_MIRRORS = [
+  'https://de1.api.radio-browser.info',
+  'https://at1.api.radio-browser.info',
+  'https://nl1.api.radio-browser.info',
+  'https://fi1.api.radio-browser.info',
+  'https://all.api.radio-browser.info'
+]
 const ID_REGEX = /^[A-Za-z0-9_-]{8,64}$/
 const CATEGORIES = new Set([
   'animation', 'auto', 'business', 'classic', 'comedy', 'cooking', 'culture', 'documentary',
@@ -159,6 +172,42 @@ function rewritePlaylist(text, baseUrl) {
   return output.join('\n')
 }
 
+function isHlsPlaylistText(text) {
+  return /#EXT-X-(?:STREAM-INF|TARGETDURATION|MEDIA-SEQUENCE|PLAYLIST-TYPE|I-FRAME-STREAM-INF|ENDLIST)/i.test(String(text || ''))
+}
+
+// Extract the first playable stream from a plain radio M3U/PLS playlist.
+// HLS playlists are handled separately (segments must be rewritten).
+function extractFirstPlaylistUrl(text, baseUrl) {
+  const source = String(text || '').replace(/^\uFEFF/, '')
+  const candidates = []
+  const plsLines = source.split(/\r?\n/)
+  for (const line of plsLines) {
+    const match = /^\s*File\d+\s*=\s*(.+?)\s*$/i.exec(line)
+    if (match) candidates.push(match[1].replace(/[;\s]+$/, ''))
+  }
+  for (const line of plsLines) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    if (/^File\d+\s*=/i.test(trimmed)) continue
+    candidates.push(trimmed)
+  }
+  for (const candidate of candidates) {
+    if (!/^https?:\/\//i.test(candidate) && baseUrl) {
+      try {
+        const resolved = new URL(candidate, baseUrl)
+        if (resolved.protocol === 'http:' || resolved.protocol === 'https:') return resolved.href
+      } catch (error) { /* try next */ }
+      continue
+    }
+    try {
+      const parsed = new URL(candidate)
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href
+    } catch (error) { /* try next */ }
+  }
+  return ''
+}
+
 function sendText(res, status, text, contentType) {
   res.writeHead(status, {
     'Content-Type': contentType || 'text/plain; charset=utf-8',
@@ -177,6 +226,8 @@ function createCore(options = {}) {
   const CACHE_DIR = path.join(DATA_DIR, 'cache')
   const COUNTRY_DIR = path.join(CACHE_DIR, 'countries')
   const CATEGORY_DIR = path.join(CACHE_DIR, 'categories')
+  const RADIO_DIR = path.join(CACHE_DIR, 'radio')
+  const RADIO_COUNTRY_DIR = path.join(RADIO_DIR, 'countries')
   const RENDERER_DIR = options.rendererDir || path.join(__dirname, '..', 'renderer')
   const fetchImpl = options.fetchImpl || ((url, init) => fetch(url, init))
   const writeEnabled = options.cacheWrites !== false
@@ -191,13 +242,23 @@ function createCore(options = {}) {
       ? String(process.env.FAMELACK_DATA_ROOT).split(',').map(s => s.trim()).filter(Boolean)
       : DEFAULT_SOURCES)).map(s => s.replace(/\/+$/, ''))
   let preferredSource = null
+  const RADIO_MIRRORS = (options.radioMirrors && options.radioMirrors.length
+    ? options.radioMirrors
+    : (process.env.RADIO_BROWSER_MIRRORS
+      ? String(process.env.RADIO_BROWSER_MIRRORS).split(',').map(s => s.trim()).filter(Boolean)
+      : DEFAULT_RADIO_MIRRORS)).map(s => s.replace(/\/+$/, ''))
+  let preferredRadioMirror = null
 
-  for (const dir of [DATA_DIR, CACHE_DIR, COUNTRY_DIR, CATEGORY_DIR]) {
+  for (const dir of [DATA_DIR, CACHE_DIR, COUNTRY_DIR, CATEGORY_DIR, RADIO_DIR, RADIO_COUNTRY_DIR]) {
     fs.mkdirSync(dir, { recursive: true })
   }
 
   function freshSync(mtimeMs) {
     return Number.isFinite(mtimeMs) && Date.now() - mtimeMs < CATALOG_CACHE_MINUTES * 60 * 1000
+  }
+
+  function freshRadioSync(mtimeMs) {
+    return Number.isFinite(mtimeMs) && Date.now() - mtimeMs < RADIO_CACHE_MINUTES * 60 * 1000
   }
 
   // -------------------------------------------------------------------------
@@ -540,6 +601,224 @@ function createCore(options = {}) {
     return output
   }
 
+  // -------------------------------------------------------------------------
+  // Radio Browser catalog (internet radio; community directory)
+  // -------------------------------------------------------------------------
+  const radioSearchCache = new Map()
+  const RADIO_SEARCH_TTL_MS = 10 * 60 * 1000
+
+  function radioMirrorOrder() {
+    const rest = RADIO_MIRRORS.filter(base => base !== preferredRadioMirror)
+    return preferredRadioMirror ? [preferredRadioMirror, ...rest] : rest.slice()
+  }
+
+  async function radioFetch(pathAndQuery) {
+    let lastError = null
+    for (const base of radioMirrorOrder()) {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 12000)
+      try {
+        const response = await fetchImpl(`${base}${pathAndQuery}`, {
+          method: 'GET',
+          headers: {
+            'User-Agent': RADIO_UA,
+            'Accept': 'application/json'
+          },
+          signal: controller.signal,
+          redirect: 'follow'
+        })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
+        const declared = Number(response.headers.get('content-length') || 0)
+        if (declared > MAX_RADIO_BYTES) throw new Error('response too large')
+        const buffer = Buffer.from(await response.arrayBuffer())
+        if (buffer.length === 0 || buffer.length > MAX_RADIO_BYTES) throw new Error('bad size')
+        const parsed = JSON.parse(buffer.toString('utf8'))
+        if (!Array.isArray(parsed)) throw new Error('invalid data')
+        preferredRadioMirror = base
+        return parsed
+      } catch (error) {
+        lastError = error
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    throw new Error(`Radio Browser is unavailable${lastError ? ` (${lastError.message})` : ''}`)
+  }
+
+  function normalizeRadioRows(raw, names = {}) {
+    if (!Array.isArray(raw)) return []
+    const seen = new Set()
+    const output = []
+    for (const row of raw) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue
+      const uuid = compactText(row.stationuuid, 64)
+      if (!ID_REGEX.test(uuid) || seen.has(uuid)) continue
+      let name = cleanText(row.name === undefined || row.name === null ? '' : String(row.name), 160)
+      if (!name) name = 'Unknown station'
+      const rawUrl = cleanText(row.url_resolved || row.url || '', 2048).trim()
+      if (!/^https?:\/\//i.test(rawUrl)) continue
+      let homepage = cleanText(row.homepage || '', 2048).trim()
+      if (!/^https?:\/\//i.test(homepage)) homepage = ''
+      let favicon = cleanText(row.favicon || '', 2048).trim()
+      if (!/^https?:\/\//i.test(favicon)) favicon = ''
+      const code = cleanText(row.countrycode || '', 2).toUpperCase()
+      const countryCode = /^[A-Z]{2}$/.test(code) ? code : ''
+      const countryName = (countryCode && names[countryCode] !== undefined)
+        ? cleanText(names[countryCode], 100)
+        : cleanText(row.country || '', 100)
+      const latitudeRaw = Number(row.geo_lat)
+      const longitudeRaw = Number(row.geo_long)
+      let latitude = null
+      let longitude = null
+      if (Number.isFinite(latitudeRaw) && Number.isFinite(longitudeRaw) &&
+          latitudeRaw >= -90 && latitudeRaw <= 90 && longitudeRaw >= -180 && longitudeRaw <= 180 &&
+          !(Math.abs(latitudeRaw) < 0.0001 && Math.abs(longitudeRaw) < 0.0001)) {
+        latitude = Math.round(latitudeRaw * 1e6) / 1e6
+        longitude = Math.round(longitudeRaw * 1e6) / 1e6
+      }
+      const tags = cleanText(row.tags || '', 400).split(',')
+        .map(part => part.trim()).filter(Boolean).slice(0, 12).join(', ')
+      const language = cleanText(row.language || '', 120).replace(/\s*,\s*/g, ', ')
+      const codec = cleanText(row.codec || 'Radio', 32) || 'Radio'
+      const bitrateRaw = Number(row.bitrate)
+      const votesRaw = Number(row.votes)
+      const clicksRaw = Number(row.clickcount)
+      seen.add(uuid)
+      output.push({
+        uuid,
+        name,
+        url: rawUrl,
+        homepage,
+        favicon,
+        country: countryName,
+        countryCode,
+        state: cleanText(row.state || '', 100),
+        language,
+        tags,
+        codec,
+        bitrate: Number.isFinite(bitrateRaw) && bitrateRaw > 0 ? Math.round(bitrateRaw) : 0,
+        votes: Number.isFinite(votesRaw) && votesRaw > 0 ? Math.round(votesRaw) : 0,
+        clicks: Number.isFinite(clicksRaw) && clicksRaw > 0 ? Math.round(clicksRaw) : 0,
+        latitude,
+        longitude,
+        kind: 'radio'
+      })
+    }
+    return output
+  }
+
+  async function cachedRadioFetch(file, apiPath, names, limit) {
+    const cached = validArrayFile(file, MAX_RADIO_BYTES)
+    if (cached && freshRadioSync(cached.mtimeMs)) return cached.rows
+    try {
+      const raw = await radioFetch(apiPath)
+      const rows = normalizeRadioRows(raw, names).slice(0, limit)
+      if (rows.length > 0) {
+        if (writeEnabled) await writeFileAtomic(file, JSON.stringify(rows))
+        return rows
+      }
+    } catch (error) {
+      if (cached) return cached.rows
+      throw error
+    }
+    return cached ? cached.rows : []
+  }
+
+  async function radioWorldStations() {
+    const names = countryNamesCache || await readCountryNames()
+    return cachedRadioFetch(
+      path.join(RADIO_DIR, 'world.json'),
+      '/json/stations/search?has_geo_info=true&hidebroken=true&order=clickcount&reverse=true&limit=500',
+      names,
+      500
+    )
+  }
+
+  async function radioCountryStations(code) {
+    const upper = String(code || '').toUpperCase()
+    if (!/^[A-Z]{2}$/.test(upper)) throw new Error('Country code must contain two letters')
+    const names = countryNamesCache || await readCountryNames()
+    const rows = await cachedRadioFetch(
+      path.join(RADIO_COUNTRY_DIR, `${upper}.json`),
+      `/json/stations/search?countrycode=${encodeURIComponent(upper)}&hidebroken=true&order=clickcount&reverse=true&limit=500`,
+      names,
+      500
+    )
+    return rows.filter(row => row.countryCode === upper)
+  }
+
+  function localRadioSearch(rows, query, limit = 120) {
+    const needle = fold(query)
+    if (!needle) return []
+    return rows.filter(row => {
+      const haystack = fold([
+        row.name, row.country, row.countryCode, row.state, row.language, row.tags
+      ].join(' '))
+      return haystack.includes(needle)
+    }).slice(0, limit)
+  }
+
+  async function searchRadioStations(query) {
+    const trimmed = String(query || '').trim()
+    if (trimmed === '') throw new Error('Search text is empty')
+    if (trimmed.length > 128) throw new Error('Search text is too long')
+    const countryCode = resolveCountryCode(trimmed)
+    if (countryCode) return (await radioCountryStations(countryCode)).slice(0, 240)
+
+    const key = fold(trimmed)
+    const cached = radioSearchCache.get(key)
+    if (cached && cached.expires > Date.now()) return cached.rows
+
+    const names = countryNamesCache || await readCountryNames()
+    const encoded = encodeURIComponent(trimmed)
+    const [nameRaw, tagRaw] = await Promise.all([
+      radioFetch(`/json/stations/search?name=${encoded}&hidebroken=true&order=clickcount&reverse=true&limit=120`).catch(() => null),
+      radioFetch(`/json/stations/search?tag=${encoded}&hidebroken=true&order=clickcount&reverse=true&limit=80`).catch(() => null)
+    ])
+    let rows = []
+    if (nameRaw || tagRaw) {
+      const merged = [...normalizeRadioRows(nameRaw || [], names), ...normalizeRadioRows(tagRaw || [], names)]
+      const seen = new Set()
+      for (const row of merged) {
+        if (seen.has(row.uuid)) continue
+        seen.add(row.uuid)
+        rows.push(row)
+        if (rows.length >= 240) break
+      }
+    } else {
+      // Radio Browser unreachable: fall back to the cached world catalog.
+      const world = await radioWorldStations().catch(() => [])
+      rows = localRadioSearch(world, trimmed, 120)
+      if (rows.length === 0) throw new Error('Radio Browser is unavailable')
+    }
+    if (rows.length > 0) {
+      if (radioSearchCache.size >= 40) {
+        const oldest = radioSearchCache.keys().next().value
+        radioSearchCache.delete(oldest)
+      }
+      radioSearchCache.set(key, { expires: Date.now() + RADIO_SEARCH_TTL_MS, rows })
+    }
+    return rows
+  }
+
+  async function radioRandomStations(excluded) {
+    let rows = []
+    try {
+      const raw = await radioFetch('/json/stations/search?has_geo_info=true&hidebroken=true&order=random&limit=160')
+      const names = countryNamesCache || await readCountryNames()
+      rows = normalizeRadioRows(raw, names)
+    } catch (error) {
+      rows = []
+    }
+    let available = rows.filter(row => !excluded.has(row.uuid))
+    if (available.length === 0) {
+      const world = await radioWorldStations().catch(() => [])
+      available = world.filter(row => !excluded.has(row.uuid))
+      if (available.length === 0) available = world
+    }
+    return shuffle(available).slice(0, 60)
+  }
+
   function parseIdList(value, label) {
     const text = String(value || '')
     if (text === '') return []
@@ -579,6 +858,27 @@ function createCore(options = {}) {
         const wanted = new Set(ids)
         const catalog = await ensureCatalog()
         return { stations: catalog.filter(row => wanted.has(row.uuid)) }
+      }
+      case 'radio-world': {
+        const stations = await radioWorldStations()
+        if (stations.length === 0) throw new Error('Radio Browser returned no stations')
+        return { stations }
+      }
+      case 'radio-more': {
+        const stations = await radioWorldStations()
+        return { stations: shuffle(stations).slice(0, 120) }
+      }
+      case 'radio-country': {
+        const code = String(input.code || '')
+        if (!/^[A-Za-z]{2}$/.test(code)) throw new Error('Country code must contain two letters')
+        const upper = code.toUpperCase()
+        return { code: upper, stations: await radioCountryStations(upper) }
+      }
+      case 'radio-search':
+        return { stations: await searchRadioStations(input.query) }
+      case 'radio-random': {
+        const excluded = new Set(parseIdList(input.exclusions, 'excluded channel ids'))
+        return { stations: await radioRandomStations(excluded) }
       }
       case 'favicon':
         return { dataUrl: '' }
@@ -675,18 +975,45 @@ function createCore(options = {}) {
     }
 
     const contentType = String(upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase()
-    const looksPlaylist = /mpegurl|m3u8/.test(contentType) || /\.m3u8(\?|$)/i.test(raw)
+    let rawPath = ''
+    let finalPath = ''
+    try { rawPath = new URL(raw).pathname } catch (error) { rawPath = '' }
+    try { finalPath = new URL(upstream.finalUrl || raw).pathname } catch (error) { finalPath = '' }
+    const looksPlaylist = /mpegurl|m3u8|scpls|pls\+xml|x-pls|playlist/i.test(contentType) ||
+      /\.(?:m3u8?|pls)$/i.test(rawPath) || /\.(?:m3u8?|pls)$/i.test(finalPath)
     try {
       if (looksPlaylist) {
         const buffer = Buffer.from(await upstream.arrayBuffer())
         if (buffer.length > MAX_STREAM_PLAYLIST_BYTES) throw new Error('playlist too large')
         const text = buffer.toString('utf8')
-        if (text.includes('#EXTM3U')) {
+        if (isHlsPlaylistText(text)) {
+          if (!text.includes('#EXTM3U')) throw new Error('invalid playlist')
           const rewritten = rewritePlaylist(text, upstream.finalUrl)
           sendText(res, 200, rewritten, 'application/vnd.apple.mpegurl; charset=utf-8')
-        } else {
-          sendText(res, 502, 'Invalid playlist')
+          return
         }
+        const firstUrl = extractFirstPlaylistUrl(text, upstream.finalUrl)
+        if (firstUrl) {
+          res.writeHead(302, {
+            'Location': `/stream?url=${encodeURIComponent(firstUrl)}`,
+            'Cache-Control': 'no-store',
+            'Access-Control-Allow-Origin': '*'
+          })
+          res.end()
+          return
+        }
+        if (/^(?:audio|video)\//i.test(contentType)) {
+          res.writeHead(200, {
+            'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
+            'Content-Length': buffer.length,
+            'Cache-Control': 'no-store',
+            'Access-Control-Allow-Origin': '*'
+          })
+          if (req.method !== 'HEAD') res.end(buffer)
+          else res.end()
+          return
+        }
+        sendText(res, 502, 'Invalid playlist')
         return
       }
 
@@ -718,8 +1045,17 @@ function createCore(options = {}) {
     apiAction,
     handleStream,
     ensureCatalog,
-    getPreferredSource: () => preferredSource
+    warmRadioWorld: () => radioWorldStations().catch(() => []),
+    getPreferredSource: () => preferredSource,
+    getPreferredRadioMirror: () => preferredRadioMirror
   }
 }
 
-module.exports = { createCore, VERSION, DEFAULT_SOURCES }
+module.exports = {
+  createCore,
+  VERSION,
+  DEFAULT_SOURCES,
+  DEFAULT_RADIO_MIRRORS,
+  isHlsPlaylistText,
+  extractFirstPlaylistUrl
+}

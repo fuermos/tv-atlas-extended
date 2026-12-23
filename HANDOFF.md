@@ -1,6 +1,6 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-20（1.2.12 修复旧配置默认翻译模型未切到 hy-mt3-1.8b：读取旧 state 时按 defaultsVersion 一次性迁移历史默认模型 hy-mt2-1.8b / qwen3-4b-instruct-2507 → hy-mt3-1.8b，并保留迁移后的手动选择；单测 74/74，四平台 1.2.12 包已构建验证并发布 GitHub Release v1.2.12）
+最后更新：2026-12-23（1.3.0：整合 Radio Browser 收音机模式与 TV/Radio 切换、M3U/PLS 流解析；字幕与翻译拆成两个独立开关；新增 6 套主题与自定义强调色/背景色；同步四平台包与 GitHub Release v1.3.0）
 
 ## 0. 每轮迭代约定（必须执行）
 
@@ -8,6 +8,48 @@
 - 每轮结束必须同步更新：`HANDOFF.md`、`README.md`、`docs/wiki/` 对应架构/演进/测试文档、新增 `docs/wiki/releases/v<版本>.md`，并在 `docs/wiki/05-iteration-log.md` 追加一条本轮迭代记录（目标、改动、测试、产物、遗留）。
 - 旧版本产物与旧 Release 不覆盖、不删除；新版本使用新的 `release-x.y.z/` 目录与新的 artifactName。
 - 文档与提交中不得出现个人 API Key、Gitea 凭据或带个人配置的 `state.json`；局域网翻译默认地址仅按用户明确要求记录（1.2.10 起为 `192.168.0.3:1234/v1`）。
+
+### 本轮迭代：1.3.0（收音机整合 + 字幕/翻译双开关 + 多主题自定义配色）— 开发/验证完成，四平台构建发布收尾
+
+- 需求（2026-12-23 用户多轮原话）：
+  - “github搜索，看看我们还有什么可以改进更新的地方，然后整体软件由什么改进建议，不要完全只用原版了，我们要开始改进了，另外收音机直接整合进来，可以切换，收音机也可以加上字幕和翻译”；
+  - “字幕和翻译做做成两个开关”；“做几个主题”；“整体外观颜色要可以调整”。
+- 目标：TV Atlas Extended 从“原版电视移植 + 字幕增强”转为自有双源产品：TV/Radio 一体化 + 收音机字幕复用 + 多主题/自定义配色 + 可控字幕翻译链路。
+- GitHub 同类项目调研（实际检索，非编造，详见 wiki 02 第 8 节）：
+  - `4gray/iptvnator`（约 8162 stars）：跨平台 IPTV 播放器；M3U/M3U8、Xtream Codes、Live TV 分组/搜索/收藏、外部 MPV/VLC/IINA、自托管 PWA、键盘操作 → 参考内容源管理与播放器体验。
+  - `sreyassanker/nostuwavzz`（2 stars）：radio-browser.info 开源电台播放器；离线优先本地目录、SQLite 全文检索、favicon 缓存、自动重连/缓冲/睡眠定时、Tauri → 最有参考价值的是“目录缓存 + 检索 + favorite/favicon 缓存 + 断线恢复”。
+  - `akhildec24/www-radio`（0 stars）：Radio Browser + 3D globe + 国家/语言/标签/码率筛选；验证 globe + 国家估算思路。
+  - `segler-alex/radiobrowser-api-rust`（236 stars）、`ivandotv/radio-browser-api`（118 stars）：Radio Browser 公共目录与镜像切换。
+  - 字幕候选：`ryviuszero/Fast-Sub`（9 stars，本地优先字幕生成/翻译）、`Zaious/ownvoice-meet`（167 stars）、`msmahdinejad/avorythm`（102 stars）、`MuuCake/LiveCaptions-Translator-Buddy`（88 stars）。
+  - IPTV/EPG：`m3ue/m3u-editor`（922 stars）、`ahXN00/OwnTV`（991 stars Android TV）、`infinitel8p/Extreme-InfiniTV`（232 stars）。
+  - 后续整体改进建议（尚未全部实施，写入 wiki 03 路线）：EPG/自定义 M3U 播放列表导入、本地电台目录全文检索缓存、睡眠定时/自动重连/缓冲状态、台标 favicon 本地缓存、多源统一播放列表与分组、字幕实时预览速度优化、Linux/macOS 音频采集（PipeWire/ScreenCaptureKit）。
+- 本轮落地改动：
+  1. **收音机模式（`server/core.js`, `main.js`, `renderer/*`）**：
+     - `server/core.js` 版本 `1.3.0`；接入 Radio Browser 镜像（`de1`/`at1`/`nl1`/`fi1`/`all` 顺序回退，12s 超时，`RADIO_BROWSER_MIRRORS` 环境变量/`radioMirrors` 参数可覆盖），24 小时文件缓存 `cache/radio/world.json` 与 `cache/radio/countries/XX.json`，搜索 10 分钟内存缓存；新增 `radio-world`（500 带地理坐标热门台）、`radio-more`、`radio-country {code}`、`radio-search {query}`（国家名转国家查询；否则 name+tag 合并去重最多 240）、`radio-random {exclusions}`；`normalizeRadioRows` 规范 `kind:'radio'`、favicon、codec/bitrate/tags、经纬度（过滤越界/0,0）等字段，非法 uuid/URL 过滤去重。
+     - `handleStream` 支持普通 M3U/PLS 播放列表（非 HLS）：识别扩展名/Content-Type → `extractFirstPlaylistUrl` 提取首个流（支持相对 URL、PLS `FileN=`）→ 302 到 `/stream?url=...`；HLS 继续 rewritePlaylist；保留 SSRF/公共地址校验。
+     - `main.js` / `web-bridge.js` 状态增加 `contentMode`（`tv`/`radio`）、`radioFavorites`、`radioRecent`、`lastRadioStation`；`sanitizeStation` 增加 `kind`；`cachePath` 支持 `radio-world` / `radio-country-XX`；`external:open` 允许无 userinfo 的 http/https 链接（用于电台主页）。
+     - 渲染层新增顶部 TV/Radio 切换器、Radio 标签/搜索/国家/随机/收藏/最近、按源隔离的 `S.libraries`、异步模式切换竞态保护（`fetchSequence`/`activeFetch`/`pendingFetch` + 模式校验，避免 TV 首屏响应污染 Radio）；PiP 收音机播放舞台（台标加载失败回退 FM、名称/国家/编码/码率/标签、动态光晕、5 条均衡器动画、LIVE RADIO）；收音机流统一走本地 `/stream` 代理以支持 M3U/PLS 解析；收音机收藏/最近/上次电台独立持久化；CSP `img-src` 允许 http/https 台标（图片加 `referrerpolicy="no-referrer"`）。
+     - 字幕复用：Windows 系统回环采集正在播放的收音机声音，收音机模式可直接开启实时字幕/翻译（与电视共用管线）。
+  2. **字幕 / 翻译双开关（`subtitle.js`, `main.js`, `preload.js`, `renderer/app.js`, `renderer/index.html`）**：
+     - 配置新增 `translateEnabled`（默认 `true`，旧配置缺省保持开启）与 `isTranslationEnabled()`；PiP 标题栏新增独立「翻译」按钮（“翻译 开”/“翻译”），与「字幕」按钮分开；开关状态通过新 IPC `subtitle:set-translation-enabled` 持久化到 `state.settings.subtitles.translateEnabled`。
+     - 关闭翻译时：识别继续运行并显示识别原文（作为主字幕大字），不显示“翻译中…/翻译失败”，不调用短语包/字典/缓存/翻译模型；`finalizeUtteranceTextAsync`、`maybeStartPartialTranslation`、`startSpeculativeTranslation` 均提前返回；`abortPendingTranslations()` 中止在途翻译并让当前句回退为原文；`getStatus()` 返回 `translationEnabled`；悬浮字幕窗在关闭翻译时用原文去重显示。
+     - 开启翻译时恢复原有短语包 → 缓存 → 流式 LLM 管线；同一按钮实时切换并立即生效。
+  3. **多主题与自定义配色（`renderer/app.js`, `styles.css`, `index.html`, `renderer/icons.js`, `main.js`, `web-bridge.js`）**：
+     - 顶部新增调色板按钮与「外观主题与配色」弹窗；6 套主题预设：午夜（默认）、海洋、极光、森林、琥珀、晨光（浅色）；支持独立自定义「强调色」与「背景色」（自动按亮度切换深/浅文字与地图配色，派生地图背景/球体/陆地/网格/提示框等变量），可分别“跟随主题”或恢复默认。
+     - 外观配置保存在 `state.appearance = { preset, accent, background }`（main.js `sanitizeAppearance` + `state:set` + loadState；web-bridge 兼容）；实时同步 `globe.setPalette` 与 Canvas 提示框；设置写入 150ms 防抖；`setTheme` 保留主进程明暗主题事件，自动外观时跟随系统明暗。
+  4. **测试与验证**：
+     - 单测：本地 Windows Node 22 `node --test` → **80/80 PASS**（新增 1 条 `translateEnabled` 默认/关闭/旧配置兼容测试；原 74 条 + 收音机核心 5 条 = 79，本轮 +1 = 80）。
+     - 收音机核心真实冒烟：Radio Browser `de1` 镜像可用；`radio-world` 500 条（首条 Classic Vinyl HD US，耗时约 2.9s）、`radio-country JP` 141 条、`radio-search jazz` 161 条、`radio-random` 60 条；Web server `/api/health` 返回 1.3.0。
+     - 源码 Electron 探针（`probe-radio-1.3.0.js`）：Radio 模式 500 条且 `kind:'radio'`；搜索 jazz 161；播放 `Jazz24`/`101 SMOOTH JAZZ` 正常（本地 `/stream` relay，readyState 3）；收音机舞台/台标/均衡器渲染正常；收藏/最近/模式切换持久化隔离；字幕可启动（`viewActive=true`，chip 正确）；无 console error。
+     - 源码 + Windows 便携包 UI 探针（`probe-ui-1.3.0.js`）：6 个主题预设；ocean 计算 `--bg=#0b1420`、`--accent=#4aa8d8`；自定义 accent `#ff6600` / bg `#101c2c` 变量与 `stateGet().appearance` 实时持久化；dawn `light=true`、`--bg=#f3ede2`、`--fg=#24201b`；重置回 midnight；收音机播放中「翻译 开」→ 点击变为「翻译」且 host/view `translationEnabled=false`；继续启动字幕进入 `active=true`、chip 含“原文”，识别行 `translation=""`（含真实语音“昨天把它修好了。”与“音乐”两种行），悬浮 payload 去重显示原文；再点「翻译」恢复 `翻译 开` 且 host/view `translationEnabled=true`；`consoleErrors=[]`。截图见 `release-1.3.0/verify/ui-portable/`（theme-ocean/custom/dawn、radio-translate-off）。
+     - 待完成：Linux/macOS 交叉构建产物拉回与结构/headless 验证；GitHub 提交推送 + Release v1.3.0 与元数据回填。
+- 关键文件：
+  - 修改：`server/core.js`, `main.js`, `preload.js`, `subtitle.js`, `renderer/app.js`, `renderer/index.html`, `renderer/styles.css`, `renderer/web-bridge.js`, `renderer/icons.js`, `package.json`, `package-lock.json`, `.gitignore`, 文档。
+  - 新增：`tests/radio-core.test.js`（5 条）；探针脚本在工作区 `probe-radio-1.3.0.js`、`probe-ui-1.3.0.js`。
+- 构建命令：
+  - Windows：`npx electron-builder --win portable --x64 --publish never`（`CSC_IDENTITY_AUTO_DISCOVERY=false`）。
+  - Linux/macOS：远端 `192.168.0.50` `/tmp/tv120-build/proj-1.3.0`，上传源码压缩包（排除 node_modules/release*/dist/.git/本地 ASR 模型）+ sensevoice/whisper 模型，Docker `node:20-slim`：`npm install --no-audit --no-fund; npx electron-builder --linux AppImage --x64; npx electron-builder --mac zip --x64 --arm64`（设置 `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` 与镜像变量）。
+- 发布状态：待发布（commit/tag/release id/asset id 与 SHA-256 完成上传后回填本节、README 与 `docs/wiki/releases/v1.3.0.md`）。
 
 ### 本轮迭代：1.2.12（修复旧配置默认翻译模型未切到 hy-mt3-1.8b）— 已完成并发布 GitHub Release v1.2.12
 

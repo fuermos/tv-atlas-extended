@@ -88,6 +88,11 @@ function defaultState() {
     volume: 70,
     muted: false,
     lastStation: null,
+    contentMode: 'tv',
+    radioFavorites: [],
+    radioRecent: [],
+    lastRadioStation: null,
+    appearance: { preset: '', accent: '', background: '' },
     settings: {
       windowBounds: null,
       overlayBounds: null,
@@ -95,6 +100,23 @@ function defaultState() {
       theme: 'dark',
       subtitles: { ...DEFAULT_SUBTITLE_CONFIG }
     }
+  }
+}
+
+const APPEARANCE_PRESETS = new Set(['', 'midnight', 'ocean', 'aurora', 'forest', 'ember', 'dawn'])
+
+function sanitizeHexColor(value) {
+  const text = typeof value === 'string' ? value.trim() : ''
+  return /^#[0-9a-fA-F]{6}$/.test(text) ? text.toLowerCase() : ''
+}
+
+function sanitizeAppearance(value) {
+  const source = value && typeof value === 'object' ? value : {}
+  const preset = typeof source.preset === 'string' && APPEARANCE_PRESETS.has(source.preset) ? source.preset : ''
+  return {
+    preset,
+    accent: sanitizeHexColor(source.accent),
+    background: sanitizeHexColor(source.background)
   }
 }
 
@@ -123,7 +145,8 @@ function sanitizeStation(value) {
     latitude: value.latitude === null || value.latitude === undefined || !Number.isFinite(Number(value.latitude))
       ? null : Number(value.latitude),
     longitude: value.longitude === null || value.longitude === undefined || !Number.isFinite(Number(value.longitude))
-      ? null : Number(value.longitude)
+      ? null : Number(value.longitude),
+    kind: value.kind === 'radio' ? 'radio' : 'tv'
   }
 }
 
@@ -144,6 +167,15 @@ function loadState() {
     }
     base.muted = parsed.muted === true
     base.lastStation = sanitizeStation(parsed.lastStation)
+    base.contentMode = parsed.contentMode === 'radio' ? 'radio' : 'tv'
+    if (Array.isArray(parsed.radioFavorites)) {
+      base.radioFavorites = parsed.radioFavorites.slice(0, 500).map(sanitizeStation).filter(Boolean)
+    }
+    if (Array.isArray(parsed.radioRecent)) {
+      base.radioRecent = parsed.radioRecent.slice(0, 30).map(sanitizeStation).filter(Boolean)
+    }
+    base.lastRadioStation = sanitizeStation(parsed.lastRadioStation)
+    if (parsed.appearance !== undefined) base.appearance = sanitizeAppearance(parsed.appearance)
     if (parsed.settings && typeof parsed.settings === 'object') {
       const bounds = parsed.settings.windowBounds
       if (bounds && ['x', 'y', 'width', 'height'].every(k => Number.isFinite(bounds[k]))) {
@@ -210,8 +242,11 @@ function saveStateSoon() {
 // ---------------------------------------------------------------------------
 function cachePath(name) {
   if (name === 'world') return path.join(CACHE_DIR, 'world.json')
+  if (name === 'radio-world') return path.join(CACHE_DIR, 'radio-world.json')
   const match = /^country-([A-Z]{2})$/.exec(String(name || ''))
   if (match) return path.join(CACHE_DIR, `country-${match[1]}.json`)
+  const radioMatch = /^radio-country-([A-Z]{2})$/.exec(String(name || ''))
+  if (radioMatch) return path.join(CACHE_DIR, `radio-country-${radioMatch[1]}.json`)
   return null
 }
 
@@ -1220,6 +1255,15 @@ ipcMain.handle('state:set', (_event, patch) => {
   }
   if (typeof patch.muted === 'boolean') state.muted = patch.muted
   if (patch.lastStation !== undefined) state.lastStation = sanitizeStation(patch.lastStation)
+  if (patch.contentMode === 'radio' || patch.contentMode === 'tv') state.contentMode = patch.contentMode
+  if (Array.isArray(patch.radioFavorites)) {
+    state.radioFavorites = patch.radioFavorites.slice(0, 500).map(sanitizeStation).filter(Boolean)
+  }
+  if (Array.isArray(patch.radioRecent)) {
+    state.radioRecent = patch.radioRecent.slice(0, 30).map(sanitizeStation).filter(Boolean)
+  }
+  if (patch.lastRadioStation !== undefined) state.lastRadioStation = sanitizeStation(patch.lastRadioStation)
+  if (patch.appearance !== undefined) state.appearance = sanitizeAppearance(patch.appearance)
   saveStateSoon()
   return state
 })
@@ -1272,6 +1316,9 @@ ipcMain.handle('subtitle:get-config', () => state.settings.subtitles)
 ipcMain.handle('subtitle:set-config', (_event, patch) => {
   state.settings.subtitles = sanitizeSubtitleConfig(patch, state.settings.subtitles)
   saveStateSoon()
+  if (state.settings.subtitles.translateEnabled === false && typeof subtitleEngine.abortPendingTranslations === 'function') {
+    subtitleEngine.abortPendingTranslations()
+  }
   subtitleEngine.resetSession()
   if (state.settings.subtitles.overlayEnabled) {
     const ow = ensureOverlayWindow()
@@ -1281,6 +1328,22 @@ ipcMain.handle('subtitle:set-config', (_event, patch) => {
   }
   updateOverlayWindow()
   return state.settings.subtitles
+})
+ipcMain.handle('subtitle:set-translation-enabled', (_event, enabled) => {
+  const next = sanitizeSubtitleConfig(
+    Object.assign({}, state.settings.subtitles, { translateEnabled: enabled !== false }),
+    state.settings.subtitles
+  )
+  state.settings.subtitles = next
+  if (next.translateEnabled === false && typeof subtitleEngine.abortPendingTranslations === 'function') {
+    subtitleEngine.abortPendingTranslations()
+  }
+  saveStateSoon()
+  return {
+    ok: true,
+    config: next,
+    status: Object.assign({}, subtitleEngine.getStatus(), { config: next })
+  }
 })
 ipcMain.handle('subtitle:test', (_event, config) => subtitleEngine.testTranslation(config))
 ipcMain.handle('subtitle:cache-stats', () => subtitleEngine.getCacheStats())
@@ -1338,8 +1401,10 @@ ipcMain.on('subtitle:audio', (_event, buffer) => {
 })
 ipcMain.handle('external:open', (_event, url) => {
   const target = String(url || '')
-  if (!/^https:\/\/(www\.)?youtube\.com\/watch\?v=[A-Za-z0-9_-]{11}/i.test(target)) return false
-  shell.openExternal(target).catch(() => {})
+  let parsed
+  try { parsed = new URL(target) } catch (error) { return false }
+  if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) return false
+  shell.openExternal(parsed.href).catch(() => {})
   return true
 })
 

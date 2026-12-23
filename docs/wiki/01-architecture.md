@@ -186,3 +186,29 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 - `DEFAULT_SUBTITLE_CONFIG` 增加 `defaultsVersion: SUBTITLE_CONFIG_VERSION`；`sanitizeSubtitleConfig` 输出并保留 `defaultsVersion`（合法正整数取整，缺失/非法回退当前版本）。
 - `main.js` 的 `loadState()` 在读取旧 `state.json` 后、`sanitizeSubtitleConfig` 之前调用迁移函数，因此旧版保存的 `hy-mt2-1.8b` / `qwen3-4b-instruct-2507` 与旧 loopback LM Studio 地址会在同一次加载中分别完成模型与地址迁移；保存/首次持久化后 `state.json` 带 `defaultsVersion: 2`。
 - 语义边界：迁移仅在旧配置（无 `defaultsVersion` 或 `< 2`）执行一次；用户在 1.2.12+ 设置界面手动选择 `hy-mt2-1.8b` 并保存后，因 `defaultsVersion` 已是 2，后续启动不会再被改回 `hy-mt3-1.8b`。缓存 key 包含模型名，模型迁移后旧模型缓存不会被新模型复用（旧缓存按 TTL/LRU 自然淘汰，不主动删除）。
+## 8. 1.3.0：双源（TV / Radio）、字幕翻译双开关与外观主题系统
+
+### 8.1 TV / Radio 双内容源
+- **核心层 `server/core.js`**：
+  - 常量：`RADIO_UA`、`MAX_RADIO_BYTES=16MB`、`RADIO_CACHE_MINUTES=1440`、`DEFAULT_RADIO_MIRRORS`（`https://de1.api.radio-browser.info`、`at1`、`nl1`、`fi1`、`all`），支持 `options.radioMirrors` 与 `RADIO_BROWSER_MIRRORS` 覆盖。
+  - `radioFetch` 按镜像顺序请求（12s 超时、校验 JSON 数组），记住成功镜像；`cachedRadioFetch` 读写 `CACHE_DIR/radio/world.json` 与 `CACHE_DIR/radio/countries/XX.json`（24h 新鲜缓存，失败回退旧缓存）。
+  - 动作：`radio-world`（`has_geo_info=true&hidebroken=true&order=clickcount&limit=500`）、`radio-more`（世界缓存随机 120）、`radio-country`（`countrycode=XX`，过滤 `countryCode===upper`）、`radio-search`（先按国家名转国家查询；否则并发 name/tag 合并去重最多 240，10 分钟内存缓存，双失败回退世界缓存）、`radio-random`（`order=random&limit=160` 排除 exclusions，失败回退世界缓存）。
+  - `normalizeRadioRows` 将 Radio Browser 行规范为统一 station 结构（`uuid=stationuuid`、`url=url_resolved`、`favicon`、`countryCode`、`tags` 最多 12 个、`codec`、`bitrate`、`latitude/longitude` 过滤越界与 0,0、`kind:'radio'`），过滤非法 uuid 与非 http(s) URL 并去重。
+  - 流中继 `handleStream`：识别 M3U/M3U8/PLS/SCPLS 扩展名或 Content-Type；HLS 播放列表继续 `rewritePlaylist`；普通 M3U/PLS 由 `extractFirstPlaylistUrl`（M3U 首个非注释 URL、PLS `FileN=`、相对 URL 解析）提取首个流后 302 到 `/stream?url=...`；保留公共地址校验与大小上限。
+- **状态与持久化**：`state.json` 新增 `contentMode`（`tv`/`radio`）、`radioFavorites`、`radioRecent`、`lastRadioStation`；`sanitizeStation` 统一写入 `kind`；`cachePath` 为 `radio-world`/`radio-country-XX` 提供独立缓存；`state:set` 校验保存；`external:open` 允许无 userinfo 的 http/https URL。渲染层用 `S.libraries.{tv,radio}` 暂存各自 world/favorites/recent/lastStation，切换前 `captureLibrary`，切换后 `loadLibraryData`。
+- **前端模式切换与竞态保护**：顶部 `#sourceSwitch` 的 `data-source="tv|radio"` 按钮；`switchContentMode` 停止播放、清空浏览视图、递增 `fetchSequence` 并清空 `activeFetch/pendingFetch`；`callFetchAction` 把 `world/world-more/search/country/random` 映射到 `radio-*`；`loadInitialWorld`、`runWorldExpansion`、`refreshCountryInBackground`、`fetchCountryFlow` 返回后校验模式与 `randomEpoch`，防止 TV 首屏回包污染 Radio 世界（首轮探针发现的真实竞态）。
+- **收音机播放舞台**：`#radioStage` 展示台标（`radioArtImg` 加载失败回退 FM 占位与颜色字母）、LIVE RADIO 标签、台名、`M.stationDetails`（国家/编码/码率/标签）、动态光晕 `radioGlowColor(uuid)` 与 5 条均衡器条；`startPlayback` 对收音机走本地 `/stream` 代理；`updateSubtitleUI` 在字幕 overlay 显示时隐藏 `radioStageTip` 避免文字重叠；台标 `img` 加 `referrerpolicy="no-referrer"`。
+- **字幕复用**：Windows 系统回环采集当前系统输出声音，收音机在 `<video>` 中播放的音频与电视一样进入同一实时字幕/翻译管线；Linux/macOS 仍仅提示字幕仅 Windows 可用。
+
+### 8.2 字幕 / 翻译独立开关
+- `subtitle.js`：`DEFAULT_SUBTITLE_CONFIG.translateEnabled = true`；`sanitizeSubtitleConfig` 保留/校验 `translateEnabled`（旧配置缺省为 true）；导出 `isTranslationEnabled(config)`。
+- 引擎门控：`startSpeculativeTranslation`、`maybeStartPartialTranslation`、`finalizeUtteranceTextAsync` 在关闭翻译时直接跳过短语包/缓存/LLM 翻译，并在最终结果中以 `translation:''`、`translated:false` 回传识别原文；若关闭时存在在途翻译，`abortPendingTranslations()` 中止请求与投机翻译，AbortError 路径检测到关闭态时回退原文结果；`getStatus()` 返回 `translationEnabled`。
+- IPC：`preload.js` 暴露 `subtitleSetTranslationEnabled(enabled)` → `main.js` `subtitle:set-translation-enabled` 更新并持久化 `state.settings.subtitles.translateEnabled`，关闭时调用 `abortPendingTranslations()`，返回 `{ok, config, status}`。
+- 渲染层：PiP 标题栏新增 `#pipTranslateBtn`（`翻译 开`/`翻译`），与 `#pipCcBtn`（`字幕 开`/`字幕`）独立；`renderSubtitleLines` 在关闭翻译时只渲染一行主字幕（识别原文或“音乐”，保留“正在聆听…”占位；不渲染“翻译中…/翻译失败”）；`onSubtitleOriginal` 仅在翻译开启时置 `pending`，`onSubtitleTranslation` 在关闭时忽略；`applyMusicLine` 仅在开启翻译时写 `translation`；`onSubtitleResult` 在关闭时强制 `line.translation=''`；`currentOverlayPayload` 将原文放入 `translation` 字段使悬浮窗去重为主字幕；chip 在关闭时显示“· 原文”。
+
+### 8.3 主题预设与自定义配色
+- 持久化：`state.appearance = { preset, accent, background }`（`preset` 合法值：`''` 跟随系统/旧主进程明暗、`midnight`、`ocean`、`aurora`、`forest`、`ember`、`dawn`；颜色为 `#rrggbb`，空串表示跟随主题）；`main.js` `sanitizeAppearance` 在 `defaultState`/`loadState`/`state:set` 中校验；`web-bridge.js` 同样把 `appearance` 纳入 state 读写。
+- 主题引擎（`renderer/app.js`）：`THEME_PRESETS` 定义 6 套主题的 accent/background/dark；`applyAppearance` 根据预设或自定义背景亮度切换 `body.light/body.dark` 与 `body.dataset.theme`，清除再写入 `THEME_VARS` 内联 CSS 变量（背景、前景、面板/控件 alpha、`--accent`、地图 `--map-bg/sphere/land/grid/outline/signal/tooltip`），自定义背景用颜色混合派生地球仪与面板色；随后调用 `applyPalette()` 同步 Canvas 地球仪，并更新 `syncAppearanceControls` 中预设选中态与颜色输入值；`persistAppearanceSoon` 150ms 防抖写入 `state:set({appearance})`。
+- 样式：`renderer/styles.css` 的 `body.dark[data-theme=...]` 与 `body.light[data-theme="dawn"]` 定义 6 套预设变量；自定义色以内联变量覆盖。新增 `#themeModal` 弹窗（预设网格 + 强调色/背景色 color input + 跟随主题重置按钮 + 恢复默认/完成），顶部调色板图标按钮 `#themeBtn`（`icons.js` 新增 `palette`）。
+- 与旧主题系统兼容：主进程托盘/菜单的 `theme-changed` 事件仍调用 `setTheme(dark)`，存入 `S.systemDark`；仅当 `appearance.preset===''` 且无自定义背景时决定午夜/晨光；显式主题或自定义背景优先。
+

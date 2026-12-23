@@ -88,6 +88,7 @@ const DEFAULT_SUBTITLE_CONFIG = {
   redisUrl: '',
   previewMode: 'early',
   dictionaryEnabled: true,
+  translateEnabled: true,
   overlayEnabled: false,
   overlayFontSize: 24,
   overlayOpacity: 0.85
@@ -183,6 +184,11 @@ function sanitizeSubtitleConfig(input, base) {
   const dictionaryEnabled = source.dictionaryEnabled !== undefined
     ? source.dictionaryEnabled !== false
     : fallback.dictionaryEnabled !== false
+  // 1.3.0: independent translation switch. When off, recognition keeps running
+  // and only original captions are shown; no translation/cache/dictionary work.
+  const translateEnabled = source.translateEnabled !== undefined
+    ? source.translateEnabled !== false
+    : fallback.translateEnabled !== false
   const overlayEnabled = source.overlayEnabled !== undefined
     ? source.overlayEnabled === true
     : fallback.overlayEnabled === true
@@ -207,10 +213,15 @@ function sanitizeSubtitleConfig(input, base) {
     redisUrl,
     previewMode,
     dictionaryEnabled,
+    translateEnabled,
     overlayEnabled,
     overlayFontSize,
     overlayOpacity
   }
+}
+
+function isTranslationEnabled(config) {
+  return !config || config.translateEnabled !== false
 }
 
 function isMostlyChinese(text) {
@@ -1217,6 +1228,7 @@ function createSubtitleEngine(options) {
       ready: slot.ready,
       error: slot.error,
       active,
+      translationEnabled: isTranslationEnabled(config),
       engine,
       model: info.label,
       worker: info.model,
@@ -1630,6 +1642,18 @@ function createSubtitleEngine(options) {
     return isMostlyChinese(text) && (lang === 'zh' || lang === 'yue' || (!lang && config.sourceLanguage === 'zh'))
   }
 
+  function abortPendingTranslations() {
+    for (const utt of utterances.values()) {
+      if (utt.translateController) {
+        try { utt.translateController.abort() } catch (error) { /* ignore */ }
+        utt.translateController = null
+      }
+      utt.translationInFlight = false
+      utt.partialInFlight = false
+      cleanupSpeculativeTranslation(utt)
+    }
+  }
+
   function finishUtteranceResult(utt, original, translation, translated, error) {
     if (utt.finalDone) return
     utt.finalDone = true
@@ -1679,6 +1703,7 @@ function createSubtitleEngine(options) {
   function startSpeculativeTranslation(utt) {
     if (!utt || utt.finalDone || utt.discarded || utt.musicMode || utt.musicPreview) return
     const config = sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG)
+    if (!isTranslationEnabled(config)) return
     const candidate = String(utt.lastHypothesis || utt.committedText || '').trim()
     if (!candidate || !isUsefulPreviewSource(candidate)) return
     if (isChinesePassThrough(candidate, utt.language, config)) return
@@ -1754,6 +1779,7 @@ function createSubtitleEngine(options) {
     if (utt.musicMode) return
     const committed = utt.committedText
     const config = sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG)
+    if (!isTranslationEnabled(config)) return
     const glossaryHash = translationDictionary.getGlossaryHash()
 
     if (isChinesePassThrough(committed, utt.language, config)) {
@@ -1821,6 +1847,7 @@ function createSubtitleEngine(options) {
     }
     if (utt.partialCacheSeq !== lookupSeq || !active || utt.epoch !== sessionId ||
         utt.finalRequested || utt.finalDone || utt.musicMode) return
+    if (!isTranslationEnabled(sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG))) return
     const latestPreview = previewTranslationSourceFor(utt.committedText, config)
     if (latestPreview.source !== source) {
       if (latestPreview.source && isUsefulPreviewSource(latestPreview.source)) void maybeStartPartialTranslation(utt)
@@ -1941,6 +1968,12 @@ function createSubtitleEngine(options) {
     utt.partialCacheSeq = (utt.partialCacheSeq || 0) + 1
     abortPartialTranslation(utt)
     const config = sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG)
+    if (!isTranslationEnabled(config)) {
+      previousPair = null
+      lastSource = text
+      finishUtteranceResult(utt, text, '', false, '')
+      return
+    }
     if (isChinesePassThrough(text, language, config)) {
       previousPair = { source: text, translation: text }
       lastSource = text
@@ -1969,6 +2002,12 @@ function createSubtitleEngine(options) {
       log('translate final cache lookup failed: ' + ((error && error.message) || error))
     }
     if (!active || utt.epoch !== sessionId || utt.finalDone || utt.discarded) return
+    if (!isTranslationEnabled(sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG))) {
+      previousPair = null
+      lastSource = text
+      finishUtteranceResult(utt, text, '', false, '')
+      return
+    }
     const cachedFinal = cachedEntry && cachedEntry.translation ? cachedEntry.translation : ''
     if (cachedFinal) {
       previousPair = { source: text, translation: cachedFinal }
@@ -1987,6 +2026,12 @@ function createSubtitleEngine(options) {
         try { await speculative.promise } catch (error) { /* handled below */ }
       }
       if (!active || utt.epoch !== sessionId || utt.finalDone || utt.discarded) return
+      if (!isTranslationEnabled(sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG))) {
+        previousPair = null
+        lastSource = text
+        finishUtteranceResult(utt, text, '', false, '')
+        return
+      }
       const specTranslation = speculative.done ? speculative.translation : ''
       if (canReuseSpeculativeTranslation(speculative.source, text, specTranslation)) {
         void translationCacheStore.store(finalCacheKey, specTranslation, translationCacheMeta(config, text), config, finalStoreOptions)
@@ -2052,8 +2097,17 @@ function createSubtitleEngine(options) {
       log(`translate final ok total=${Date.now() - startedAt}ms first=${firstAt ? firstAt - startedAt : 0}ms model=${config.model} chars=${text.length}`)
       finishUtteranceResult(utt, text, translation, true, '')
     }).catch(error => {
-      if (error && error.name === 'AbortError') return
+      if (error && error.name === 'AbortError') {
+        if (utt.finalDone) return
+        if (isTranslationEnabled(sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG))) return
+        if (active && utt.epoch === sessionId) finishUtteranceResult(utt, text, '', false, '')
+        return
+      }
       if (!active || utt.epoch !== sessionId || utt.finalDone) return
+      if (!isTranslationEnabled(sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG))) {
+        finishUtteranceResult(utt, text, '', false, '')
+        return
+      }
       const message = String((error && error.message) || error)
       log('translate final failed: ' + message)
       const fallback = utt.partialTranslation || text
@@ -2570,6 +2624,7 @@ function createSubtitleEngine(options) {
     endCapture,
     pushAudio,
     resetSession,
+    abortPendingTranslations,
     testTranslation,
     getCacheStats: async () => ({
       ...(await translationCacheStore.stats()),
@@ -2586,6 +2641,7 @@ module.exports = {
   createSubtitleEngine,
   sanitizeSubtitleConfig,
   migrateLegacySubtitleDefaults,
+  isTranslationEnabled,
   DEFAULT_SUBTITLE_CONFIG,
   SUBTITLE_CONFIG_VERSION,
   ENGINE_LABELS,

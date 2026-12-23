@@ -23,6 +23,7 @@ const {
   decideSilenceEndpoint,
   sanitizeSubtitleConfig,
   migrateLegacySubtitleDefaults,
+  isTranslationEnabled,
   SUBTITLE_CONFIG_VERSION,
   DEFAULT_SUBTITLE_CONFIG,
   REALTIME_VAD,
@@ -445,6 +446,26 @@ test('dictionaryEnabled defaults to true and can be turned off', () => {
   const legacy = Object.assign({}, DEFAULT_SUBTITLE_CONFIG)
   delete legacy.dictionaryEnabled
   assert.equal(sanitizeSubtitleConfig({ model: 'hy-mt2-1.8b' }, legacy).dictionaryEnabled, true)
+})
+
+test('translateEnabled defaults to true and can be independently turned off', () => {
+  assert.equal(DEFAULT_SUBTITLE_CONFIG.translateEnabled, true)
+  const defaults = sanitizeSubtitleConfig({}, DEFAULT_SUBTITLE_CONFIG)
+  assert.equal(defaults.translateEnabled, true)
+  assert.equal(isTranslationEnabled(defaults), true)
+  const originalOnly = sanitizeSubtitleConfig({ translateEnabled: false }, DEFAULT_SUBTITLE_CONFIG)
+  assert.equal(originalOnly.translateEnabled, false)
+  assert.equal(isTranslationEnabled(originalOnly), false)
+  assert.equal(isTranslationEnabled({}), true)
+  // 旧配置缺少 translateEnabled 时默认开启翻译，保持向后兼容。
+  const legacy = Object.assign({}, DEFAULT_SUBTITLE_CONFIG)
+  delete legacy.translateEnabled
+  assert.equal(sanitizeSubtitleConfig({ model: 'hy-mt3-1.8b' }, legacy).translateEnabled, true)
+  // 关闭翻译不重置其他字幕配置。
+  const kept = sanitizeSubtitleConfig({ model: 'custom', translateEnabled: false, overlayEnabled: true }, DEFAULT_SUBTITLE_CONFIG)
+  assert.equal(kept.model, 'custom')
+  assert.equal(kept.overlayEnabled, true)
+  assert.equal(kept.translateEnabled, false)
 })
 
 test('realtime VAD keeps 3400ms soft cap, 5200ms extend cap and adaptive pause endpoints', () => {

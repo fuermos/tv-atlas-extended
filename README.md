@@ -1,12 +1,24 @@
 # TV Atlas Extended（非官方增强版）
 
-基于 [dincercelik/omarchy-tv-atlas](https://github.com/dincercelik/omarchy-tv-atlas)（MIT）的非官方移植与扩展：保留原版可旋转地球仪、全球电视频道信号点、搜索、收藏、最近观看和随机选台体验，并扩展为 **多平台桌面端 + Docker Web 版 + Windows 实时简体中文字幕**。
+基于 [dincercelik/omarchy-tv-atlas](https://github.com/dincercelik/omarchy-tv-atlas)（MIT）的非官方移植与扩展：保留原版可旋转地球仪、全球电视频道信号点、搜索、收藏、最近观看和随机选台体验，并扩展为 **多平台桌面端 + Docker Web 版 + 收音机模式 + Windows 实时简体中文字幕 + 多主题自定义配色**。
 
 > 本项目与原作者 Dincer Celik、Radio Atlas 作者 Akshar Patel 以及 Famelack 均无关联，不代表其官方发布或背书。
 
 ## 功能特性
 
-- **多平台桌面端**：同一套 Electron 代码支持 Windows、Linux、macOS 构建；无边框窗口、系统托盘、全局媒体键、深浅色主题与窗口状态记忆；1.2.11 恢复 Windows / Linux / macOS 全平台打包发布，并提供 GitHub Actions 多平台构建工作流（`.github/workflows/build-release.yml`）。
+- **收音机整合与 TV / Radio 一键切换（1.3.0）**
+  - 顶部新增 `TV / Radio` 切换器：电视继续使用 Famelack 目录；收音机接入免费开放的 **Radio Browser** 公共目录（`de1`/`at1`/`nl1`/`fi1`/`all` 多镜像自动回退），首次加载全球 500 个带地理坐标的热门电台，24 小时本地目录缓存，国家/地区/随机/搜索（按名称与标签合并）与收藏、最近、上次电台全部独立持久化，不与电视收藏混用。
+  - 收音机播放舞台：显示 LIVE RADIO 台标（加载失败回退 FM 占位）、电台名称、国家/编码/码率/标签、动态光晕与均衡器动画；流媒体统一经本地 `/stream` 中继以支持 **M3U / PLS / M3U8** 播放列表解析（自动提取首个流 302 跳转，HLS 继续重写播放）；收音机主页按钮可在系统浏览器打开。
+  - **收音机也能用实时字幕与翻译**：Windows 下沿用系统回环音频采集正在播放的收音机声音，`字幕` 开关与电视共用识别/翻译管线（Linux/macOS 仍不启用实时字幕）。
+  - 已验证真实播放 `Jazz24`、`101 SMOOTH JAZZ` 等电台，搜索/收藏/模式切换隔离与持久化通过探针验证。
+- **字幕 / 翻译双开关（1.3.0）**
+  - 播放小窗标题栏拆成两个独立按钮：**「字幕」** 控制实时识别采集与字幕显示；**「翻译」**（`翻译 开` / `翻译`）独立控制是否翻译。
+  - 关闭翻译时：继续识别并显示原文（大号主字幕，纯音乐仍只显示“音乐”），不显示“翻译中…/翻译失败”，**不调用翻译模型、短语包或缓存**；在途翻译立即中止，当前句回退原文。开启翻译即恢复短语包 → 本地 KV 缓存 → 流式 LLM 翻译。
+  - 翻译开关持久化到字幕配置；悬浮字幕窗同步按原文去重显示。快捷键 `Ctrl+Shift+C` 仍用于开关字幕识别。
+- **6 套主题 + 自定义配色（1.3.0）**
+  - 顶部调色板按钮打开「外观主题与配色」：**午夜（默认）、海洋、极光、森林、琥珀、晨光（浅色）** 6 套主题，即时切换并持久化。
+  - 支持独立调整 **强调色** 与 **背景色**（可分别“跟随主题”/恢复默认）；自定义背景会按亮度自动切换深/浅文字与地图配色，地球仪、面板、按钮、地图信号点与下方提示框同步换色。
+- **多平台桌面端**：同一套 Electron 代码支持 Windows、Linux、macOS 构建；无边框窗口、系统托盘、全局媒体键、深浅色主题与窗口状态记忆；1.2.11 恢复 Windows / Linux / macOS 全平台打包发布，并提供 GitHub Actions 多平台构建工作流（`.github/workflows/build-release.yml`）。1.3.0 起同步四平台构建并支持应用内一键升级。
 - **GitHub 一键升级（1.2.11）**：标题栏下载图标、托盘菜单与 macOS 应用菜单均可 `Check for Updates…`；通过 GitHub Release API（失败回退 releases.atom）检查最新版本，自动匹配当前平台资产（Windows x64 便携 exe / Linux x64 AppImage / macOS x64 或 arm64 zip），显示 Release notes、下载进度与状态，下载后校验大小与 SHA-256（API digest），随后一键安装：Windows 退出后由 PowerShell helper 启动新版便携 exe；Linux 备份旧 AppImage 为 `.bak-<版本>-<时间戳>` 后替换并重启（失败自动恢复）；macOS 自动替换 `.app`（安装位置不可写或处于 AppTranslocation 时提示手动安装并定位下载包）。1.2.11 之前版本不含更新器，首次需手动下载 1.2.11 安装，之后可直接应用内一键升级。
 - **Docker Web 版**：`node:20-slim` 镜像，一条 `docker compose up -d --build` 即可在浏览器访问；与桌面端共享频道抓取/缓存核心 `server/core.js`。
 - **实时简体中文字幕（1.2.12，Windows 桌面版）**
@@ -22,7 +34,7 @@
   - **完整分句翻译 + 提前收句 + 翻译缓存（1.2.3）**：部分翻译只取稳定前缀中已闭合的完整分句（逗号/分号/冒号/句内句末标点），不再发送末尾未闭合半句；SenseVoice 部分结果在已有 ≥224ms 静音且文本以句末标点结束时提前收句，静音收句 340→280ms、部分解码间隔 360→280ms；新增应用内 512 条 LRU 翻译结果缓存（1.2.4 起扩展为持久化双层缓存）。真实 SenseVoice + `hy-mt2-1.8b` 英文 7.15s 样例翻译请求 7→2 次、日文 5→3 次。
   - **翻译调度优化（1.2.2）**：针对本机 LM Studio + `hy-mt2-1.8b` 调整翻译节奏——部分翻译仅在累计新增 ≥2 英文词或 ≥3 个 CJK 单位时重译，减少半句直译闪动；旧部分翻译已出内容后若新稳定前缀达标则直接取消旧请求并翻译最新前缀（不被偶发长尾卡顿阻塞）；译文事件去重、句末相同文本可复用已完成译文；噪声/失败临时行自动清理；请求体携带 `enable_thinking:false` 兼容思考模型（对 hy-mt2 无副作用）。
   - **纯音乐提示（1.2.1）**：检测到无有效人声的纯音乐时，字幕只显示“音乐”，不调用翻译接口；带背景音乐的人声仍正常识别并翻译；连续纯音乐合并为一条字幕。
-  - 播放小窗标题栏新增「字幕」按钮与字幕设置（⚙），快捷键 `Ctrl+Shift+C` 开关；字幕改为**滚动双语字幕带**，保留最近 3 条、最新一条高亮，英文长句也更容易跟上。
+  - 播放小窗标题栏新增「字幕」与独立「翻译」两个开关及字幕设置（⚙），快捷键 `Ctrl+Shift+C` 开关字幕识别；字幕改为**滚动双语字幕带**，保留最近 3 条、最新一条高亮，英文长句也更容易跟上。
   - **低延迟双引擎**：默认 `自动` 模式使用 SenseVoiceSmall int8（`sherpa-onnx-node`，中 / 英 / 日 / 韩 / 粤）做增量识别；其他语言或手动选择「高准确 · Whisper」时回退到 Whisper base ONNX（q8）整句识别。
   - **流式增量管线**：能量 VAD 每约 0.28 秒发送当前语音前缀做部分解码，连续两次假设取最长公共前缀（LocalAgreement）作为稳定前缀并送入流式翻译；部分翻译只翻译已闭合分句（无标点长句超 12 词/24 CJK 兜底），翻译请求 `stream:true`，SSE token 增量上屏；句末或静音停顿后按完整度判断/Smart Turn 语义端点最终解码覆盖修正；翻译结果带内存 LRU + SQLite/可选 Redis 缓存；中文/粤语原文直接跳过翻译接口。
   - 随包提供 SenseVoice int8、Whisper base 与 Smart Turn v3.2 int8 模型；应用启动时以独立子进程加载双 ASR 引擎并在主进程懒加载 Smart Turn，退出时随应用终止，无需 Python 或单独启动 ASR 服务（两个 ASR 引擎分别隔离进程，避免 Windows 下不同版本 `onnxruntime.dll` 冲突）。
@@ -35,7 +47,7 @@
   - YouTube Error 153 修复：为 YouTube / Google 请求补齐 Referer、Chrome UA 与 client hints，并监听 iframe 导航，避免慢速网络下误判加载失败。
   - YouTube 登录：桌面端提供应用内 Google 登录窗口，以及「在浏览器打开」按钮（复用系统浏览器登录状态）。
   - HLS 直播流走 Electron 主进程本地回环中继并做 SSRF 防护，兼容 VPN / 代理的 fake-IP DNS（`198.18.0.0/15`）。
-- **数据源**：频道数据来自公开的 [Famelack TV Dataset](https://github.com/famelack/famelack-data)，默认按多个镜像依次尝试并本地缓存 24 小时；本仓库不打包任何直播流内容。
+- **数据源**：电视频道数据来自公开的 [Famelack TV Dataset](https://github.com/famelack/famelack-data)，默认按多个镜像依次尝试并本地缓存 24 小时；收音机目录来自社区免费开放的 [Radio Browser](https://www.radio-browser.info/)（多镜像按顺序尝试，24 小时本地缓存）；本仓库不打包任何直播流内容。
 
 ## 实时字幕快速配置
 
@@ -81,7 +93,7 @@ npm install
 
 ```powershell
 npm run dist
-# 生成 dist\TV-Atlas-1.2.12-win-x64.exe（便携单文件）
+# 生成 dist\TV-Atlas-1.3.0-win-x64.exe（便携单文件）
 ```
 
 构建配置会把 `subtitle-whisper-worker.js`、`subtitle-sensevoice-worker.js` 与 `node_modules` 解包到 `resources/app.asar.unpacked`，并把 `whisper/models`、`sensevoice/models/sense-voice`、`smart-turn/models` 分别放入 `resources/whisper/models`、`resources/sensevoice/models/sense-voice`、`resources/smart-turn/models`。`dist/`、`test-shots/`、`whisper/models/`、`sensevoice/models/` 与 `smart-turn/models/` 均不提交到仓库。
@@ -93,9 +105,15 @@ npm run dist:linux   # 生成 Linux x64 AppImage
 npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux 环境交叉构建）
 ```
 
-当前实时字幕仅在 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 桌面端与 Web 版不显示字幕按钮。Linux / macOS 包沿用统一 `extraResources` 配置，仍附带 Whisper 与 SenseVoice 模型文件，便于后续跨平台字幕复用，但 1.2.0 不会在非 Windows 平台启动字幕引擎。
+当前实时字幕仅在 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 桌面端与 Web 版不显示字幕按钮。Linux / macOS 包沿用统一 `extraResources` 配置，仍附带 Whisper 与 SenseVoice 模型文件，便于后续跨平台字幕复用，但不会在非 Windows 平台启动字幕引擎（1.3.0 起 TV/Radio 双源、字幕/翻译双开关、多主题自定义配色在所有桌面平台可用）。
 
-当前源码版本为 1.2.12（已发布 GitHub Release [`v1.2.12`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.12)，release id `489849852`，tag 指向 `e092f20`；四平台资产：`TV-Atlas-1.2.12-win-x64.exe`、`TV-Atlas-1.2.12-linux-x64.AppImage`、`TV-Atlas-1.2.12-mac-x64.zip`、`TV-Atlas-1.2.12-mac-arm64.zip`，本地保留在 `release-1.2.12/`）。1.2.11 已发布 GitHub Release [`v1.2.11`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.11)，四平台资产与本地 `release-1.2.11/` 保留。1.2.10 已发布 GitHub Release [`v1.2.10`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.10)，下载 [`TV-Atlas-1.2.10-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.10/TV-Atlas-1.2.10-win-x64.exe)，本地保留在 `release-1.2.10/TV-Atlas-1.2.10-win-x64.exe`。1.2.9 已发布 GitHub Release [`v1.2.9`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.9)，下载 [`TV-Atlas-1.2.9-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.9/TV-Atlas-1.2.9-win-x64.exe)，本地保留在 `release-1.2.9/TV-Atlas-1.2.9-win-x64.exe`。1.2.8 已发布 GitHub Release `v1.2.8`（本地保留在 `release-1.2.8/`）；1.2.7 已发布 GitHub Release `v1.2.7`（本地保留在 `release-1.2.7/`）；1.2.6 已发布 GitHub Release `v1.2.6`（本地保留在 `release-1.2.6/`）；1.2.5 本地测试构建保留在 `release-1.2.5/`，1.2.4 保留在 `release-1.2.4/`，1.2.3 保留在 `release-1.2.3/`，1.2.1 保留在 `release-1.2.1/`；1.2.2 已发布 GitHub Release `v1.2.2`（Windows 测试包，本地保留在 `release-1.2.2/`）；1.2.0 四平台发布包与 1.1.3 历史包保持不变：
+当前源码版本为 1.3.0（已发布 GitHub Release [`v1.3.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.3.0)；四平台资产：`TV-Atlas-1.3.0-win-x64.exe`、`TV-Atlas-1.3.0-linux-x64.AppImage`、`TV-Atlas-1.3.0-mac-x64.zip`、`TV-Atlas-1.3.0-mac-arm64.zip`，本地保留在 `release-1.3.0/`）。1.3.0 新增收音机整合（Radio Browser、TV/Radio 切换、M3U/PLS 解析、收音机复用字幕/翻译）、字幕与翻译双开关、6 套主题与自定义配色。1.2.12 已发布 GitHub Release [`v1.2.12`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.12)，release id `489849852`，tag 指向 `e092f20`；四平台资产与本地 `release-1.2.12/` 保留。1.2.11 已发布 GitHub Release [`v1.2.11`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.11)，四平台资产与本地 `release-1.2.11/` 保留。1.2.10 已发布 GitHub Release [`v1.2.10`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.10)，下载 [`TV-Atlas-1.2.10-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.10/TV-Atlas-1.2.10-win-x64.exe)，本地保留在 `release-1.2.10/TV-Atlas-1.2.10-win-x64.exe`。1.2.9 已发布 GitHub Release [`v1.2.9`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.9)，下载 [`TV-Atlas-1.2.9-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.9/TV-Atlas-1.2.9-win-x64.exe)，本地保留在 `release-1.2.9/TV-Atlas-1.2.9-win-x64.exe`。1.2.8 已发布 GitHub Release `v1.2.8`（本地保留在 `release-1.2.8/`）；1.2.7 已发布 GitHub Release `v1.2.7`（本地保留在 `release-1.2.7/`）；1.2.6 已发布 GitHub Release `v1.2.6`（本地保留在 `release-1.2.6/`）；1.2.5 本地测试构建保留在 `release-1.2.5/`，1.2.4 保留在 `release-1.2.4/`，1.2.3 保留在 `release-1.2.3/`，1.2.1 保留在 `release-1.2.1/`；1.2.2 已发布 GitHub Release `v1.2.2`（Windows 测试包，本地保留在 `release-1.2.2/`）；1.2.0 四平台发布包与 1.1.3 历史包保持不变：
+
+1.3.0 发布包（未签名，四平台，GitHub Release [`v1.3.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.3.0)）：
+
+- [`TV-Atlas-1.3.0-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.3.0/TV-Atlas-1.3.0-win-x64.exe)（427,072,396 bytes，SHA-256 `d7447f8ad8afd155b1fed7358f9c186017058f983a9e73037f8877bb4ad5ff43`）：Windows 10/11 x64 便携单文件，含实时字幕、TV/Radio 双源、字幕/翻译双开关、6 套主题与自定义配色、一键升级。
+- [`TV-Atlas-1.3.0-linux-x64.AppImage`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.3.0/TV-Atlas-1.3.0-linux-x64.AppImage)（375,404,999 bytes，SHA-256 `470cc2044b7e53c864051190c2de89f9ab059e6b1b99d8be31a4334f4019a90f`）：Linux x64 AppImage，含 TV/Radio、主题与一键升级（`chmod +x` 后运行；字幕仅 Windows）。
+- [`TV-Atlas-1.3.0-mac-x64.zip`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.3.0/TV-Atlas-1.3.0-mac-x64.zip)（363,292,078 bytes，SHA-256 `81ea1f1b3fb00b3673f869ba96a02722e063015ad5519a9ad0e1b8050cfe0899`）、[`TV-Atlas-1.3.0-mac-arm64.zip`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.3.0/TV-Atlas-1.3.0-mac-arm64.zip)（359,141,242 bytes，SHA-256 `f27290afc74ebaebdb6aa841af618d7ba1cc362d6a5c044a4559edf7ebe5023d`）：macOS Intel / Apple Silicon zip，含 TV/Radio、主题与一键升级（字幕仅 Windows）；未签名，首次打开如被 Gatekeeper 拦截请右键打开或 `xattr -cr "/Applications/TV Atlas.app"`。
 
 1.2.12 发布包（未签名，四平台，GitHub Release [`v1.2.12`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.12)，release id `489849852`）：
 
