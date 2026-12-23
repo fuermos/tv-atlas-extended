@@ -42,14 +42,20 @@
      - 收音机核心真实冒烟：Radio Browser `de1` 镜像可用；`radio-world` 500 条（首条 Classic Vinyl HD US，耗时约 2.9s）、`radio-country JP` 141 条、`radio-search jazz` 161 条、`radio-random` 60 条；Web server `/api/health` 返回 1.3.0。
      - 源码 Electron 探针（`probe-radio-1.3.0.js`）：Radio 模式 500 条且 `kind:'radio'`；搜索 jazz 161；播放 `Jazz24`/`101 SMOOTH JAZZ` 正常（本地 `/stream` relay，readyState 3）；收音机舞台/台标/均衡器渲染正常；收藏/最近/模式切换持久化隔离；字幕可启动（`viewActive=true`，chip 正确）；无 console error。
      - 源码 + Windows 便携包 UI 探针（`probe-ui-1.3.0.js`）：6 个主题预设；ocean 计算 `--bg=#0b1420`、`--accent=#4aa8d8`；自定义 accent `#ff6600` / bg `#101c2c` 变量与 `stateGet().appearance` 实时持久化；dawn `light=true`、`--bg=#f3ede2`、`--fg=#24201b`；重置回 midnight；收音机播放中「翻译 开」→ 点击变为「翻译」且 host/view `translationEnabled=false`；继续启动字幕进入 `active=true`、chip 含“原文”，识别行 `translation=""`（含真实语音“昨天把它修好了。”与“音乐”两种行），悬浮 payload 去重显示原文；再点「翻译」恢复 `翻译 开` 且 host/view `translationEnabled=true`；`consoleErrors=[]`。截图见 `release-1.3.0/verify/ui-portable/`（theme-ocean/custom/dawn、radio-translate-off）。
-     - 待完成：Linux/macOS 交叉构建产物拉回与结构/headless 验证；GitHub 提交推送 + Release v1.3.0 与元数据回填。
+     - Linux 1.3.0 AppImage 远端 headless 探针：`version=1.3.0`、`sourceSwitch/themeBtn/updateBtn=true`、`ccHidden/translateHidden=true`（Linux 不启用字幕）；切 Radio 后 `radioCount=500`/`firstKind="radio"`；主题弹窗 6 预设，dawn `light=true`/`--bg=#f3ede2`/`--accent=#b0663c`；`state.json` 落盘 `contentMode:"radio"`、`appearance.preset:"dawn"`、`subtitles.translateEnabled:true`、`hy-mt3-1.8b`/`192.168.0.3:1234/v1`/`defaultsVersion:2`；截图 `release-1.3.0/verify/linux-1.3.0-headless.png(.log)`。
+     - macOS x64/arm64 zip：远端 `unzip -tq` 无错误；`file` 主程序 x86_64/arm64；`Info.plist` 版本 1.3.0；本地拉回两包 `app.asar` 检查（`release-1.3.0/verify/macos-1.3.0-asar-check.log`）：version 1.3.0、updater/rendererApp/translateEnabledDefault/abortPendingTranslations/subtitleIpc/appearanceState/themePresets/translateButton/radioCore 全 true。未在真实 macOS 设备 GUI 启动。
 - 关键文件：
   - 修改：`server/core.js`, `main.js`, `preload.js`, `subtitle.js`, `renderer/app.js`, `renderer/index.html`, `renderer/styles.css`, `renderer/web-bridge.js`, `renderer/icons.js`, `package.json`, `package-lock.json`, `.gitignore`, 文档。
   - 新增：`tests/radio-core.test.js`（5 条）；探针脚本在工作区 `probe-radio-1.3.0.js`、`probe-ui-1.3.0.js`。
 - 构建命令：
   - Windows：`npx electron-builder --win portable --x64 --publish never`（`CSC_IDENTITY_AUTO_DISCOVERY=false`）。
   - Linux/macOS：远端 `192.168.0.50` `/tmp/tv120-build/proj-1.3.0`，上传源码压缩包（排除 node_modules/release*/dist/.git/本地 ASR 模型）+ sensevoice/whisper 模型，Docker `node:20-slim`：`npm install --no-audit --no-fund; npx electron-builder --linux AppImage --x64; npx electron-builder --mac zip --x64 --arm64`（设置 `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` 与镜像变量）。
-- 发布状态：待发布（commit/tag/release id/asset id 与 SHA-256 完成上传后回填本节、README 与 `docs/wiki/releases/v1.3.0.md`）。
+- 发布状态：已提交推送 `main`（代码/文档提交 `6591da53b28e9e78e08292ea7aea18f3e90d34a5`）并发布 GitHub Release `v1.3.0`：release id **`493855504`**，tag `v1.3.0` 指向该提交（`git/ref/tags/v1.3.0` → commit `6591da53b28e9e78e08292ea7aea18f3e90d34a5`）；四平台资产均 `state=uploaded` 且 GitHub API digest 与本地 SHA-256 一致（`release-1.3.0/verify/sha256-local.txt`）：
+  - Windows `TV-Atlas-1.3.0-win-x64.exe` asset id **`925029377`**（427,072,396 bytes，`d7447f8ad8afd155b1fed7358f9c186017058f983a9e73037f8877bb4ad5ff43`）
+  - Linux `TV-Atlas-1.3.0-linux-x64.AppImage` asset id **`925035415`**（375,404,999 bytes，`470cc2044b7e53c864051190c2de89f9ab059e6b1b99d8be31a4334f4019a90f`）
+  - macOS x64 `TV-Atlas-1.3.0-mac-x64.zip` asset id **`925040866`**（363,292,078 bytes，`81ea1f1b3fb00b3673f869ba96a02722e063015ad5519a9ad0e1b8050cfe0899`）
+  - macOS arm64 `TV-Atlas-1.3.0-mac-arm64.zip` asset id **`925046068`**（359,141,242 bytes，`f27290afc74ebaebdb6aa841af618d7ba1cc362d6a5c044a4559edf7ebe5023d`）
+  - 临时部署 key 已删除并确认 `DEPLOY_KEYS_REMAIN=0`；发布页 <https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.3.0>；旧 `release-1.2.0`–`release-1.2.12` 与旧 Release 全部保留。发布元数据已回填文档（二次文档提交）。
 
 ### 本轮迭代：1.2.12（修复旧配置默认翻译模型未切到 hy-mt3-1.8b）— 已完成并发布 GitHub Release v1.2.12
 
