@@ -668,6 +668,7 @@ function normalizeOverlayPayload(raw) {
     translation: String((line && line.translation) || '').slice(0, 600),
     pending: Boolean(line && line.pending),
     error: String((line && line.error) || '').slice(0, 240),
+    language: String((line && line.language) || '').slice(0, 24),
     music: Boolean(line && line.music)
   })) : []
   return { visible: raw.visible === true, lines }
@@ -725,10 +726,38 @@ function ensureOverlayWindow() {
   return overlayWin
 }
 
+function overlayEnabledInSettings() {
+  const cfg = (state.settings && state.settings.subtitles) || {}
+  return cfg.displayMode === 'overlay' || (cfg.displayMode === undefined && cfg.overlayEnabled === true)
+}
+
+function destroyOverlayWindow() {
+  if (!overlayWin || overlayWin.isDestroyed()) {
+    overlayWin = null
+    return
+  }
+  const win = overlayWin
+  overlayWin = null
+  try { win.destroy() } catch (error) { /* ignore */ }
+}
+
+function broadcastSubtitleConfig() {
+  const config = state.settings && state.settings.subtitles
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win || win.isDestroyed()) continue
+    if (overlayWin && !overlayWin.isDestroyed() && win.id === overlayWin.id) continue
+    try { win.webContents.send('subtitle:config-changed', config) } catch (error) { /* ignore */ }
+  }
+}
+
 function updateOverlayWindow() {
-  const enabled = Boolean(state.settings && state.settings.subtitles && state.settings.subtitles.overlayEnabled)
+  const enabled = overlayEnabledInSettings()
   const visible = enabled && lastOverlayPayload && lastOverlayPayload.visible === true
-  if (!enabled || !visible) {
+  if (!enabled) {
+    destroyOverlayWindow()
+    return
+  }
+  if (!visible) {
     if (overlayWin && !overlayWin.isDestroyed() && overlayWin.isVisible()) overlayWin.hide()
     return
   }
@@ -741,7 +770,7 @@ function updateOverlayWindow() {
 
 function pushOverlayPayload(raw) {
   lastOverlayPayload = normalizeOverlayPayload(raw)
-  const enabled = Boolean(state.settings && state.settings.subtitles && state.settings.subtitles.overlayEnabled)
+  const enabled = overlayEnabledInSettings()
   if (enabled) {
     const ow = ensureOverlayWindow()
     if (!ow.webContents.isLoading()) {
@@ -1320,18 +1349,28 @@ ipcMain.handle('subtitle:set-config', (_event, patch) => {
     subtitleEngine.abortPendingTranslations()
   }
   subtitleEngine.resetSession()
-  if (state.settings.subtitles.overlayEnabled) {
+  if (overlayEnabledInSettings()) {
     const ow = ensureOverlayWindow()
     if (lastOverlayPayload && !ow.webContents.isLoading()) {
       try { ow.webContents.send('overlay:update', overlayPayloadForRenderer()) } catch (error) { /* ignore */ }
     }
   }
   updateOverlayWindow()
+  broadcastSubtitleConfig()
   return state.settings.subtitles
+})
+ipcMain.on('overlay:close-request', () => {
+  state.settings.subtitles = sanitizeSubtitleConfig(
+    Object.assign({}, state.settings.subtitles, { displayMode: 'inline', overlayEnabled: false }),
+    state.settings.subtitles
+  )
+  saveStateSoon()
+  updateOverlayWindow()
+  broadcastSubtitleConfig()
 })
 ipcMain.handle('subtitle:set-translation-enabled', (_event, enabled) => {
   const next = sanitizeSubtitleConfig(
-    Object.assign({}, state.settings.subtitles, { translateEnabled: enabled !== false }),
+    Object.assign({}, state.settings.subtitles, { translateEnabled: enabled === true }),
     state.settings.subtitles
   )
   state.settings.subtitles = next

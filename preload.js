@@ -74,6 +74,12 @@ contextBridge.exposeInMainWorld('tvAtlas', {
   subtitleExportHistory: payload => ipcRenderer.invoke('subtitle:export-history', payload),
   subtitleOverlaySync: payload => ipcRenderer.send('subtitle:overlay-sync', payload),
   subtitleOverlayGetState: () => ipcRenderer.invoke('subtitle:overlay-state'),
+  overlayCloseRequest: () => ipcRenderer.send('overlay:close-request'),
+  onSubtitleConfigChanged: callback => {
+    const listener = (_event, config) => callback(config || {})
+    ipcRenderer.on('subtitle:config-changed', listener)
+    return () => ipcRenderer.removeListener('subtitle:config-changed', listener)
+  },
   onSubtitleOriginal: callback => {
     const listener = (_event, payload) => callback(payload || {})
     ipcRenderer.on('subtitle-original', listener)

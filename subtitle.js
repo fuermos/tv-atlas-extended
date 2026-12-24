@@ -70,7 +70,7 @@ const ACCURATE_VAD = {
   minSpeechMs: 260
 }
 
-const SUBTITLE_CONFIG_VERSION = 2
+const SUBTITLE_CONFIG_VERSION = 3
 const LEGACY_DEFAULT_MODELS = new Set(['hy-mt2-1.8b', 'qwen3-4b-instruct-2507'])
 
 const DEFAULT_SUBTITLE_CONFIG = {
@@ -84,19 +84,24 @@ const DEFAULT_SUBTITLE_CONFIG = {
   sourceLanguage: 'auto',
   showOriginal: true,
   engine: 'auto',
+  externalAsrUrl: '',
+  externalAsrModel: 'Qwen3-ASR-0.6B',
+  externalAsrApiKey: '',
   cacheBackend: 'sqlite',
   redisUrl: '',
   previewMode: 'early',
   dictionaryEnabled: true,
-  translateEnabled: true,
+  translateEnabled: false,
   overlayEnabled: false,
+  displayMode: 'inline',
   overlayFontSize: 24,
   overlayOpacity: 0.85
 }
 
 const ENGINE_LABELS = {
   sensevoice: 'SenseVoice int8 · 实时低延迟',
-  whisper: 'Whisper base · 多语言'
+  whisper: 'Whisper base · 多语言',
+  external: '外置 ASR · OpenAI 兼容'
 }
 
 function isLegacyLoopbackLmStudioUrl(value) {
@@ -116,10 +121,14 @@ function migrateLegacySubtitleDefaults(input) {
   const versionRaw = Number(source.defaultsVersion)
   const version = Number.isFinite(versionRaw) ? versionRaw : 0
   const next = Object.assign({}, source)
-  if (version < SUBTITLE_CONFIG_VERSION) {
+  if (version < 2) {
     const model = typeof next.model === 'string' ? next.model.trim().toLowerCase() : ''
     if (LEGACY_DEFAULT_MODELS.has(model)) next.model = DEFAULT_SUBTITLE_CONFIG.model
   }
+  // 1.3.1: translation now defaults off (matching subtitles). Version 3 resets
+  // previously persisted 1.3.0 defaults once; after that an explicit user choice
+  // is preserved because defaultsVersion is already 3.
+  if (version < 3) next.translateEnabled = false
   next.defaultsVersion = SUBTITLE_CONFIG_VERSION
   return next
 }
@@ -157,9 +166,27 @@ function sanitizeSubtitleConfig(input, base) {
     ? source.showOriginal !== false
     : fallback.showOriginal !== false
   const requestedEngine = typeof source.engine === 'string' ? source.engine.trim().toLowerCase() : ''
-  const engine = requestedEngine === 'auto' || requestedEngine === 'realtime' || requestedEngine === 'accurate'
+  const engine = requestedEngine === 'auto' || requestedEngine === 'realtime' || requestedEngine === 'accurate' || requestedEngine === 'external'
     ? requestedEngine
-    : (fallback.engine === 'realtime' || fallback.engine === 'accurate' ? fallback.engine : 'auto')
+    : (fallback.engine === 'realtime' || fallback.engine === 'accurate' || fallback.engine === 'external' ? fallback.engine : 'auto')
+  let externalAsrUrl = source.externalAsrUrl !== undefined
+    ? String(source.externalAsrUrl || '').trim().slice(0, 500)
+    : String(fallback.externalAsrUrl || '').trim().slice(0, 500)
+  if (externalAsrUrl) {
+    try {
+      const parsed = new URL(externalAsrUrl)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') externalAsrUrl = ''
+    } catch (error) {
+      externalAsrUrl = ''
+    }
+  }
+  externalAsrUrl = externalAsrUrl.replace(/\/+$/, '')
+  const externalAsrModel = typeof source.externalAsrModel === 'string'
+    ? source.externalAsrModel.trim().slice(0, 160)
+    : String(fallback.externalAsrModel || 'Qwen3-ASR-0.6B').slice(0, 160)
+  const externalAsrApiKey = source.externalAsrApiKey !== undefined
+    ? String(source.externalAsrApiKey || '').trim().slice(0, 400)
+    : String(fallback.externalAsrApiKey || '').trim().slice(0, 400)
   const requestedCache = typeof source.cacheBackend === 'string' ? source.cacheBackend.trim().toLowerCase() : ''
   const cacheBackend = requestedCache === 'sqlite' || requestedCache === 'memory' || requestedCache === 'redis'
     ? requestedCache
@@ -187,11 +214,17 @@ function sanitizeSubtitleConfig(input, base) {
   // 1.3.0: independent translation switch. When off, recognition keeps running
   // and only original captions are shown; no translation/cache/dictionary work.
   const translateEnabled = source.translateEnabled !== undefined
-    ? source.translateEnabled !== false
-    : fallback.translateEnabled !== false
-  const overlayEnabled = source.overlayEnabled !== undefined
-    ? source.overlayEnabled === true
-    : fallback.overlayEnabled === true
+    ? source.translateEnabled === true
+    : fallback.translateEnabled === true
+  const requestedDisplayMode = source.displayMode !== undefined
+    ? String(source.displayMode || '').trim().toLowerCase()
+    : (source.overlayEnabled !== undefined
+      ? (source.overlayEnabled === true ? 'overlay' : 'inline')
+      : (fallback.displayMode !== undefined
+        ? String(fallback.displayMode || '').trim().toLowerCase()
+        : (fallback.overlayEnabled === true ? 'overlay' : 'inline')))
+  const displayMode = requestedDisplayMode === 'overlay' ? 'overlay' : 'inline'
+  const overlayEnabled = displayMode === 'overlay'
   const fontSizeRaw = Number(source.overlayFontSize !== undefined ? source.overlayFontSize : fallback.overlayFontSize)
   const overlayFontSize = Number.isFinite(fontSizeRaw)
     ? Math.max(14, Math.min(48, Math.round(fontSizeRaw)))
@@ -209,19 +242,23 @@ function sanitizeSubtitleConfig(input, base) {
     sourceLanguage,
     showOriginal,
     engine,
+    externalAsrUrl,
+    externalAsrModel,
+    externalAsrApiKey,
     cacheBackend,
     redisUrl,
     previewMode,
     dictionaryEnabled,
     translateEnabled,
     overlayEnabled,
+    displayMode,
     overlayFontSize,
     overlayOpacity
   }
 }
 
 function isTranslationEnabled(config) {
-  return !config || config.translateEnabled !== false
+  return Boolean(config && config.translateEnabled === true)
 }
 
 function isMostlyChinese(text) {
@@ -1132,6 +1169,9 @@ function createSubtitleEngine(options) {
   const readyWaiters = new Set()
 
   function slotInfo(kind) {
+    if (kind === 'external') {
+      return { label: ENGINE_LABELS.external, model: 'external' }
+    }
     if (kind === 'sensevoice') {
       return {
         label: ENGINE_LABELS.sensevoice,
@@ -1178,7 +1218,8 @@ function createSubtitleEngine(options) {
 
   const slots = {
     sensevoice: makeSlot('sensevoice'),
-    whisper: makeSlot('whisper')
+    whisper: makeSlot('whisper'),
+    external: Object.assign(makeSlot('external'), { ready: true })
   }
 
   function log(message) {
@@ -1203,6 +1244,7 @@ function createSubtitleEngine(options) {
     const sense = slots.sensevoice
     const whisper = slots.whisper
 
+    if (pref === 'external') return 'external'
     if (pref === 'accurate') {
       if (whisper.error && !whisper.loading && sense.ready) return 'sensevoice'
       return 'whisper'
@@ -1236,7 +1278,8 @@ function createSubtitleEngine(options) {
       smartTurn: semanticTurn.status(),
       engines: {
         sensevoice: { ready: slots.sensevoice.ready, loading: slots.sensevoice.loading, error: slots.sensevoice.error },
-        whisper: { ready: slots.whisper.ready, loading: slots.whisper.loading, error: slots.whisper.error }
+        whisper: { ready: slots.whisper.ready, loading: slots.whisper.loading, error: slots.whisper.error },
+        external: { ready: true, loading: false, error: '' }
       }
     }
   }
@@ -1398,8 +1441,21 @@ function createSubtitleEngine(options) {
     })
   }
 
+  async function warmTranslationCache() {
+    try {
+      const config = sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG)
+      const warmed = await translationCacheStore.warm(config)
+      if (warmed && warmed.loaded > 0) {
+        log(`translation cache preloaded entries=${warmed.loaded} memory=${warmed.memoryEntries} layer=sqlite`)
+      }
+    } catch (error) {
+      log('translation cache preload failed: ' + ((error && error.message) || error))
+    }
+  }
+
   function start() {
     if (stopping) return
+    void warmTranslationCache()
     if (process.platform !== 'win32') return
     void semanticTurn.load()
     spawnSlot('sensevoice')
@@ -1751,17 +1807,37 @@ function createSubtitleEngine(options) {
     }
     const glossaryHash = translationDictionary.getGlossaryHash()
     const specCacheKey = translationCacheKey(config, candidate, glossaryHash)
-    spec.promise = runSharedTranslation(specCacheKey, candidate, config, previousPair, 15000, {
-      signal: controller.signal,
-      onEvent: event => {
-        if (event && event.type === 'join') log(`translate speculative shared join chars=${candidate.length}`)
+    // 1.3.1: cache-first even for the speculative request. Repeated lines
+    // (replay, looped video, or a cached partial) must not trigger another LLM
+    // call just because the endpoint fires before the final ASR decode.
+    spec.promise = (async () => {
+      let cachedEntry = null
+      try {
+        cachedEntry = await lookupTranslationCache(specCacheKey, candidate, config)
+      } catch (error) {
+        log('translate speculative cache lookup failed: ' + ((error && error.message) || error))
       }
-    })
+      if (spec.aborted) return ''
+      if (cachedEntry && cachedEntry.translation) {
+        spec.translation = cachedEntry.translation
+        spec.done = true
+        log(`translate speculative cache hit chars=${candidate.length} layer=${cachedEntry.layer} model=${config.model}`)
+        return cachedEntry.translation
+      }
+      return runSharedTranslation(specCacheKey, candidate, config, previousPair, 15000, {
+        signal: controller.signal,
+        onEvent: event => {
+          if (event && event.type === 'join') log(`translate speculative shared join chars=${candidate.length}`)
+        }
+      })
+    })()
       .then(translation => {
         if (spec.aborted) return ''
-        spec.translation = translation
-        spec.done = true
-        log(`translate speculative ok total=${Date.now() - startedAt}ms model=${config.model} chars=${candidate.length}`)
+        if (!spec.done) {
+          spec.translation = translation
+          spec.done = true
+          log(`translate speculative ok total=${Date.now() - startedAt}ms model=${config.model} chars=${candidate.length}`)
+        }
         return translation
       })
       .catch(error => {
@@ -2229,6 +2305,64 @@ function createSubtitleEngine(options) {
     finalizeUtteranceText(utt, text, language)
   }
 
+  function externalAsrEndpoint(rawUrl) {
+    const base = String(rawUrl || '').trim().replace(/\/+$/, '')
+    if (!base) return ''
+    if (/\/audio\/transcriptions$/i.test(base)) return base
+    if (/\/v1$/i.test(base)) return base + '/audio/transcriptions'
+    return base + '/v1/audio/transcriptions'
+  }
+
+  function pcmToWavBuffer(int16) {
+    const samples = int16 instanceof Int16Array ? int16 : new Int16Array(int16 || 0)
+    const dataSize = samples.length * 2
+    const buffer = Buffer.alloc(44 + dataSize)
+    buffer.write('RIFF', 0, 'ascii')
+    buffer.writeUInt32LE(36 + dataSize, 4)
+    buffer.write('WAVE', 8, 'ascii')
+    buffer.write('fmt ', 12, 'ascii')
+    buffer.writeUInt32LE(16, 16)
+    buffer.writeUInt16LE(1, 20)
+    buffer.writeUInt16LE(1, 22)
+    buffer.writeUInt32LE(16000, 24)
+    buffer.writeUInt32LE(32000, 28)
+    buffer.writeUInt16LE(2, 32)
+    buffer.writeUInt16LE(16, 34)
+    buffer.write('data', 36, 'ascii')
+    buffer.writeUInt32LE(dataSize, 40)
+    for (let i = 0; i < samples.length; i++) buffer.writeInt16LE(samples[i], 44 + i * 2)
+    return buffer
+  }
+
+  async function transcribeExternalPcm(pcm, config) {
+    const endpoint = externalAsrEndpoint(config.externalAsrUrl)
+    if (!endpoint) throw new Error('外置 ASR 地址未配置')
+    const form = new FormData()
+    const wav = pcmToWavBuffer(pcm)
+    form.append('file', new Blob([wav], { type: 'audio/wav' }), 'audio.wav')
+    form.append('model', config.externalAsrModel || 'Qwen3-ASR-0.6B')
+    form.append('response_format', 'json')
+    if (config.sourceLanguage && config.sourceLanguage !== 'auto') form.append('language', config.sourceLanguage)
+    const headers = {}
+    if (config.externalAsrApiKey) headers.Authorization = `Bearer ${config.externalAsrApiKey}`
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 30000)
+    try {
+      const response = await fetch(endpoint, { method: 'POST', headers, body: form, signal: controller.signal })
+      const raw = await response.text()
+      if (!response.ok) throw new Error(`外置 ASR HTTP ${response.status}: ${raw.slice(0, 120)}`)
+      let data = {}
+      try { data = JSON.parse(raw) } catch (error) { throw new Error('外置 ASR 返回不是有效 JSON') }
+      const text = typeof data.text === 'string'
+        ? data.text
+        : (typeof data.transcription === 'string' ? data.transcription : (typeof data.result === 'string' ? data.result : ''))
+      const language = String(data.language || data.lang || '').toLowerCase()
+      return { text, language: language === 'auto' ? '' : language }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   function pumpWhisperQueue() {
     if (whisperProcessing) return
     whisperProcessing = true
@@ -2241,6 +2375,27 @@ function createSubtitleEngine(options) {
           const config = sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG)
           let language = config.sourceLanguage || 'auto'
           if (language === 'auto' && sessionLanguage) language = sessionLanguage
+          if (utt.engine === 'external') {
+            const result = await transcribeExternalPcm(item.pcm, config)
+            if (!active || utt.epoch !== sessionId) continue
+            const text = cleanTranscript(result.text)
+            if (isExplicitMusicTranscript(text)) {
+              finishMusicUtterance(utt)
+              continue
+            }
+            if (isNoiseTranscript(text)) {
+              if (text) log('skip noise transcript: ' + text.slice(0, 80))
+              discardUtterance(utt)
+              continue
+            }
+            const detectedLanguage = result.language || (language === 'auto' ? '' : language)
+            if (language === 'auto' && !sessionLanguage && detectedLanguage) sessionLanguage = detectedLanguage
+            utt.language = detectedLanguage || ''
+            emitOriginal(utt, text, false)
+            log(`external asr final chars=${text.length} lang=${detectedLanguage || 'auto'}`)
+            finalizeUtteranceText(utt, text, detectedLanguage)
+            continue
+          }
           const result = await requestSlot(slots.whisper, 'transcribe', { pcm: item.pcm, language }, 30000)
           if (!active || utt.epoch !== sessionId) continue
           const durationMs = item.durationMs || utt.durationMs || 0
@@ -2560,21 +2715,25 @@ function createSubtitleEngine(options) {
     if (process.platform !== 'win32') throw new Error('实时字幕目前只支持 Windows')
     const config = sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG)
     let engine = resolveEngineName(config)
-    try {
-      await waitForReady(engine, 20000)
-    } catch (error) {
-      const fallback = engine === 'sensevoice' ? 'whisper' : 'sensevoice'
-      const altSlot = slots[fallback]
-      if (altSlot.ready || altSlot.loading) {
-        try {
-          await waitForReady(fallback, 20000)
-          engine = fallback
-          log(`fallback engine=${fallback} after ${engine === 'whisper' ? 'sensevoice' : 'whisper'} failure`)
-        } catch (altError) {
+    if (engine === 'external') {
+      if (!String(config.externalAsrUrl || '').trim()) throw new Error('外置 ASR 地址未配置')
+    } else {
+      try {
+        await waitForReady(engine, 20000)
+      } catch (error) {
+        const fallback = engine === 'sensevoice' ? 'whisper' : 'sensevoice'
+        const altSlot = slots[fallback]
+        if (altSlot.ready || altSlot.loading) {
+          try {
+            await waitForReady(fallback, 20000)
+            engine = fallback
+            log(`fallback engine=${fallback} after ${engine === 'whisper' ? 'sensevoice' : 'whisper'} failure`)
+          } catch (altError) {
+            throw error
+          }
+        } else {
           throw error
         }
-      } else {
-        throw error
       }
     }
     active = false

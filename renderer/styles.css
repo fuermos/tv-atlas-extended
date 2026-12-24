@@ -749,6 +749,29 @@ body.web #updateBtn { display: none; }
 }
 .pip-text-btn:hover { background: var(--selected-fill); }
 .pip-text-btn[hidden] { display: none; }
+.pip-text-btn::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: #e05a5a;
+  box-shadow: 0 0 5px rgba(224, 90, 90, 0.65);
+  vertical-align: 1px;
+}
+.pip-text-btn.toggle-on::before {
+  background: #38d37a;
+  box-shadow: 0 0 5px rgba(56, 211, 122, 0.65);
+}
+.pip-text-btn.toggle-off {
+  color: var(--muted, var(--fg));
+  opacity: 0.78;
+}
+.pip-text-btn.toggle-on {
+  color: var(--fg);
+  opacity: 1;
+}
 .pip-stage {
   position: relative;
   width: 100%;
@@ -783,7 +806,7 @@ body.web #updateBtn { display: none; }
   align-items: center;
   justify-content: center;
   gap: 14px;
-  padding: 18px 20px 34px;
+  padding: 46px 20px 28px;
   background:
     radial-gradient(circle at 24% 18%, rgba(61, 220, 151, 0.18), transparent 48%),
     radial-gradient(circle at 82% 82%, rgba(92, 141, 255, 0.18), transparent 52%),
@@ -888,7 +911,7 @@ body.web #updateBtn { display: none; }
   0% { height: 5px; }
   100% { height: 26px; }
 }
-.video-pip.expanded .radio-stage { gap: 24px; }
+.video-pip.expanded .radio-stage { gap: 24px; padding: 62px 28px 36px; }
 .video-pip.expanded .radio-art { width: 132px; height: 132px; border-radius: 16px; font-size: 30px; }
 .video-pip.expanded .radio-stage-name { font-size: 32px; }
 .video-pip.expanded .radio-stage-meta { font-size: 16px; }
@@ -922,81 +945,205 @@ body.web #updateBtn { display: none; }
 }
 .pip-message[hidden] { display: none; }
 
-/* ------------------------------------------------------- live subtitles (1.2.0) */
+/* ------------------------------------------- live subtitles dock (1.3.2) */
+/* Attached below the video stage, never overlaid on the picture/info. */
 .subtitle-overlay {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 38px;
-  z-index: 3;
+  flex: none;
+  position: relative;
+  z-index: 4;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
   gap: 4px;
-  text-align: center;
-  pointer-events: none;
+  padding: 8px 10px 10px;
+  background: var(--bg);
+  border-top: 1px solid var(--faint);
+  text-align: left;
+  cursor: move;
+  touch-action: none;
+  max-height: 138px;
+  overflow: hidden;
 }
 .subtitle-overlay[hidden] { display: none; }
-.video-pip.expanded .subtitle-overlay { bottom: 48px; }
-.subtitle-chip {
+.video-pip.expanded .subtitle-overlay {
+  padding: 12px 16px 14px;
+  max-height: none;
+  cursor: default;
+  align-items: center;
+  text-align: center;
+}
+.video-pip.expanded .subtitle-chip { align-self: center; }
+.video-pip.expanded .subtitle-lines { align-items: center; }
+.video-pip.expanded .subtitle-line { display: none; align-items: center; width: 100%; }
+.video-pip.expanded .subtitle-line.active { display: flex; }
+.video-pip.expanded .subtitle-original,
+.video-pip.expanded .subtitle-translation {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  width: 100%;
   max-width: 100%;
-  padding: 2px 8px;
+  margin: 0 auto;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: clip;
+}
+.video-pip.expanded .subtitle-original { font-size: clamp(12px, 1.8vw, 20px); }
+.video-pip.expanded .subtitle-line.active .subtitle-translation { font-size: clamp(18px, 2.8vw, 36px); }
+.video-pip.expanded .subtitle-line:not(.active) .subtitle-translation { font-size: clamp(14px, 2vw, 24px); }
+.subtitle-chip {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 1px 7px;
+  border: 1px solid var(--faint);
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.66);
-  color: rgba(255, 255, 255, 0.9);
+  background: var(--control-fill);
+  color: var(--fg);
+  opacity: 0.78;
   font-size: 10px;
   line-height: 1.45;
   word-break: break-word;
 }
-.subtitle-chip.error { background: rgba(132, 28, 36, 0.88); color: #ffe2e4; }
+.subtitle-chip.error { background: rgba(132, 28, 36, 0.88); color: #ffe2e4; opacity: 1; }
 .subtitle-chip[hidden] { display: none; }
+.subtitle-body {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.subtitle-lang {
+  flex: none;
+  min-width: 26px;
+  max-width: 62px;
+  padding: 2px 6px;
+  border: 1px solid var(--faint);
+  border-radius: 6px;
+  background: var(--control-fill);
+  color: var(--fg);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.86;
+}
+.video-pip.expanded .subtitle-lang { font-size: 12px; min-width: 32px; }
+.subtitle-lang[hidden] { display: none; }
 .subtitle-lines {
+  flex: 1;
+  min-width: 0;
   width: 100%;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 3px;
+  align-items: stretch;
+  gap: 4px;
 }
 .subtitle-line {
   max-width: 100%;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  opacity: 0.52;
+  align-items: flex-start;
+  gap: 1px;
+  opacity: 0.55;
   transition: opacity 0.12s ease;
 }
 .subtitle-line.active { opacity: 1; }
 .subtitle-line:nth-last-child(n+3) { display: none; }
-.video-pip.expanded .subtitle-line { display: flex; }
-.video-pip.expanded .subtitle-line:nth-last-child(n+4) { display: none; }
 .subtitle-original {
   max-width: 100%;
-  padding: 2px 8px;
-  border-radius: 3px;
-  background: rgba(0, 0, 0, 0.58);
-  color: rgba(255, 255, 255, 0.82);
+  padding: 0;
+  color: var(--fg);
+  opacity: 0.68;
   font-size: 11px;
-  line-height: 1.4;
-  word-break: break-word;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 .subtitle-original[hidden] { display: none; }
 .subtitle-translation {
   max-width: 100%;
-  padding: 3px 10px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.74);
-  color: #ffffff;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.45;
-  word-break: break-word;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  padding: 0;
+  color: var(--fg);
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
-.video-pip.expanded .subtitle-line.active .subtitle-translation { font-size: 22px; padding: 6px 16px; }
-.video-pip.expanded .subtitle-line:not(.active) .subtitle-translation { font-size: 16px; padding: 3px 12px; }
-.subtitle-translation.pending { color: rgba(255, 255, 255, 0.72); font-weight: 500; }
-.subtitle-translation.error { color: #ffd7db; }
+.subtitle-translation.pending { opacity: 0.72; font-weight: 500; }
+.subtitle-translation.error { color: #e05a5a; }
+
+/* Country badge at the top of the stage (TV + radio, localized + original). */
+.pip-stage { container-type: inline-size; }
+.country-badge {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  max-width: calc(100% - 16px);
+  max-height: calc(100% - 12px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 2px 6px;
+  padding: 3px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(4, 8, 12, 0.74);
+  color: #f4f7fa;
+  font-size: clamp(11px, 4.2cqw, 17px);
+  font-weight: 650;
+  line-height: 1.3;
+  text-align: center;
+  overflow: hidden;
+  cursor: zoom-in;
+  user-select: none;
+  backdrop-filter: blur(6px);
+}
+.country-badge[hidden] { display: none; }
+.country-name-zh { white-space: nowrap; }
+.country-name-en {
+  font-size: 0.78em;
+  font-weight: 400;
+  opacity: 0.78;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.country-name-en[hidden] { display: none; }
+.country-badge.expanded {
+  top: 4px;
+  left: 4px;
+  right: 4px;
+  transform: none;
+  max-width: none;
+  max-height: calc(100% - 8px);
+  padding: 5px 10px;
+  border-radius: 9px;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  white-space: normal;
+  font-size: clamp(14px, 5.2cqw, 26px);
+  cursor: zoom-out;
+  overflow: auto;
+}
+.video-pip.expanded .country-badge { font-size: clamp(13px, 3.2cqw, 24px); }
 
 .sub-modal {
   position: fixed;

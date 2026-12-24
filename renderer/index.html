@@ -18,6 +18,7 @@
         <input id="searchInput" class="search-input" type="text" maxlength="128" spellcheck="false" autocomplete="off" placeholder="Search stations, countries, or genres">
       </div>
       <button id="randomBtn" class="icon-btn" type="button" title="Tune randomly (R)" aria-label="Tune randomly"></button>
+      <button id="pipSubSettingsBtn" class="icon-btn" type="button" title="实时字幕与识别设置" aria-label="实时字幕与识别设置" hidden></button>
       <button id="themeBtn" class="icon-btn" type="button" title="外观主题与配色" aria-label="外观主题与配色"></button>
       <button id="updateBtn" class="icon-btn update-btn" type="button" title="检查更新（GitHub 一键升级）" aria-label="检查更新"></button>
       <button id="helpBtn" class="icon-btn help-text" type="button" title="Show controls (?)" aria-label="Show controls">?</button>
@@ -49,7 +50,6 @@
             <div class="pip-actions">
               <button id="pipCcBtn" class="pip-text-btn" type="button" title="实时字幕识别 (Ctrl+Shift+C)" hidden>字幕</button>
               <button id="pipTranslateBtn" class="pip-text-btn" type="button" title="字幕翻译开关（关闭后仅显示识别原文）" hidden>翻译</button>
-              <button id="pipSubSettingsBtn" class="icon-btn pip-btn" type="button" title="字幕设置" aria-label="字幕设置" hidden></button>
               <button id="pipSignInBtn" class="pip-text-btn" type="button" title="Sign in to YouTube" hidden>登录 YouTube</button>
               <button id="pipOpenBtn" class="icon-btn pip-btn" type="button" title="Open in browser (uses your browser login)" aria-label="Open in browser" hidden></button>
               <button id="pipExpandBtn" class="icon-btn pip-btn" type="button" title="Expand video" aria-label="Expand video"></button>
@@ -57,6 +57,10 @@
             </div>
           </div>
           <div class="pip-stage" id="pipStage">
+            <div class="country-badge" id="pipCountryInfo" hidden>
+              <span class="country-name-zh" id="pipCountryZh"></span>
+              <span class="country-name-en" id="pipCountryEn"></span>
+            </div>
             <div class="radio-stage" id="radioStage" hidden>
               <div class="radio-stage-glow" id="radioStageGlow"></div>
               <div class="radio-stage-body">
@@ -76,8 +80,11 @@
             <video id="videoPlayer" playsinline controls hidden></video>
             <iframe id="youtubeFrame" title="YouTube live player" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen hidden></iframe>
             <div class="pip-message" id="pipMessage" hidden></div>
-            <div class="subtitle-overlay" id="subtitleOverlay" hidden>
-              <div class="subtitle-chip" id="subtitleChip" hidden></div>
+          </div>
+          <div class="subtitle-overlay" id="subtitleOverlay" hidden>
+            <div class="subtitle-chip" id="subtitleChip" hidden></div>
+            <div class="subtitle-body">
+              <div class="subtitle-lang" id="subtitleLang" hidden></div>
               <div class="subtitle-lines" id="subtitleLines"></div>
             </div>
           </div>
@@ -162,8 +169,24 @@
               <option value="auto">自动（推荐：SenseVoice 实时，语言不支持时回退 Whisper）</option>
               <option value="realtime">实时低延迟 · SenseVoice（中 / 英 / 日 / 韩 / 粤）</option>
               <option value="accurate">高准确 · Whisper（多语言整句）</option>
+              <option value="external">外置 ASR（OpenAI 兼容 /audio/transcriptions）</option>
             </select>
           </label>
+          <div id="subtitleExternalAsrFields" class="sub-external-fields">
+            <label class="sub-field">
+              <span class="sub-label">外置 ASR 接口地址</span>
+              <input id="subtitleExternalAsrUrl" class="sub-input" type="text" spellcheck="false" autocomplete="off" placeholder="http://192.168.0.3:8000/v1/audio/transcriptions">
+            </label>
+            <label class="sub-field">
+              <span class="sub-label">外置 ASR 模型名</span>
+              <input id="subtitleExternalAsrModel" class="sub-input" type="text" spellcheck="false" autocomplete="off" placeholder="Qwen3-ASR-0.6B">
+            </label>
+            <label class="sub-field">
+              <span class="sub-label">外置 ASR API Key（可选）</span>
+              <input id="subtitleExternalAsrApiKey" class="sub-input" type="password" spellcheck="false" autocomplete="off">
+            </label>
+            <div class="sub-hint">支持 OpenAI 兼容的 /v1/audio/transcriptions 接口；Qwen3-ASR 等服务可放在有 NVIDIA 显卡的机器上，本机不加载模型。</div>
+          </div>
           <label class="sub-field">
             <span class="sub-label">翻译接口地址（OpenAI 兼容）</span>
             <input id="subtitleBaseUrl" class="sub-input" type="text" spellcheck="false" autocomplete="off">
@@ -220,19 +243,25 @@
             <input id="subtitleShowOriginal" type="checkbox">
             <span>显示原文（双语字幕）</span>
           </label>
-          <label class="sub-check">
-            <input id="subtitleOverlayEnabled" type="checkbox">
-            <span>独立置顶悬浮字幕窗（可拖拽，显示最近字幕）</span>
+          <label class="sub-field">
+            <span class="sub-label">字幕显示方式（二选一）</span>
+            <select id="subtitleDisplayMode" class="sub-input">
+              <option value="inline">内置字幕（画中画窗口内）</option>
+              <option value="overlay">悬浮字幕窗（独立置顶，可拖拽）</option>
+            </select>
           </label>
-          <div class="sub-slider-row">
-            <label class="sub-slider-field">
-              <span class="sub-label">悬浮窗字号 <span id="subtitleOverlayFontSizeValue">24px</span></span>
-              <input id="subtitleOverlayFontSize" type="range" min="14" max="40" step="1">
-            </label>
-            <label class="sub-slider-field">
-              <span class="sub-label">悬浮窗透明度 <span id="subtitleOverlayOpacityValue">85%</span></span>
-              <input id="subtitleOverlayOpacity" type="range" min="30" max="100" step="5">
-            </label>
+          <div id="subtitleOverlayOptions" class="sub-external-fields" hidden>
+            <div class="sub-slider-row">
+              <label class="sub-slider-field">
+                <span class="sub-label">悬浮窗字号 <span id="subtitleOverlayFontSizeValue">24px</span></span>
+                <input id="subtitleOverlayFontSize" type="range" min="14" max="40" step="1">
+              </label>
+              <label class="sub-slider-field">
+                <span class="sub-label">悬浮窗透明度 <span id="subtitleOverlayOpacityValue">85%</span></span>
+                <input id="subtitleOverlayOpacity" type="range" min="30" max="100" step="5">
+              </label>
+            </div>
+            <div class="sub-hint">选悬浮字幕窗时画中画内不再显示内置字幕；点击悬浮窗右上角 × 可关闭并切回内置字幕。</div>
           </div>
           <label class="sub-field">
             <span class="sub-label">翻译缓存</span>

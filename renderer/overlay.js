@@ -5,6 +5,28 @@
   const TA = window.tvAtlas
   const card = document.getElementById('card')
   const linesEl = document.getElementById('lines')
+  const langEl = document.getElementById('lang')
+  const closeBtn = document.getElementById('closeBtn')
+
+  function languageBadge(code) {
+    const raw = String(code || '').trim().toLowerCase()
+    if (!raw || raw === 'auto' || raw === 'unknown') return ''
+    const base = raw.split(/[-_]/)[0]
+    const labels = {
+      zh: '中文', cmn: '中文', yue: '粤语', en: 'EN', ja: '日本語', ko: '한국어',
+      fr: 'FR', de: 'DE', es: 'ES', ru: 'RU', pt: 'PT', it: 'IT', ar: 'AR',
+      th: 'TH', vi: 'VI', id: 'ID', ms: 'MS', tr: 'TR', hi: 'HI', nl: 'NL',
+      pl: 'PL', uk: 'UK', sv: 'SV', cs: 'CS', da: 'DA', fi: 'FI', el: 'EL',
+      he: 'HE', hu: 'HU', ro: 'RO', no: 'NO', fa: 'FA', ur: 'UR', bn: 'BN'
+    }
+    return labels[base] || base.slice(0, 3).toUpperCase()
+  }
+
+  if (closeBtn) {
+    closeBtn.addEventListener('click', () => {
+      if (TA && typeof TA.overlayCloseRequest === 'function') TA.overlayCloseRequest()
+    })
+  }
 
   function apply(payload) {
     const data = payload && typeof payload === 'object' ? payload : {}
@@ -16,6 +38,12 @@
     card.style.setProperty('--overlay-opacity', String(opacity))
     linesEl.textContent = ''
     const lines = Array.isArray(data.lines) ? data.lines.filter(Boolean).slice(-2) : []
+    if (langEl) {
+      const activeLine = lines[lines.length - 1]
+      const badge = data.visible === true && activeLine && !activeLine.music ? languageBadge(activeLine.language) : ''
+      langEl.textContent = badge
+      langEl.classList.toggle('hidden', !badge)
+    }
     if (data.visible !== true || !lines.length) {
       if (data.visible === true) {
         const empty = document.createElement('div')

@@ -26,6 +26,7 @@
 | [releases/v1.2.11.md](releases/v1.2.11.md) | 1.2.11：多平台打包（Windows x64 便携 exe、Linux x64 AppImage、macOS x64/arm64 zip）+ 应用内 GitHub Release 检查/下载/SHA-256 校验/一键升级 + GitHub Actions 多平台构建 workflow |
 | [releases/v1.2.12.md](releases/v1.2.12.md) | 1.2.12：旧 `state.json` 中历史默认翻译模型（`hy-mt2-1.8b` / `qwen3-4b-instruct-2507`）按 `defaultsVersion: 2` 一次性迁移到 `hy-mt3-1.8b`，自定义模型与迁移后手动选择保留；四平台同步构建发布 |
 | [releases/v1.3.0.md](releases/v1.3.0.md) | 1.3.0：整合 Radio Browser 收音机模式与 TV/Radio 切换（含 M3U/PLS 中继解析、收音机字幕复用）；字幕与翻译拆成两个独立开关；6 套主题（午夜/海洋/极光/森林/琥珀/晨光）+ 自定义强调色/背景色；GitHub 同类项目调研与后续改进路线；四平台同步发布 |
+| [releases/v1.3.1.md](releases/v1.3.1.md) | 1.3.1：收音机 PiP 底部独立字幕带修复台名遮挡；句末投机翻译先查 KV 缓存；启动将最近 512 条 SQLite 热条目预载入内存 LRU；真实 SenseVoice + 假 LLM e2e 验证重复句第二轮请求 3→1 |
 
 ## 项目定位与许可
 
@@ -36,7 +37,8 @@
 
 ## 当前状态（2026-12）
 
-- 最新版本：**1.3.0**（2026-12-23）：整合 **Radio Browser 收音机模式**（TV/Radio 切换、500 个带地理坐标热门台、国家/搜索/随机/收藏/最近、M3U/PLS/M3U8 中继解析、收音机复用实时字幕）；**字幕 / 翻译双开关**（关闭翻译时仅显示识别原文且不调用翻译模型/短语包/缓存，在途翻译中止）；**6 套主题 + 自定义强调色/背景色**（`state.appearance` 持久化并同步地球仪配色）；同步构建 Windows / Linux / macOS 四平台包。已发布 GitHub Release `v1.3.0`（release id `493855504`，tag 指向 `6591da5`，四平台资产 digest 均与本地一致）；详见 [releases/v1.3.0.md](releases/v1.3.0.md)。
+- 最新版本：**1.3.1**（2026-12-23）：收音机 PiP 改为**底部独立字幕带**（舞台底部留白 124/170px、渐变遮罩、仅当前行最多 2 行、隐藏普通 chip 与重复“翻译中…”），解决字幕遮挡台名；翻译缓存读取补全——`startSpeculativeTranslation()` 先查 KV 缓存，启动 `warm()` 将最近 512 条 SQLite 热条目预载入内存 LRU；真实 SenseVoice + 假 LLM e2e 第二轮请求 3→1，单测 81/81，Windows 1.3.1 便携包探针 `overlapPx=0`。发布元数据待回填。
+- 上一版本：**1.3.0**（2026-12-23）：整合 **Radio Browser 收音机模式**（TV/Radio 切换、500 个带地理坐标热门台、国家/搜索/随机/收藏/最近、M3U/PLS/M3U8 中继解析、收音机复用实时字幕）；**字幕 / 翻译双开关**（关闭翻译时仅显示识别原文且不调用翻译模型/短语包/缓存，在途翻译中止）；**6 套主题 + 自定义强调色/背景色**（`state.appearance` 持久化并同步地球仪配色）；同步构建 Windows / Linux / macOS 四平台包。已发布 GitHub Release `v1.3.0`（release id `493855504`，tag 指向 `6591da5`，四平台资产 digest 均与本地一致）；详见 [releases/v1.3.0.md](releases/v1.3.0.md)。
 - 1.3.0 验证摘要：单测 **80/80**（74 + 收音机核心 5 + `translateEnabled` 1）；Radio Browser 真实冒烟（`de1` 镜像，world 500 / JP 141 / jazz 161 / random 60）；源码 Electron 与 Windows 便携包探针验证收音机播放（`Jazz24`、`101 SMOOTH JAZZ`）、字幕复用、收藏与模式隔离持久化、6 主题切换与自定义配色持久化、字幕原文模式（关闭翻译时 `translation=""`、不显示“翻译中/失败”、悬浮 payload 去重）、恢复翻译开关；`consoleErrors=[]`。Linux/macOS 交叉构建验证见发布页。
 - 上一版本：**1.2.12**（已发布 GitHub Release [`v1.2.12`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.12)，release id `489849852`，tag 指向 `e092f20`：修复旧 `state.json` 已保存的历史默认翻译模型未跟随升级的问题，引入 `SUBTITLE_CONFIG_VERSION = 2` 与 `migrateLegacySubtitleDefaults`，旧配置缺 `defaultsVersion` 时一次性把 `hy-mt2-1.8b` / `qwen3-4b-instruct-2507` 映射到 `hy-mt3-1.8b`，自定义模型与迁移后手动选择保留；同步构建 Windows/Linux/macOS 四平台包；实时字幕仍仅 Windows 启用）。
 - 1.2.12 验证：单测 **74/74**（新增 1 条默认模型迁移测试）；Windows 1.2.12 便携包旧配置迁移探针 exit=0（旧 `127.0.0.1` + `hy-mt2-1.8b` 启动后迁移为 `192.168.0.3` + `hy-mt3-1.8b` + `defaultsVersion:2`，设置弹窗显示一致；手动改回 `hy-mt2-1.8b` 保存后保留且版本仍为 2）；干净 profile 探针确认默认 `hy-mt3-1.8b` / `192.168.0.3:1234/v1` / `defaultsVersion:2`；Linux AppImage headless 探针迁移后配置/state 一致并截图正常；macOS x64/arm64 zip `unzip -t`、架构、Info.plist 版本与 `app.asar` 内容（更新器/迁移函数/版本 1.2.12）检查通过，详见 [releases/v1.2.12.md](releases/v1.2.12.md)。

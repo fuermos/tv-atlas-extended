@@ -226,3 +226,14 @@
   5. **中**：Linux/macOS 实时字幕（PipeWire/PulseAudio monitor、ScreenCaptureKit/BlackHole 采集与平台二进制打包）；
   6. **低**：多语言界面、更多主题预设/壁纸、电台音质选择与均衡器可视化增强。
 
+## 阶段十八：1.3.1 — 收音机字幕带与翻译缓存先读/预载（2026-12-23）
+
+- **背景**：1.3.0 收音机 PiP 中字幕与“翻译中…”chip 叠在台名上；用户追问预加载缓存与字幕/翻译是否先读缓存，并继续询问音频→字幕更优方案。
+- **收音机字幕布局**：PiP 舞台底部留白 + 贴底独立字幕带（普通 124px / expanded 170px），仅显示当前行、原文/译文各最多 2 行、渐变遮罩、隐藏普通 chip（只保留错误 chip），删除重复“翻译中…”气泡；台名/台标/均衡器保持在上方舞台区。源码与便携包探针 `overlapPx=0`。
+- **翻译缓存补全**：
+  - 核对读取顺序：短语包 → 内存 LRU → Redis → SQLite → LLM（partial/final）；ASR 原文本身不缓存，草稿 `memoryOnly` 不读磁盘。
+  - 修复句末投机翻译绕过 KV 缓存的缺口：投机路径先查缓存，命中直接复用（`translate speculative cache hit`），未命中才发 LLM。
+  - 启动热预载：SQLite `recent()` + manager `warm()` 将最近至多 512 条热条目灌入内存 LRU（不增加统计），日志 `translation cache preloaded entries=N memory=M layer=sqlite`。
+- **验证**：单测 81/81；真实 SenseVoice + 假 LLM e2e：首轮 3 请求，重启第二实例预载 2 条，第二轮新增请求 1 次、投机缓存命中 1 次、最终缓存命中 2 次（`E2E_SPEC_CACHE_PASS`）；Windows 1.3.1 便携包探针 `version=1.3.1`、`overlapPx=0`、`consoleErrors=[]`。
+- **遗留/下一步**：实时长句缓存命中天然低；可评估“缓存近邻时跳过投机”的谨慎优化；音频→字幕可做流式 Zipformer 草稿 + SenseVoice 定稿混合或 Qwen3-ASR 可选后端（详见 wiki 02 第 9 节）。
+

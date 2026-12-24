@@ -168,6 +168,11 @@ function createSqliteStore(options) {
           FROM translation_cache
         `),
         clear: db.prepare('DELETE FROM translation_cache'),
+        recent: db.prepare(`
+          SELECT key, translation FROM translation_cache
+          ORDER BY last_hit_at DESC, created_at DESC
+          LIMIT ?
+        `),
         deleteExpired: db.prepare('DELETE FROM translation_cache WHERE last_hit_at < ?'),
         trimEntries: db.prepare(`
           DELETE FROM translation_cache
@@ -282,6 +287,19 @@ function createSqliteStore(options) {
       } catch (error) {
         log(`translation cache sqlite clear failed: ${(error && error.message) || error}`)
         return 0
+      }
+    },
+    recent(limit) {
+      try {
+        const n = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : DEFAULT_MEMORY_LIMIT
+        const rows = stmts.recent.all(n)
+        if (!Array.isArray(rows)) return []
+        return rows
+          .map(row => ({ key: String(row.key || ''), translation: String(row.translation || '').trim() }))
+          .filter(row => row.key && row.translation)
+      } catch (error) {
+        log(`translation cache sqlite recent failed: ${(error && error.message) || error}`)
+        return []
       }
     },
     stats() {
@@ -629,6 +647,23 @@ function createTranslationCacheManager(options) {
         }
       }
       return stored
+    },
+    async warm(cfgIn, limit) {
+      if (closed) return { loaded: 0, memoryEntries: memory.size }
+      const cfg = cfgIn || readConfig()
+      const backend = backendOf(cfg)
+      if (backend === 'memory') return { loaded: 0, memoryEntries: memory.size }
+      const ss = ensureSqlite()
+      if (!ss) return { loaded: 0, memoryEntries: memory.size }
+      const max = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : memoryLimit
+      const rows = ss.recent(Math.min(max, memoryLimit))
+      let loaded = 0
+      for (const row of rows) {
+        if (memory.has(row.key)) continue
+        memory.set(row.key, row.translation)
+        loaded += 1
+      }
+      return { loaded, memoryEntries: memory.size }
     },
     async clear(cfgIn) {
       const cfg = cfgIn || readConfig()

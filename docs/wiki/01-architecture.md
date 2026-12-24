@@ -212,3 +212,17 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 - 样式：`renderer/styles.css` 的 `body.dark[data-theme=...]` 与 `body.light[data-theme="dawn"]` 定义 6 套预设变量；自定义色以内联变量覆盖。新增 `#themeModal` 弹窗（预设网格 + 强调色/背景色 color input + 跟随主题重置按钮 + 恢复默认/完成），顶部调色板图标按钮 `#themeBtn`（`icons.js` 新增 `palette`）。
 - 与旧主题系统兼容：主进程托盘/菜单的 `theme-changed` 事件仍调用 `setTheme(dark)`，存入 `S.systemDark`；仅当 `appearance.preset===''` 且无自定义背景时决定午夜/晨光；显式主题或自定义背景优先。
 
+## 9. 1.3.1：收音机前字幕带与翻译缓存先读/热预载
+
+### 9.1 收音机 PiP 底部字幕 dock
+- `renderer/app.js` 的 `updateSubtitleUI()`：当字幕视图激活且当前平台支持字幕时给 `#pipStage` 加 `captions-active`，否则移除；删除 `line.pending` 时 chip 显示“翻译中…”的分支（翻译中只由字幕行内文案表示，chip 只保留 error）。
+- `renderer/styles.css`：`body.radio-mode .pip-stage.captions-active .radio-stage` 底部预留字幕带空间（普通 124px、expanded 170px）；`body.radio-mode .subtitle-overlay` 贴底全宽、自下而上深色渐变、只显示 active 行、原文/译文各 2 行截断、普通 chip 隐藏；电视模式不套用该覆盖。
+- 结果：收音机台名/台标/均衡器保持在上方舞台区，字幕与错误提示在底部独立字幕带，不遮挡电台信息。
+
+### 9.2 翻译缓存读取顺序与预热
+- 字幕/翻译管线：ASR（SenseVoice/Whisper）每次音频实时识别，无识别结果缓存；翻译开启时每个候选句按 **短语包/术语表（精确/唯一源/重复音折叠/短句近似）→ 内存 LRU（512）→ Redis（如选）→ SQLite → 流式 LLM** 顺序。
+- 草稿/`memoryOnly` 仅读内存，不读 SQLite/不落盘；最终句若归一化长度 ≥4 且非音乐/非空才写入持久缓存；key 为 `v3|zh-Hans|p2|baseUrl|model|g术语表hash|NFKC归一化原文`（含模型/接口/术语表隔离；无术语表可读透 v2 旧行迁移）。
+- 1.3.1 修复：`startSpeculativeTranslation()` 现先 `await lookupTranslationCache(specCacheKey, candidate, config)`，命中直接复用（日志 `translate speculative cache hit`），未命中才 `runSharedTranslation()`；避免重复句在最终 ASR 解码前仍发一次投机请求。
+- 1.3.1 新增启动热预载：`translation-cache-store.js` SQLite store 增 `recent(limit)`，manager 增 `warm(cfg, limit)` 把最近 `last_hit_at` 的至多 512 条灌入内存 LRU（不增加命中/写入统计）；`subtitle.js` `start()` 调 `warmTranslationCache()`，日志 `translation cache preloaded entries=N memory=M layer=sqlite`。此前启动预加载的是 ASR/Smart Turn 模型、短语包与电台目录缓存；翻译 SQLite 是惰性打开、内存缓存启动为空，但首次 lookup 仍会查 SQLite。
+- 边界：实时电台多为一次性新句，缓存命中天然有限（长句尤甚）；重复播放/回放/常见短句受益；投机候选与最终 ASR 词形不一致时仍可能多一次投机请求（最终仍走缓存精确命中）。
+

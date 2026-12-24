@@ -406,3 +406,22 @@
   - **CSS 变量预设 + 内联自定义变量覆盖 + Canvas 调色板同步**（采用）：每套主题只定义一组 `--bg/--fg/--accent/--map-*` 变量；`body[data-theme]` 与 `body.light/dark` 负责预设切换；自定义强调色/背景色以内联 CSS 变量覆盖，并根据背景亮度自动选择深/浅文字与地图配色；`applyPalette()` 同步地球仪渲染。
 - 兼容与数据：`appearance` 存入 `state.json` 顶层（默认 `{preset:'', accent:'', background:''}`），旧配置自动补默认；`preset:''` 跟随旧主进程明暗主题，显式主题或自定义背景优先；颜色只接受 `#rrggbb`，防止注入异常样式。
 
+## 9. 1.3.1 讨论：字幕布局、缓存语义与音频→字幕选型（2026-12-23）
+
+### 9.1 收音机 PiP 字幕位置
+- 方案对比：① 缩小台名/隐藏台标并让字幕叠在舞台中央——会遮挡关键电台信息且随主题/长台名不稳定；② 字幕移到底部独立字幕带（采用）——舞台区底部 padding 留白 124px（expanded 170px），字幕覆盖层贴底渐变、只显示当前行、最多 2 行截断，chip 仅保留错误态；③ 单独开悬浮窗——多一步操作，不适合默认。
+- 结果：源码与 Windows 1.3.1 便携包探针均 `overlapPx=0`，台名/舞台信息与底部字幕带分离，视觉见 `release-1.3.1/verify/win-1.3.1-portable-radio.png`。
+
+### 9.2 “预加载缓存”与字幕/翻译缓存语义
+- 先前启动预加载的是 ASR/Smart Turn 模型、825 条短语包/术语表、电台目录缓存；翻译结果 SQLite 缓存为惰性打开，内存 LRU 启动为空，首次 lookup 才读 SQLite。
+- 实际顺序：partial/final 均为 **短语包 → 内存 LRU → Redis → SQLite → LLM**；但 `startSpeculativeTranslation()` 漏了 KV 缓存查询（直接走 LLM），这是“缓存感觉没用上”的真实代码缺口之一。1.3.1 已补：投机路径先 `lookupTranslationCache()`，命中不发请求；启动 `warm()` 把最近 512 条 SQLite 热行预载入内存。草稿 `memoryOnly` 不读 SQLite；ASR 原文不缓存（缓存 key 依赖识别原文，识别本身无法跳过）。
+- 命中率限制：实时电台/直播长句每次内容唯一，精确缓存命中天然低；重复播放/回放/固定套话（短语包）才高。ASR 词形轻微差异（如 partial 41 字 vs final 41 字但一词不同）会让投机 miss，但最终仍可命中最终句缓存。语义向量/近邻缓存暂不默认启用，避免近义不同句误译。
+
+### 9.3 音频→字幕更优方案调研（未实施）
+- 当前：Windows 回环采集 → 16k PCM → 能量 VAD → SenseVoiceSmall int8 累计前缀重复解码 + LocalAgreement → Smart Turn v3.2 int8 端点 → 短语包/缓存/LLM 翻译。
+- 候选：
+  - **Qwen3-ASR-0.6B/1.7B**（Apache 2.0，30 语言+22 中文方言，流式/离线统一，官方报告 0.6B GPU TTFT 约 92ms；可经 sherpa-onnx 在 CPU 跑但模型约 1GB，CPU 实时性待实测）：可作为可选高精度模式，需共享 GPU/更强 CPU。
+  - **sherpa-onnx 原生流式 Zipformer/Paraformer**（中英 int8 模型小、真正增量解码）：作为实时草稿稳定前缀，SenseVoice 仍负责多语言/音乐事件与最终定稿（“流式草稿 + SenseVoice 定稿”混合）。
+  - **CPU 调度优化**（低成本）：partial 解码队列丢弃过期请求、按端点 deadline 调度、复用 PCM/carry、提高 Smart Turn 预算命中率。
+- 建议：默认保留 SenseVoice（CPU 友好/包体小/多语言+音乐）；若优先低延迟，下一步先做“流式 Zipformer 草稿 + SenseVoice 定稿”可开关模式，并将 Qwen3-ASR 作为可选高精度后端；不在默认包里直接换成 1GB 模型。
+

@@ -388,9 +388,9 @@ test('default translation model is hy-mt3-1.8b and LAN endpoint migrates legacy 
 })
 
 test('legacy default models migrate to hy-mt3-1.8b once and manual choices persist', () => {
-  assert.equal(SUBTITLE_CONFIG_VERSION, 2)
-  assert.equal(DEFAULT_SUBTITLE_CONFIG.defaultsVersion, 2)
-  assert.equal(sanitizeSubtitleConfig({}, DEFAULT_SUBTITLE_CONFIG).defaultsVersion, 2)
+  assert.equal(SUBTITLE_CONFIG_VERSION, 3)
+  assert.equal(DEFAULT_SUBTITLE_CONFIG.defaultsVersion, 3)
+  assert.equal(sanitizeSubtitleConfig({}, DEFAULT_SUBTITLE_CONFIG).defaultsVersion, 3)
 
   for (const legacyModel of ['hy-mt2-1.8b', 'qwen3-4b-instruct-2507', ' HY-MT2-1.8B ']) {
     const migrated = migrateLegacySubtitleDefaults({
@@ -399,18 +399,20 @@ test('legacy default models migrate to hy-mt3-1.8b once and manual choices persi
       apiKey: ''
     })
     assert.equal(migrated.model, 'hy-mt3-1.8b')
-    assert.equal(migrated.defaultsVersion, 2)
+    assert.equal(migrated.defaultsVersion, 3)
     const sanitized = sanitizeSubtitleConfig(migrated, DEFAULT_SUBTITLE_CONFIG)
     assert.equal(sanitized.model, 'hy-mt3-1.8b')
     assert.equal(sanitized.baseUrl, 'http://192.168.0.3:1234/v1')
-    assert.equal(sanitized.defaultsVersion, 2)
+    assert.equal(sanitized.defaultsVersion, 3)
   }
 
   // 自定义模型不会被默认迁移覆盖。
   assert.equal(migrateLegacySubtitleDefaults({ model: 'custom-model' }).model, 'custom-model')
-  // 已经完成迁移（defaultsVersion: 2）后，用户显式保存 hy-mt2 应保留，不再被强制覆盖。
+  // 已完成迁移（defaultsVersion >= 2）后，用户显式保存 hy-mt2 应保留，不再被强制覆盖。
   const manual = migrateLegacySubtitleDefaults({ model: 'hy-mt2-1.8b', defaultsVersion: 2 })
   assert.equal(manual.model, 'hy-mt2-1.8b')
+  assert.equal(manual.translateEnabled, false)
+  assert.equal(manual.defaultsVersion, 3)
   assert.equal(sanitizeSubtitleConfig({ model: 'hy-mt2-1.8b' }, DEFAULT_SUBTITLE_CONFIG).model, 'hy-mt2-1.8b')
 })
 
@@ -448,19 +450,26 @@ test('dictionaryEnabled defaults to true and can be turned off', () => {
   assert.equal(sanitizeSubtitleConfig({ model: 'hy-mt2-1.8b' }, legacy).dictionaryEnabled, true)
 })
 
-test('translateEnabled defaults to true and can be independently turned off', () => {
-  assert.equal(DEFAULT_SUBTITLE_CONFIG.translateEnabled, true)
+test('translateEnabled defaults to false and can be independently enabled', () => {
+  assert.equal(DEFAULT_SUBTITLE_CONFIG.translateEnabled, false)
   const defaults = sanitizeSubtitleConfig({}, DEFAULT_SUBTITLE_CONFIG)
-  assert.equal(defaults.translateEnabled, true)
-  assert.equal(isTranslationEnabled(defaults), true)
+  assert.equal(defaults.translateEnabled, false)
+  assert.equal(isTranslationEnabled(defaults), false)
+  const enabled = sanitizeSubtitleConfig({ translateEnabled: true }, DEFAULT_SUBTITLE_CONFIG)
+  assert.equal(enabled.translateEnabled, true)
+  assert.equal(isTranslationEnabled(enabled), true)
   const originalOnly = sanitizeSubtitleConfig({ translateEnabled: false }, DEFAULT_SUBTITLE_CONFIG)
   assert.equal(originalOnly.translateEnabled, false)
   assert.equal(isTranslationEnabled(originalOnly), false)
-  assert.equal(isTranslationEnabled({}), true)
-  // 旧配置缺少 translateEnabled 时默认开启翻译，保持向后兼容。
+  assert.equal(isTranslationEnabled(null), false)
+  assert.equal(isTranslationEnabled({}), false)
+  // 旧配置缺少 translateEnabled 时也默认关闭翻译（1.3.1 起与字幕一致）。
   const legacy = Object.assign({}, DEFAULT_SUBTITLE_CONFIG)
   delete legacy.translateEnabled
-  assert.equal(sanitizeSubtitleConfig({ model: 'hy-mt3-1.8b' }, legacy).translateEnabled, true)
+  assert.equal(sanitizeSubtitleConfig({ model: 'hy-mt3-1.8b' }, legacy).translateEnabled, false)
+  // 显式开启后保存 defaultsVersion 3；后续加载保持开启。
+  const saved = migrateLegacySubtitleDefaults({ model: 'hy-mt3-1.8b', defaultsVersion: 3, translateEnabled: true })
+  assert.equal(saved.translateEnabled, true)
   // 关闭翻译不重置其他字幕配置。
   const kept = sanitizeSubtitleConfig({ model: 'custom', translateEnabled: false, overlayEnabled: true }, DEFAULT_SUBTITLE_CONFIG)
   assert.equal(kept.model, 'custom')

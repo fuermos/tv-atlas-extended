@@ -119,6 +119,43 @@ test('1.2.4 manager reuses persisted sqlite cache after a process-like restart',
   removeDir(dir)
 })
 
+test('1.3.1 manager warm preloads recent sqlite rows into memory before the first lookup', async () => {
+  const dir = makeTmpDir('warm')
+  const cfg = () => ({ cacheBackend: 'sqlite', redisUrl: '' })
+  const keyA = cacheKeyFor('http://127.0.0.1:1234/v1', 'hy-mt3-1.8b', 'Warm cache line A.')
+  const keyB = cacheKeyFor('http://127.0.0.1:1234/v1', 'hy-mt3-1.8b', 'Warm cache line B.')
+  const metaA = sampleMeta({ sourceNorm: 'warm cache line a.', sourceText: 'Warm cache line A.' })
+  const metaB = sampleMeta({ sourceNorm: 'warm cache line b.', sourceText: 'Warm cache line B.' })
+
+  const a = createTranslationCacheManager({ dataDir: dir, getConfig: cfg })
+  assert.equal(await a.store(keyA, '温缓存 A', metaA), true)
+  assert.equal(await a.store(keyB, '温缓存 B', metaB), true)
+  a.close()
+
+  const b = createTranslationCacheManager({ dataDir: dir, getConfig: cfg })
+  const warmed = await b.warm(cfg(), 512)
+  assert.equal(warmed.loaded, 2)
+  assert.equal(warmed.memoryEntries, 2)
+  const statsBefore = await b.stats()
+  assert.equal(statsBefore.memoryEntries, 2)
+  assert.equal(statsBefore.hits.sqlite, 0)
+  assert.equal(statsBefore.hits.memory, 0)
+  assert.deepEqual(await b.lookup(keyA, metaA.sourceNorm), { translation: '温缓存 A', layer: 'memory' })
+  assert.deepEqual(await b.lookup(keyB, metaB.sourceNorm), { translation: '温缓存 B', layer: 'memory' })
+  const statsAfter = await b.stats()
+  assert.equal(statsAfter.hits.memory, 2)
+  assert.equal(statsAfter.hits.sqlite, 0)
+  b.close()
+
+  const c = createTranslationCacheManager({
+    dataDir: dir,
+    getConfig: () => ({ cacheBackend: 'memory', redisUrl: '' })
+  })
+  assert.equal((await c.warm({ cacheBackend: 'memory' }, 512)).loaded, 0)
+  c.close()
+  removeDir(dir)
+})
+
 test('1.2.8 memoryOnly store/lookup keeps drafts and fragments out of persistent sqlite', async () => {
   const dir = makeTmpDir('memory-only')
   const cfg = () => ({ cacheBackend: 'sqlite', redisUrl: '' })

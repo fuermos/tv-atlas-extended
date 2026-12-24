@@ -322,3 +322,17 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 - 本地与远端 SHA-256 一致（`release-1.3.0/verify/sha256-local.txt` 与远端 sha256sum 对比：Linux/mac x64/mac arm64 一致；Windows 为本机构建哈希）。旧 `release-1.2.0`–`release-1.2.12` 全部保留。
 - **GitHub 发布**：main 推送至提交 6591da53b28e9e78e08292ea7aea18f3e90d34a5（临时 deploy key 已删除，DEPLOY_KEYS_REMAIN=0）；创建 Release 1.3.0（release id 493855504，tag 指向同一提交）；四资产上传均为 HTTP 201 / state=uploaded 且 API digest 与本地 SHA-256 一致：Windows asset id 925029377、Linux 925035415、macOS x64 925040866、macOS arm64 925046068；发布页 <https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.3.0>。发布元数据已回填 HANDOFF/README/wiki 并二次提交。
 
+## 7. 1.3.1 测试与发布记录（2026-12-23）
+
+### 7.1 自动化与真实链路
+- `node --test` → **81/81 PASS**（新增 1 条 `warm()` 预载单测：SQLite 两条持久化行重启后 `warm()` 载入 2 条内存，首次 lookup 即 memory 命中且 `hits.sqlite=0`）。
+- 真实 SenseVoice + 假 OpenAI 流式服务 e2e（`e2e-spec-cache.js`，`test_wavs_en.wav` 16k 单声道 7.15s，按 100ms 实时分块，`dictionaryEnabled:false`，`baseUrl=http://127.0.0.1:<port>/v1`，`cacheBackend:sqlite`）：
+  - 第一轮：2 句 final（`The tribal chieftain called for the boy.` / `And presented him with 50 pieces of gold.`），3 次 LLM 请求；
+  - 停止并用同 dataDir 新引擎：日志 `translation cache preloaded entries=2 memory=2 layer=sqlite`；
+  - 第二轮：2 句 final 全部 `translated=true`，新增 LLM 请求仅 **1 次**（3 → 1）；`translate speculative cache hit chars=40 layer=memory` 1 次、`translate final cache hit` 2 次；1 次为第二句投机候选与最终 ASR 词形差异导致 miss（最终仍命中缓存）；`E2E_SPEC_CACHE_PASS`。
+- 收音机 PiP 布局：源码 `probe-radio-layout.js` 输出 `overlapPx=0`、`dockBottomGap=0`、`captionsActive=true`、`chipDisplay=none`、`stagePaddingBottom=124px`；Windows 便携包探针 `release-1.3.1/verify/win-1.3.1-portable-radio.{png,log}` 输出 `version=1.3.1`、`radioWorld.count=500`、搜索 jazz 160、`Jazz24` 播放 readyState=3、`layout.overlapPx=0`、`captionsActive=true`、`chipDisplay=none`、`consoleErrors=[]`。
+
+### 7.2 构建与产物
+- Windows：本机 `npx electron-builder --win portable --x64 --publish never`（`CSC_IDENTITY_AUTO_DISCOVERY=false`）→ `TV-Atlas-1.3.1-win-x64.exe` 427,073,497 bytes，SHA-256 `5ABAFD456F9575798379244DF2A0068610E4A3EC0732B15BD8751B7D014AB3D7`。
+- Linux/macOS 1.3.1：远端 `192.168.0.50` `/tmp/tv120-build/proj-1.3.1` Docker `node:20-slim` 构建（`--linux AppImage --x64` + `--mac zip --x64 --arm64`）；构建产物、大小、SHA-256、asar 检查与 GitHub Release 元数据待回填。
+

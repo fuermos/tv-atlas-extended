@@ -45,15 +45,21 @@
     pipExpandBtn: $('pipExpandBtn'), pipCloseBtn: $('pipCloseBtn'),
     pipStage: $('pipStage'), pipMessage: $('pipMessage'),
     radioStage: $('radioStage'), radioStageGlow: $('radioStageGlow'),
+    pipCountryInfo: $('pipCountryInfo'), pipCountryZh: $('pipCountryZh'), pipCountryEn: $('pipCountryEn'),
     radioArtImg: $('radioArtImg'), radioArtFallback: $('radioArtFallback'),
     radioStageName: $('radioStageName'), radioStageMeta: $('radioStageMeta'), radioStageTip: $('radioStageTip'),
-    subtitleOverlay: $('subtitleOverlay'), subtitleChip: $('subtitleChip'),
+    subtitleOverlay: $('subtitleOverlay'), subtitleChip: $('subtitleChip'), subtitleLang: $('subtitleLang'),
     subtitleLines: $('subtitleLines'), subtitleEngine: $('subtitleEngine'),
+    subtitleExternalAsrFields: $('subtitleExternalAsrFields'),
+    subtitleExternalAsrUrl: $('subtitleExternalAsrUrl'),
+    subtitleExternalAsrModel: $('subtitleExternalAsrModel'),
+    subtitleExternalAsrApiKey: $('subtitleExternalAsrApiKey'),
     subtitleModal: $('subtitleModal'), subtitleModalCloseBtn: $('subtitleModalCloseBtn'),
     subtitleBaseUrl: $('subtitleBaseUrl'), subtitleModel: $('subtitleModel'),
     subtitleApiKey: $('subtitleApiKey'), subtitleLanguage: $('subtitleLanguage'),
     subtitleShowOriginal: $('subtitleShowOriginal'), subtitleEngineState: $('subtitleEngineState'),
-    subtitleOverlayEnabled: $('subtitleOverlayEnabled'),
+    subtitleDisplayMode: $('subtitleDisplayMode'),
+    subtitleOverlayOptions: $('subtitleOverlayOptions'),
     subtitleOverlayFontSize: $('subtitleOverlayFontSize'),
     subtitleOverlayFontSizeValue: $('subtitleOverlayFontSizeValue'),
     subtitleOverlayOpacity: $('subtitleOverlayOpacity'),
@@ -1129,9 +1135,9 @@
     youtubeLoadTimer = null
   }
 
-  function destroyMedia() {
+  function destroyMedia(preserveSubtitles) {
     clearConnectTimers()
-    if (subtitleActive || subtitleStarting || subtitleError) stopSubtitleCapture()
+    if (!preserveSubtitles && (subtitleActive || subtitleStarting || subtitleError)) stopSubtitleCapture()
     if (hls) {
       try { hls.destroy() } catch (error) { /* ignore */ }
       hls = null
@@ -1186,9 +1192,16 @@
     if (!station) return
     const token = ++playToken
     clearConnectTimers()
-    destroyMedia()
+    destroyMedia(true)
     S.playingStation = station
     S.playingStationUuid = station.uuid
+    if (subtitleActive || subtitleStarting) {
+      // Channel switch: keep the system capture/subtitle session alive and clear
+      // stale lines so the dock resumes automatically on the new channel.
+      clearSubtitleLines()
+      subtitleActiveLineId = ''
+      updateSubtitleUI()
+    }
     S.playerRunning = true
     S.playerPaused = false
     S.playerStopped = false
@@ -1489,12 +1502,12 @@
   let subtitleLines = []
   let subtitleActiveLineId = ''
   let subtitleLineSeq = 0
-  let subtitleTranslationEnabled = true
+  let subtitleTranslationEnabled = false
   let subtitleTranslationSeq = 0
   let subtitleHistory = []
   let subtitleOverlayTimer = null
   let subtitleEngine = { available: false, loading: true, ready: false, error: '', active: false, engine: '', model: '' }
-  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', previewMode: 'early', dictionaryEnabled: true, translateEnabled: true, overlayEnabled: false, overlayFontSize: 24, overlayOpacity: 0.85 }
+  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', externalAsrUrl: '', externalAsrModel: 'Qwen3-ASR-0.6B', externalAsrApiKey: '', previewMode: 'early', dictionaryEnabled: true, translateEnabled: false, displayMode: 'inline', overlayEnabled: false, overlayFontSize: 24, overlayOpacity: 0.85 }
   let subtitleCachePollTimer = null
   let subtitleSession = createSubtitleSession()
 
@@ -1579,6 +1592,7 @@
           translation,
           pending: subtitleTranslationEnabled && Boolean(line.pending),
           error: subtitleTranslationEnabled ? (line.error || '') : '',
+          language: line.language || '',
           music: Boolean(line.music)
         }
       })
@@ -1692,6 +1706,20 @@
     line.final = false
   }
 
+  function subtitleLanguageBadge(code) {
+    const raw = String(code || '').trim().toLowerCase()
+    if (!raw || raw === 'auto' || raw === 'unknown') return ''
+    const base = raw.split(/[-_]/)[0]
+    const labels = {
+      zh: '中文', cmn: '中文', yue: '粤语', en: 'EN', ja: '日本語', ko: '한국어',
+      fr: 'FR', de: 'DE', es: 'ES', ru: 'RU', pt: 'PT', it: 'IT', ar: 'AR',
+      th: 'TH', vi: 'VI', id: 'ID', ms: 'MS', tr: 'TR', hi: 'HI', nl: 'NL',
+      pl: 'PL', uk: 'UK', sv: 'SV', cs: 'CS', da: 'DA', fi: 'FI', el: 'EL',
+      he: 'HE', hu: 'HU', ro: 'RO', no: 'NO', fa: 'FA', ur: 'UR', bn: 'BN'
+    }
+    return labels[base] || base.slice(0, 3).toUpperCase()
+  }
+
   function renderSubtitleLines() {
     if (!el.subtitleLines) return
     el.subtitleLines.textContent = ''
@@ -1704,9 +1732,16 @@
     } else if (!lines.length) {
       lines = [{ id: 'placeholder', original: '', translation: '正在聆听…', translated: false, error: '', pending: true, final: false }]
     }
+    if (el.subtitleLang) {
+      const activeLine = lines.find(item => item.id === subtitleActiveLineId) || lines[lines.length - 1]
+      const badge = subtitleActive && activeLine && !activeLine.music ? subtitleLanguageBadge(activeLine.language) : ''
+      el.subtitleLang.textContent = badge
+      el.subtitleLang.hidden = !badge
+    }
     for (const line of lines) {
       const wrap = document.createElement('div')
       wrap.className = 'subtitle-line' + (line.id === subtitleActiveLineId || lines.length === 1 ? ' active' : '') + (line.music ? ' music' : '')
+      wrap.dataset.final = line.final ? '1' : '0'
       if (!translateEnabled) {
         // Translation off: recognition keeps running and the recognized
         // original is the primary caption (no pending/error/translation text).
@@ -1751,6 +1786,18 @@
       }
       el.subtitleLines.appendChild(wrap)
     }
+    requestAnimationFrame(fitExpandedSubtitles)
+  }
+
+  function fitExpandedSubtitles() {
+    if (!el.subtitleLines) return
+    el.subtitleLines.querySelectorAll('.subtitle-original, .subtitle-translation').forEach(node => {
+      node.classList.remove('marquee')
+      node.style.removeProperty('--marquee-shift')
+      node.style.removeProperty('--marquee-duration')
+      const inner = node.querySelector(':scope > .subtitle-marquee-inner')
+      if (inner) node.textContent = inner.textContent || ''
+    })
   }
 
   function updateSubtitleUI() {
@@ -1760,19 +1807,26 @@
     if (el.pipCcBtn) {
       el.pipCcBtn.hidden = !supported
       el.pipCcBtn.classList.toggle('selected', subtitleActive)
-      el.pipCcBtn.textContent = subtitleActive ? '字幕 开' : '字幕'
+      el.pipCcBtn.classList.toggle('toggle-on', subtitleActive)
+      el.pipCcBtn.classList.toggle('toggle-off', !subtitleActive)
+      el.pipCcBtn.textContent = subtitleActive ? '字幕 开' : '字幕 关'
       el.pipCcBtn.title = subtitleActive ? '关闭实时字幕识别 (Ctrl+Shift+C)' : '开启实时字幕识别 (Ctrl+Shift+C)'
     }
     if (el.pipTranslateBtn) {
       el.pipTranslateBtn.hidden = !supported
       el.pipTranslateBtn.classList.toggle('selected', subtitleTranslationEnabled)
-      el.pipTranslateBtn.textContent = subtitleTranslationEnabled ? '翻译 开' : '翻译'
+      el.pipTranslateBtn.classList.toggle('toggle-on', subtitleTranslationEnabled)
+      el.pipTranslateBtn.classList.toggle('toggle-off', !subtitleTranslationEnabled)
+      el.pipTranslateBtn.textContent = subtitleTranslationEnabled ? '翻译 开' : '翻译 关'
       el.pipTranslateBtn.title = subtitleTranslationEnabled
         ? '翻译已开启：点击关闭，仅显示识别原文'
         : '翻译已关闭：仅显示识别原文，点击开启翻译'
     }
     if (el.pipSubSettingsBtn) el.pipSubSettingsBtn.hidden = !supported
-    if (!supported) return
+    if (!supported) {
+      if (el.pipStage) el.pipStage.classList.remove('captions-active')
+      return
+    }
 
     if (el.subtitleEngineState) {
       let stateText = '未启动'
@@ -1791,7 +1845,9 @@
       el.subtitleEngineState.className = 'sub-engine-state ' + stateClass
     }
 
-    const showOverlay = Boolean(S.playerRunning && !S.playerStopped && (subtitleActive || subtitleStarting || subtitleError))
+    const useOverlayWindow = subtitleConfig.displayMode === 'overlay' || subtitleConfig.overlayEnabled === true
+    const showOverlay = Boolean(!useOverlayWindow && S.playerRunning && !S.playerStopped && (subtitleActive || subtitleStarting || subtitleError))
+    if (el.pipStage) el.pipStage.classList.toggle('captions-active', Boolean(showOverlay))
     el.subtitleOverlay.hidden = !showOverlay
     if (el.radioStageTip) el.radioStageTip.hidden = showOverlay
     if (!showOverlay) return
@@ -1819,8 +1875,6 @@
         if (line && line.error) {
           chip = '翻译失败：' + line.error
           chipError = true
-        } else if (line && line.pending && !line.translation) {
-          chip = '翻译中…'
         }
       }
     }
@@ -1846,10 +1900,10 @@
       subtitleConfig = Object.assign({}, subtitleConfig, status.config)
     }
     if (status.translationEnabled !== undefined) {
-      subtitleTranslationEnabled = status.translationEnabled !== false
+      subtitleTranslationEnabled = status.translationEnabled === true
     }
     if (status.config && status.config.translateEnabled !== undefined) {
-      subtitleTranslationEnabled = status.config.translateEnabled !== false
+      subtitleTranslationEnabled = status.config.translateEnabled === true
     }
     updateSubtitleUI()
   }
@@ -1993,7 +2047,7 @@
 
   async function setSubtitleTranslationEnabled(enabled) {
     if (!canUseSubtitles()) return
-    const next = enabled !== false
+    const next = enabled === true
     const seq = ++subtitleTranslationSeq
     subtitleTranslationEnabled = next
     subtitleConfig.translateEnabled = next
@@ -2010,7 +2064,7 @@
         if (seq !== subtitleTranslationSeq) return
         if (result && result.config && typeof result.config === 'object') {
           subtitleConfig = Object.assign({}, subtitleConfig, result.config)
-          subtitleTranslationEnabled = result.config.translateEnabled !== false
+          subtitleTranslationEnabled = result.config.translateEnabled === true
         }
         if (result && result.status) applySubtitleStatus(result.status)
       }
@@ -2027,6 +2081,17 @@
   function initSubtitles() {
     if (!canUseSubtitles()) { updateSubtitleUI(); return }
     TA.onSubtitleStatus(status => applySubtitleStatus(status))
+    if (typeof TA.onSubtitleConfigChanged === 'function') {
+      TA.onSubtitleConfigChanged(config => {
+        if (!config || typeof config !== 'object') return
+        subtitleConfig = Object.assign({}, subtitleConfig, config)
+        if (el.subtitleDisplayMode) {
+          el.subtitleDisplayMode.value = subtitleConfig.displayMode === 'overlay' || subtitleConfig.overlayEnabled === true ? 'overlay' : 'inline'
+          updateSubtitleDisplayFields()
+        }
+        updateSubtitleUI()
+      })
+    }
     if (typeof TA.onSubtitleOriginal === 'function') {
       TA.onSubtitleOriginal(payload => {
         if (!subtitleActive) return
@@ -2197,10 +2262,24 @@
     }
   }
 
+  function updateSubtitleDisplayFields() {
+    if (!el.subtitleDisplayMode) return
+    const isOverlay = el.subtitleDisplayMode.value === 'overlay'
+    if (el.subtitleOverlayOptions) el.subtitleOverlayOptions.hidden = !isOverlay
+  }
+
+  function updateSubtitleEngineFields() {
+    if (!el.subtitleExternalAsrFields || !el.subtitleEngine) return
+    el.subtitleExternalAsrFields.hidden = el.subtitleEngine.value !== 'external'
+  }
+
   function fillSubtitleModal() {
     el.subtitleBaseUrl.value = subtitleConfig.baseUrl || ''
     el.subtitleModel.value = subtitleConfig.model || ''
     el.subtitleApiKey.value = subtitleConfig.apiKey || ''
+    if (el.subtitleExternalAsrUrl) el.subtitleExternalAsrUrl.value = subtitleConfig.externalAsrUrl || ''
+    if (el.subtitleExternalAsrModel) el.subtitleExternalAsrModel.value = subtitleConfig.externalAsrModel || 'Qwen3-ASR-0.6B'
+    if (el.subtitleExternalAsrApiKey) el.subtitleExternalAsrApiKey.value = subtitleConfig.externalAsrApiKey || ''
     const language = subtitleConfig.sourceLanguage || 'auto'
     const exists = Array.from(el.subtitleLanguage.options).some(option => option.value === language)
     if (!exists && language) {
@@ -2215,6 +2294,7 @@
       const hasEngine = Array.from(el.subtitleEngine.options).some(option => option.value === engine)
       el.subtitleEngine.value = hasEngine ? engine : 'auto'
     }
+    updateSubtitleEngineFields()
     if (el.subtitlePreviewMode) {
       const previewMode = subtitleConfig.previewMode || 'early'
       const hasMode = Array.from(el.subtitlePreviewMode.options).some(option => option.value === previewMode)
@@ -2222,7 +2302,11 @@
     }
     if (el.subtitleDictionaryEnabled) el.subtitleDictionaryEnabled.checked = subtitleConfig.dictionaryEnabled !== false
     el.subtitleShowOriginal.checked = subtitleConfig.showOriginal !== false
-    if (el.subtitleOverlayEnabled) el.subtitleOverlayEnabled.checked = subtitleConfig.overlayEnabled === true
+    if (el.subtitleDisplayMode) {
+      const mode = subtitleConfig.displayMode === 'overlay' || subtitleConfig.overlayEnabled === true ? 'overlay' : 'inline'
+      el.subtitleDisplayMode.value = mode
+    }
+    updateSubtitleDisplayFields()
     if (el.subtitleOverlayFontSize) {
       const size = Number(subtitleConfig.overlayFontSize)
       el.subtitleOverlayFontSize.value = String(Number.isFinite(size) ? Math.max(14, Math.min(40, Math.round(size))) : 24)
@@ -2376,10 +2460,14 @@
       apiKey: el.subtitleApiKey.value.trim(),
       sourceLanguage: el.subtitleLanguage.value,
       engine: el.subtitleEngine ? el.subtitleEngine.value : 'auto',
+      externalAsrUrl: el.subtitleExternalAsrUrl ? el.subtitleExternalAsrUrl.value.trim() : '',
+      externalAsrModel: el.subtitleExternalAsrModel ? el.subtitleExternalAsrModel.value.trim() : '',
+      externalAsrApiKey: el.subtitleExternalAsrApiKey ? el.subtitleExternalAsrApiKey.value.trim() : '',
       showOriginal: el.subtitleShowOriginal.checked,
       previewMode: el.subtitlePreviewMode ? el.subtitlePreviewMode.value : 'early',
       dictionaryEnabled: el.subtitleDictionaryEnabled ? el.subtitleDictionaryEnabled.checked : true,
-      overlayEnabled: el.subtitleOverlayEnabled ? el.subtitleOverlayEnabled.checked : false,
+      displayMode: el.subtitleDisplayMode ? el.subtitleDisplayMode.value : 'inline',
+      overlayEnabled: Boolean(el.subtitleDisplayMode && el.subtitleDisplayMode.value === 'overlay'),
       overlayFontSize: el.subtitleOverlayFontSize ? (Number(el.subtitleOverlayFontSize.value) || 24) : 24,
       overlayOpacity: el.subtitleOverlayOpacity ? (Number(el.subtitleOverlayOpacity.value) || 85) / 100 : 0.85,
       cacheBackend: el.subtitleCacheBackend ? el.subtitleCacheBackend.value : 'sqlite',
@@ -2437,6 +2525,7 @@
     if (S.pipExpanded === next) return
     S.pipExpanded = next
     el.videoPip.classList.toggle('expanded', S.pipExpanded)
+    requestAnimationFrame(fitExpandedSubtitles)
     if (S.pipExpanded) {
       el.pipExpandBtn.innerHTML = I.svg('collapse', 13)
       el.pipExpandBtn.title = 'Restore video'
@@ -2470,8 +2559,7 @@
     el.videoPip.style.bottom = 'auto'
   }
 
-  function bindPipDrag() {
-    el.pipBar.addEventListener('pointerdown', event => {
+  function startPipDrag(event) {
       if (event.button !== 0 || S.pipExpanded) return
       if (event.target.closest('button')) return
       const pane = el.mapPane.getBoundingClientRect()
@@ -2490,7 +2578,23 @@
       pipPos = { left: pipDrag.left, top: pipDrag.top }
       try { el.pipBar.setPointerCapture(event.pointerId) } catch (error) { /* ignore */ }
       event.preventDefault()
-    })
+    }
+
+    function bindPipDrag() {
+      el.pipBar.addEventListener('pointerdown', startPipDrag)
+      // The attached subtitle dock is part of the movable window: dragging it
+      // moves the whole PiP (and its position survives channel switches).
+      if (el.subtitleOverlay) el.subtitleOverlay.addEventListener('pointerdown', startPipDrag)
+      if (el.pipCountryInfo) {
+        el.pipCountryInfo.addEventListener('pointerdown', event => {
+          if (event.target.closest('button')) return
+          event.stopPropagation()
+        })
+        el.pipCountryInfo.addEventListener('click', event => {
+          event.stopPropagation()
+          el.pipCountryInfo.classList.toggle('expanded')
+        })
+      }
     el.pipBar.addEventListener('pointermove', event => {
       if (!pipDrag || pipDrag.pointerId !== event.pointerId) return
       const left = pipDrag.left + (event.clientX - pipDrag.startX)
@@ -2600,11 +2704,52 @@
     return state + queued
   }
 
+  const REGION_DISPLAY = (() => {
+    try { return new Intl.DisplayNames(['zh-Hans'], { type: 'region' }) } catch (error) { return null }
+  })()
+
+  function countryDisplayParts(station) {
+    const code = String(station && station.countryCode || '').trim().toUpperCase()
+    const raw = M.cleanText(station && station.country || '') || code
+    let zh = ''
+    if (/^[A-Z]{2}$/.test(code) && REGION_DISPLAY) {
+      try {
+        const value = REGION_DISPLAY.of(code)
+        if (value && value !== code) zh = value
+      } catch (error) { /* invalid region code */ }
+    }
+    if (!zh && /[\u3400-\u9fff]/.test(raw)) zh = raw
+    const en = raw && raw !== zh && !/[\u3400-\u9fff]/.test(raw) ? raw : ''
+    return { zh: zh || raw || code, en, title: [zh || raw, en].filter(Boolean).join(' · ') }
+  }
+
+  function updateCountryBadge(station, active) {
+    if (!el.pipCountryInfo) return
+    if (!active || !station) {
+      el.pipCountryInfo.hidden = true
+      return
+    }
+    const parts = countryDisplayParts(station)
+    if (!parts.zh) {
+      el.pipCountryInfo.hidden = true
+      return
+    }
+    el.pipCountryInfo.hidden = false
+    el.pipCountryInfo.dataset.countryCode = String(station.countryCode || '').toUpperCase()
+    el.pipCountryInfo.title = parts.title + '（点击放大/还原）'
+    if (el.pipCountryZh) el.pipCountryZh.textContent = parts.zh
+    if (el.pipCountryEn) {
+      el.pipCountryEn.textContent = parts.en
+      el.pipCountryEn.hidden = !parts.en
+    }
+  }
+
   function updatePlayer() {
     const station = S.playingStation
     const name = station ? M.cleanText(station.name) : ''
     const active = S.playerRunning && !S.playerStopped
     const radioPlaying = Boolean(active && station && station.kind === 'radio')
+    updateCountryBadge(station, active)
     el.nowPlaying.textContent = active
       ? (name || (radioPlaying ? 'Unknown station' : 'Unknown channel'))
       : 'Nothing playing'
@@ -3158,6 +3303,8 @@
       stopPlayer()
       event.currentTarget.blur()
     })
+    if (el.subtitleDisplayMode) el.subtitleDisplayMode.addEventListener('change', updateSubtitleDisplayFields)
+    if (el.subtitleEngine) el.subtitleEngine.addEventListener('change', updateSubtitleEngineFields)
     el.subtitleModalCloseBtn.addEventListener('click', closeSubtitleSettings)
     el.subtitleCancelBtn.addEventListener('click', closeSubtitleSettings)
     el.subtitleSaveBtn.addEventListener('click', saveSubtitleSettings)
@@ -3306,6 +3453,7 @@
       updateTabMarker()
       updateVolumeUI()
       applyPipPosition()
+      requestAnimationFrame(fitExpandedSubtitles)
     })
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) { updateTabMarker(); updateVolumeUI(); applyPipPosition() }
@@ -3335,8 +3483,8 @@
     el.pipOpenBtn.innerHTML = I.svg('external', 13)
     el.pipOpenBtn.title = 'Open in browser (uses your browser login)'
     el.pipOpenBtn.setAttribute('aria-label', 'Open in browser')
-    el.pipSubSettingsBtn.innerHTML = I.svg('settings', 13)
-    el.pipSubSettingsBtn.title = '字幕设置'
+    el.pipSubSettingsBtn.innerHTML = I.svg('settings', 15)
+    el.pipSubSettingsBtn.title = '实时字幕与识别设置'
     el.pipSubSettingsBtn.setAttribute('aria-label', '字幕设置')
     el.subtitleModalCloseBtn.innerHTML = I.svg('close', 13)
     if (el.updateBtn) el.updateBtn.innerHTML = I.svg('download', 15)

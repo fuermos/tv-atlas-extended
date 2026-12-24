@@ -26,6 +26,8 @@
 
 | 1.3.0 | 2026-12-23 | 双源整合（TV / Radio）+ 字幕/翻译双开关 + 多主题自定义配色（2026-12-23） | 接入 Radio Browser 多镜像/24h 缓存/radio-world/country/search/random、M3U/PLS 中继解析、TV/Radio 切换与独立收藏/最近/缓存、收音机舞台与字幕复用；`translateEnabled` 引擎级门控 + `abortPendingTranslations()` + 双按钮；6 套主题 + 自定义强调色/背景色（`state.appearance` + 地球仪调色板同步）；GitHub 同类项目调研 | 单测 **80/80**；Radio Browser 真实冒烟（500/141/161/60）；源码 + Windows 便携包探针（收音机播放/字幕、主题/自定义色/浅色、翻译关仅原文且无译文、恢复翻译）；Linux AppImage headless（radio 500、dawn、state 落盘）；macOS x64/arm64 zip 完整性 + asar 检查 | 四平台 1.3.0 包本地保留在 `release-1.3.0/`；已发布 GitHub Release `v1.3.0`（release id `493855504`，tag 指向 `6591da53b28e9e78e08292ea7aea18f3e90d34a5`，四资产 asset id `925029377`/`925035415`/`925040866`/`925046068`，digest 均与本地一致）；旧产物与旧 Release 全部保留 |
 
+| 1.3.1 | 2026-12-23 | 收音机 PiP 字幕遮挡修复 + 翻译缓存先读/启动热预载 | Radio PiP 底部独立字幕带（舞台底部 padding 124/170px、渐变遮罩、当前行最多 2 行、隐藏普通 chip 与重复“翻译中…”）；`startSpeculativeTranslation()` 增加 KV 缓存优先查询；SQLite `recent()` + manager `warm()` 启动预载最近 512 条到内存 LRU（日志 `translation cache preloaded`） | 单测 **81/81**；真实 SenseVoice + 假 LLM e2e：首轮 3 请求 → 重启预载 2 条 → 第二轮新增 1 请求、投机缓存命中 1 次、最终缓存命中 2 次（`E2E_SPEC_CACHE_PASS`）；Windows 1.3.1 便携包探针 `version=1.3.1`、`overlapPx=0`、`chipDisplay=none`、`consoleErrors=[]` | Windows 1.3.1 包已构建（427,073,497 bytes，SHA-256 `0D92BBFA...4E972`）；Linux/macOS 与发布元数据待回填；旧产物全部保留 |
+
 ## 1.3.0 详细记录（2026-12-23）
 
 ### 目标与问题
@@ -558,6 +560,48 @@
 - 补充（2026-12-18，后续轮次）：`v1.2.2` GitHub Release 已创建并上传 Windows 测试包（release id `487399501`，asset id `899365663`）；1.2.1 未发 Release；1.2.3 已在该基础上完成完整分句/提前收句/缓存并本地构建验证。
 - 后续可评估：Hy-MT2-7B 或只翻译完整分句（质量优先，增加 0.5–0.8s 延迟）；流式 ASR 稳定前缀滞后时的尾部复用策略；首次请求卡顿的降级提示。
 
+## 1.3.1 详细记录（2026-12-23）
+
+### 问题与排查
+
+- 用户上传收音机 PiP 截图：字幕/“翻译中…”chip 叠在 `Radio Paradise Main Mix` 台名与标题上，确认改为底部独立字幕带。
+- 用户追问“预加载缓存的，字幕和翻译没有从缓存读取先做吗”：核对 `subtitle.js` 与 `translation-cache-store.js`：
+  - 启动预加载的是 ASR/Smart Turn 模型、825 条短语包/术语表、电台目录缓存；翻译 SQLite 是首次 lookup 惰性打开，内存 LRU 启动为空（首次 lookup 仍会查 SQLite）。
+  - partial/final 原本顺序：短语包 → 内存 LRU → Redis → SQLite → LLM；草稿 memoryOnly 不读磁盘；ASR 原文不缓存，缓存的是译文。
+  - 发现真实缺口：`startSpeculativeTranslation()` 只查短语包/复用部分译文，随后直接 `runSharedTranslation()` 请求 LLM，没有先查 KV 缓存；重复句在最终解码前仍会白发一次投机请求。日志中 `translate speculative ok` 连续出现即包含此类请求；此前 `cache hit` 仅出现在命中短语包/部分草稿/最终缓存时。
+
+### 落地改动
+
+| 文件 | 改动 |
+| --- | --- |
+| `renderer/app.js` | `updateSubtitleUI()` 给 `#pipStage` 切换 `captions-active`（不支持字幕时移除）；删除 `line.pending` 显示“翻译中…”chip 分支，仅保留 error chip。 |
+| `renderer/styles.css` | Radio PiP 字幕 dock：`.radio-mode .pip-stage.captions-active .radio-stage` 底部 padding 124px（expanded 170px）；`.radio-mode .subtitle-overlay` 贴底全宽深色渐变、隐藏普通 chip、仅显示 active 行、原文/译文各 2 行截断、透明底白字。电视模式不变。 |
+| `subtitle.js` | 投机翻译先 `lookupTranslationCache(specCacheKey, candidate, config)`，命中复用并记录 `translate speculative cache hit`，miss 才 `runSharedTranslation()`；`start()` 调 `warmTranslationCache()`，日志 `translation cache preloaded entries=N memory=M layer=sqlite`。 |
+| `translation-cache-store.js` | SQLite store 增 `recent(limit)`（按 `last_hit_at DESC, created_at DESC`）；manager 增 `warm(cfg, limit)` 把最近至多 512 条灌入内存 LRU（不改命中/写入计数）。 |
+| `tests/translation-cache-store.test.js` | 新增 1 条 `warm()` 单测（2 条持久化 → 重启 warm loaded=2/memory=2 → 首次 lookup memory 命中、sqlite 命中 0）。 |
+| `package.json` / `package-lock.json` / `.gitignore` | 版本/artifactName 升 `1.3.1`；忽略 `release-1.3.1/`。 |
+| 文档 | 同步 HANDOFF、README、wiki 01/02/03/04/05、新增 `releases/v1.3.1.md`。 |
+
+### 关键取舍
+
+1. 字幕布局选择底部独立字幕带，不做缩小台名/隐藏台标等不确定方案；实测 `overlapPx=0`。
+2. 投机翻译保留低延迟优势，只补“先查缓存”；不因缓存可能命中而一律取消投机（新内容仍需低延迟）。剩余 1 次投机 miss 来自 ASR 投机候选与最终词形差异，最终仍会精确命中缓存；后续可选“缓存近邻时跳过投机”，需防误用。
+3. 启动预热只载入最近 512 条到内存 LRU，不扫描全库、不改变 TTL/LRU/统计；SQLite 仍保留全部历史条目按 key 精确查询。
+
+### 验证摘要
+
+- 单测：`node --test` → **81/81 PASS**。
+- 真实 SenseVoice + 假 OpenAI 流式服务 e2e（工作区 `e2e-spec-cache.js`）：首轮 2 句/3 请求；重启同 dataDir 新引擎日志 `translation cache preloaded entries=2 memory=2 layer=sqlite`；第二轮 2 句均 `translated=true`、新增请求 1 次、`translate speculative cache hit chars=40 layer=memory` 1 次、`translate final cache hit` 2 次；`E2E_SPEC_CACHE_PASS`。
+- Windows 1.3.1 便携包探针（`release-1.3.1/verify/win-1.3.1-portable-radio.{png,log}`）：`version=1.3.1`、Radio 500、搜索 jazz 160、`Jazz24` readyState=3、`layout.overlapPx=0`、`captionsActive=true`、`chipDisplay=none`、`consoleErrors=[]`。
+- 截图 `release-1.3.1/verify/win-1.3.1-portable-radio.png` 目视：台名在左上、底部独立字幕带显示当前字幕，无遮挡。
+
+### 产物与遗留
+
+- Windows：`release-1.3.1/TV-Atlas-1.3.1-win-x64.exe` 427,073,497 bytes，SHA-256 `5ABAFD456F9575798379244DF2A0068610E4A3EC0732B15BD8751B7D014AB3D7`。
+- Linux/macOS 1.3.1 与 GitHub Release 元数据：待构建/发布后回填。
+- 未决方向：投机候选近邻缓存跳过；流式 Zipformer 草稿 + SenseVoice 定稿混合；Qwen3-ASR-0.6B 可选高精度后端（详见 wiki 02 第 9 节）。
+- 旧 `release-1.2.0`–`release-1.3.0` 全部保留。
+
 ## 仓库收尾（2026-12-18）
 
 - 删除内网 Gitea `tv-atlas-extended` 仓库（GET 404 验证释放空间），本地移除指向 Gitea 的旧 `origin` 配置并统一指向 GitHub `https://github.com/fuermos/tv-atlas-extended`。
@@ -585,3 +629,31 @@
 ### 产物与遗留
 - 文件、大小、SHA-256；旧产物是否保留；未决事项与下一步
 ```
+
+## 2026-12-23 — v1.3.2（PiP 下方字幕栏 + 顶部国家信息 + 换台保持字幕）
+- 目标：字幕/翻译改为 PiP 下方扩展栏（可拖动窗口、换台自动恢复）；TV/Radio 顶部展示中文国家名+英文原名，可点击放大；放弃 Qwen3-ASR。
+- 改动：\enderer/index.html\ / \enderer/app.js\ / \enderer/styles.css\；\package.json\ 版本 1.3.2 与 artifactName 模板化。
+- 验证：单测 81/81；源码与 Windows 便携包探针均 \overlapPx=0\、国家徽标「美国 United States」、\consoleErrors=[]\；Windows 包 427,074,409 bytes / SHA-256 A4486428CE5F62BD427BC12B3F7FC9AFA68DB53E8779B282848FECEC6CADB3D7。
+- 遗留：GitHub Release 与 Linux/macOS 1.3.2 包待补。
+
+## 2026-12-23 — v1.3.3（放大模式字幕居中 + 单行自适应）
+- 改动：\enderer/styles.css\ 放大模式只显示当前句、原文/译文居中单行（nowrap/省略）；\enderer/app.js\ 新增 \itExpandedSubtitles\ 自动缩字号适配宽度，并在换句、放大切换、窗口缩放时重算。
+- 验证：单测通过；Windows 便携包 427,074,702 bytes，SHA-256 7B175E963FC5C45E18580AD7A3FDA576BDA6777FC09F260B68D065DCCF65F455；探针 version=1.3.3、\overlapPx=0\、\consoleErrors=[]\。
+- 遗留：GitHub Release 与 Linux/macOS 1.3.3 包待补。
+
+## 2026-12-23 — v1.3.4（放大模式单行左移跑马灯）
+- 改动：\enderer/app.js\ 将放大模式字号自适应改为单行溢出检测；\enderer/styles.css\ 新增 \subtitle-marquee\ 左移动画（定稿句才启动，避免流式 partial 反复重置；收起仍为两行省略）。
+- 说明：翻译缓存已落地但只缓存文本翻译，不是音频/字幕缓存；实时音频无法提前生成字幕，只能降低 ASR 与翻译延迟。
+- 产物：Windows 便携包 427,075,043 bytes，SHA-256 AE0D45497BDE76C538251BD60E9A2B5FCFEEF69089EFC238228357F1AD3FE740；单测通过。
+
+## 1.4.0（2026-12-23）外置 ASR 选项 + 字幕设置按钮移到主窗口
+- 字幕识别模式新增 `external`（外置 ASR · OpenAI 兼容 `/v1/audio/transcriptions`），可填接口地址、模型名（默认 `Qwen3-ASR-0.6B`）、可选 API Key；本机不加载 Qwen3/Whisper，音频按句末整段 WAV(16k mono) 发送；不请求 partial。
+- 字幕设置按钮从 PiP 标题栏移到主窗口顶部工具栏（随机台右侧）；字幕/翻译开关仍在 PiP 内。
+- 验证：node 语法检查、全量 node:test 通过（fail 0）；Windows 便携包 427,076,335 bytes，SHA-256 `C91A7003377FE41C81755ECAE290E6AB19B7DDA4432631908204AFA2EE1DA69F`。
+- 产物：`release-1.4.0/TV-Atlas-1.4.0-win-x64.exe`。未提交/未发布 GitHub；旧版本产物未动。
+
+## 1.4.1（2026-12-23）字幕显示二选一 + 悬浮窗可关 + 最左语言标签
+- 字幕设置“字幕显示方式”改为单选：`内置字幕` / `悬浮字幕窗`，互斥显示；选悬浮窗时画中画内不再渲染内置字幕 dock。
+- 悬浮窗右上角新增 ×，点击会关闭悬浮窗（销毁窗口）并切回内置字幕，同时通知主窗口同步配置；关闭模式由 hide 改为 destroy，避免管不掉。
+- 内置字幕和悬浮字幕最左侧新增检测语言徽标（中文 / EN / 日本語 / 한국어 等短标签，音乐行不显示）。
+- 验证：node 语法检查通过、全量 node:test 81 pass / 0 fail；Windows 包 427,078,217 bytes，SHA-256 `6F76ED6E499076117215731D4BA86B994C36948ACD4D4C3ECDD934F3C63943E7`。
