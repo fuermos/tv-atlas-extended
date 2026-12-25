@@ -150,6 +150,10 @@ const server = http.createServer(async (req, res) => {
     await core.handleStream(req, res, url)
     return
   }
+  if (pathname === '/artwork') {
+    await core.handleArtwork(req, res, url)
+    return
+  }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' })
     res.end('Method not allowed')

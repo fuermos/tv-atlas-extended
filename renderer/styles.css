@@ -1365,3 +1365,38 @@ body.web #updateBtn { display: none; }
   word-break: break-word;
   user-select: text;
 }
+/* Accessibility polish (absorbed from Radio Atlas UI pass). */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent, #6ee7ff);
+  outline-offset: 2px;
+}
+
+.radio-stage-tip.error {
+  color: var(--danger, #ff8f8f);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.sub-external-test-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.sub-external-test-row .sub-hint {
+  margin-top: 0;
+}

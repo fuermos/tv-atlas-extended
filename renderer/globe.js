@@ -476,15 +476,23 @@
       const sinLongitude = Math.sin(longitude)
       const cosLongitude = Math.cos(longitude)
       const activeCode = this.activeCountryCode.toUpperCase()
+      // Once the detailed map takes over (zoom > detailScaleEnter), thicken
+      // country borders progressively so borders stay crisp when zoomed in,
+      // without adding extra geometry or slowing the world-view globe.
+      const detailZoom = this.detailActive ? Math.max(0, this.globeScale - this.detailScaleEnter) : 0
+      const borderWidth = Math.min(1.25, 0.7 + detailZoom * 0.10)
+      const borderAlpha = Math.min(0.55, 0.34 + detailZoom * 0.025)
+      const activeBorderWidth = Math.min(2.0, 1.5 + detailZoom * 0.08)
       const landFill = rgba(this.palette.land, 0.9)
-      const landStroke = rgba(this.palette.outline, 0.34)
+      const landStroke = rgba(this.palette.outline, borderAlpha)
       const activeFill = rgba(this.palette.accent, 0.38)
       const activeStroke = rgba(this.palette.accent, 0.95)
       const canvasWidth = this.width
       const canvasHeight = this.height
       ctx.fillStyle = landFill
       ctx.strokeStyle = landStroke
-      ctx.lineWidth = 0.7
+      ctx.lineWidth = borderWidth
+      ctx.lineJoin = 'round'
 
       for (let i = 0; i < rows.length; i++) {
         const country = rows[i]
@@ -496,7 +504,7 @@
           ctx.clip()
           ctx.fillStyle = activeFill
           ctx.strokeStyle = activeStroke
-          ctx.lineWidth = 1.5
+          ctx.lineWidth = activeBorderWidth
         }
 
         for (let ringIndex = 0; ringIndex < country.rings.length; ringIndex++) {

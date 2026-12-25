@@ -425,3 +425,12 @@
   - **CPU 调度优化**（低成本）：partial 解码队列丢弃过期请求、按端点 deadline 调度、复用 PCM/carry、提高 Smart Turn 预算命中率。
 - 建议：默认保留 SenseVoice（CPU 友好/包体小/多语言+音乐）；若优先低延迟，下一步先做“流式 Zipformer 草稿 + SenseVoice 定稿”可开关模式，并将 Qwen3-ASR 作为可选高精度后端；不在默认包里直接换成 1GB 模型。
 
+
+## 10. 1.5.0 技术选型记录（2026-12-25）
+
+- **台标代理用 Node 原生 `http/https` 而非 `fetch`**：`fetch`（undici）无法直接为每次请求注入固定 DNS 解析结果；使用 `http.request`/`https.request` 的 `lookup` 回调可把已校验的地址列表固定给 TCP 连接，同时保留原 URL 的 Host/SNI，避免“校验一次、连接时重新解析”的 DNS rebinding 窗口。重定向手动逐跳处理，每跳都重新执行 URL 语法与公网地址校验。
+- **缓存策略**：磁盘缓存 7 天 TTL，抓取失败可回退旧缓存（stale-while-error）；缓存文件由内容校验后的 MIME 推断，响应附 `nosniff` 与 `sandbox` CSP。不自动删除用户目录中的旧缓存文件（遵守不擅自删除数据约定）。
+- **图片格式边界**：跟随上游只接受有界位图，但补充 WebP/GIF 覆盖真实电台图标；明确拒绝 SVG（可含脚本/外部引用）与 APNG（多帧放大风险）。尺寸上限 1024×1024 与上游一致，不引入图像转码依赖。
+- **外置 ASR 测试**：沿用 `/v1/audio/transcriptions` multipart 上传路径，发送 0.5 秒低音量 440Hz 合成音（16k 单声道 WAV），不依赖麦克风或本地模型；12 秒超时；测试结果只回传耗时、模型、文本与错误字符串，不落盘。
+- **平台条件打包**：electron-builder 支持 `win.extraResources` 平台级配置；将三大模型从顶层 `extraResources` 下沉到 `win`，避免在 Linux/macOS 产物中打入约 300MB 无用模型。先前 1.4.1 的 lockfile 损坏（版本号误替换导致 `@electron/osx-sign`/`once` 版本与 resolved 不一致）通过 `npm install --package-lock-only` 重新生成修复。
+- **未采用**：Qwen3-ASR 本机 GPU 方案（DirectML ONNX 路线需额外转换与算子回退，且与翻译共享 GPU/显存；用户已改选外置 ASR 并保留 Windows 内置 SenseVoice/Whisper）；WebAudio 跨平台字幕留待后续架构迭代。

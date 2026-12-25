@@ -237,3 +237,15 @@
 - **验证**：单测 81/81；真实 SenseVoice + 假 LLM e2e：首轮 3 请求，重启第二实例预载 2 条，第二轮新增请求 1 次、投机缓存命中 1 次、最终缓存命中 2 次（`E2E_SPEC_CACHE_PASS`）；Windows 1.3.1 便携包探针 `version=1.3.1`、`overlapPx=0`、`consoleErrors=[]`。
 - **遗留/下一步**：实时长句缓存命中天然低；可评估“缓存近邻时跳过投机”的谨慎优化；音频→字幕可做流式 Zipformer 草稿 + SenseVoice 定稿混合或 Qwen3-ASR 可选后端（详见 wiki 02 第 9 节）。
 
+
+## 阶段十九：1.5.0 — 台标代理缓存、跨平台瘦身与外置 ASR 测试（2026-12-25）
+
+- **背景**：1.4.1 发布后用户要求继续落地 P0（台标代理/缓存 + 安全校验、Linux/macOS 去掉无用字幕模型、外置 ASR 连接测试），并“把上游项目的改进都吸收进来，做兼容”。
+- **上游核对**：`dincercelik/omarchy-tv-atlas` 最新 v1.1.0（`8676581`，2026-12-06）含台标校验/剪贴板边界/helper deadline/音频命令边界等加固；`AksharP5/omarchy-radio-atlas` 最新 `52424dd`（2026-12-16），近期 #95 放大国界清晰度、#90 文案与可访问性、#92 流失败详情、#83 目录 TLS 重试、#70 空 resolved URL 回退、#93 fixed cacheBuffer 等。Electron 版已有缓存 LOD、剪贴板 512 限制、流超时等，本次补齐台标代理、缩放国界线宽、失败原因、镜像重试与无障碍样式。
+- **实现**：
+  - 新增 `artwork-proxy.js` 与 `/artwork` 路由、preload `artworkUrl`、渲染层 `artworkSrc()` 与 CSP 收紧；SSRF 校验覆盖每跳 DNS 固定、重定向上限、超时/大小/尺寸/格式。
+  - `package.json` 模型下沉到 `build.win.extraResources`，workflow 的 Linux/macOS 任务跳过 `model:fetch`；Linux/macOS 包体从约 360–375MB 降至 119–128MB。
+  - `subtitle.js` 新增 `testExternalAsr()`（`transcribeExternalPcm` 支持超时参数），`main.js`/`preload.js` 新增 `subtitle:test-asr`/`subtitleTestAsr`，字幕设置外置 ASR 区新增测试按钮与结果区。
+  - `describeMediaError`/收音机舞台错误提示、Radio Browser 镜像每镜像 3 次重试、空 `url_resolved` 回退原 URL、焦点/减少动画/ARIA 改善；`core.js` 版本动态读取；修复 `package-lock.json`。
+- **验证**：Node `node --test` 86 pass / 0 fail（新增 `tests/artwork-proxy.test.js` 5 条）；源码/`win-unpacked` Electron 探针代理台标 200/26259 bytes、Image 288×288、SSRF 403、ASR 测试按钮存在；Linux AppImage headless 探针 `version=1.5.0`、`radioCount=500`、代理台标加载、SSRF 403、无模型目录；macOS 两 zip 完整性与结构检查通过。
+- **遗留/下一步**：Linux/macOS 实时字幕需 WebAudio 采集架构；自定义 M3U/EPG、睡眠定时、安装包签名、CI 自动化仍待后续排期；`vendor-src/` 1.3.x 测试遗留未删除。

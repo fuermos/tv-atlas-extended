@@ -2334,7 +2334,7 @@ function createSubtitleEngine(options) {
     return buffer
   }
 
-  async function transcribeExternalPcm(pcm, config) {
+  async function transcribeExternalPcm(pcm, config, timeoutMs = 30000) {
     const endpoint = externalAsrEndpoint(config.externalAsrUrl)
     if (!endpoint) throw new Error('外置 ASR 地址未配置')
     const form = new FormData()
@@ -2346,7 +2346,7 @@ function createSubtitleEngine(options) {
     const headers = {}
     if (config.externalAsrApiKey) headers.Authorization = `Bearer ${config.externalAsrApiKey}`
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 30000)
+    const timer = setTimeout(() => controller.abort(), Number(timeoutMs) > 0 ? Number(timeoutMs) : 30000)
     try {
       const response = await fetch(endpoint, { method: 'POST', headers, body: form, signal: controller.signal })
       const raw = await response.text()
@@ -2775,6 +2775,35 @@ function createSubtitleEngine(options) {
     }
   }
 
+  async function testExternalAsr(rawConfig) {
+    const config = sanitizeSubtitleConfig(rawConfig || getConfig(), DEFAULT_SUBTITLE_CONFIG)
+    const startedAt = Date.now()
+    const endpoint = externalAsrEndpoint(config.externalAsrUrl)
+    if (!endpoint) return { ok: false, error: '外置 ASR 地址未配置', ms: 0 }
+    try {
+      // Send a short, quiet 440 Hz tone so the request exercises the real
+      // multipart upload path without requiring a microphone or model download.
+      const samples = new Int16Array(8000)
+      for (let i = 0; i < samples.length; i++) {
+        samples[i] = Math.round(Math.sin(2 * Math.PI * 440 * i / 16000) * 1200)
+      }
+      const result = await transcribeExternalPcm(samples, config, 12000)
+      return {
+        ok: true,
+        ms: Date.now() - startedAt,
+        text: result.text || '',
+        language: result.language || '',
+        endpoint,
+        model: config.externalAsrModel || 'Qwen3-ASR-0.6B'
+      }
+    } catch (error) {
+      const message = error && error.name === 'AbortError'
+        ? '请求超时（12 秒），请检查地址和网络'
+        : String((error && error.message) || error)
+      return { ok: false, error: message, ms: Date.now() - startedAt }
+    }
+  }
+
   return {
     start,
     stop,
@@ -2785,6 +2814,7 @@ function createSubtitleEngine(options) {
     resetSession,
     abortPendingTranslations,
     testTranslation,
+    testExternalAsr,
     getCacheStats: async () => ({
       ...(await translationCacheStore.stats()),
       dictionary: translationDictionary.stats(),

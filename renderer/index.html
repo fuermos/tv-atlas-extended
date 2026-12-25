@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: https: http:; connect-src 'self' http: https:; media-src 'self' blob: http: https:; worker-src 'self' blob:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: http://127.0.0.1:*; connect-src 'self' http: https:; media-src 'self' blob: http: https:; worker-src 'self' blob:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; style-src 'self' 'unsafe-inline'; script-src 'self'">
   <title>TV Atlas</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -75,11 +75,11 @@
                 </div>
                 <div class="radio-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
               </div>
-              <div class="radio-stage-tip" id="radioStageTip">点上方「字幕」开启实时识别，用「翻译」开关切换原文/译文 · 识别系统正在播放的声音</div>
+              <div class="radio-stage-tip" id="radioStageTip" role="status" aria-live="polite">点上方「字幕」开启实时识别，用「翻译」开关切换原文/译文 · 识别系统正在播放的声音</div>
             </div>
-            <video id="videoPlayer" playsinline controls hidden></video>
+            <video id="videoPlayer" playsinline controls hidden aria-label="Video player"></video>
             <iframe id="youtubeFrame" title="YouTube live player" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen hidden></iframe>
-            <div class="pip-message" id="pipMessage" hidden></div>
+            <div class="pip-message" id="pipMessage" role="status" aria-live="polite" hidden></div>
           </div>
           <div class="subtitle-overlay" id="subtitleOverlay" hidden>
             <div class="subtitle-chip" id="subtitleChip" hidden></div>
@@ -186,6 +186,11 @@
               <input id="subtitleExternalAsrApiKey" class="sub-input" type="password" spellcheck="false" autocomplete="off">
             </label>
             <div class="sub-hint">支持 OpenAI 兼容的 /v1/audio/transcriptions 接口；Qwen3-ASR 等服务可放在有 NVIDIA 显卡的机器上，本机不加载模型。</div>
+            <div class="sub-external-test-row">
+              <button id="subtitleTestAsrBtn" class="sub-btn" type="button">测试外置 ASR 连接</button>
+              <span class="sub-hint">发送 0.5 秒测试音频，验证接口、模型名与密钥。</span>
+            </div>
+            <div class="sub-test-result" id="subtitleAsrTestResult" hidden></div>
           </div>
           <label class="sub-field">
             <span class="sub-label">翻译接口地址（OpenAI 兼容）</span>

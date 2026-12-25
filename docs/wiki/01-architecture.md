@@ -226,3 +226,19 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 - 1.3.1 新增启动热预载：`translation-cache-store.js` SQLite store 增 `recent(limit)`，manager 增 `warm(cfg, limit)` 把最近 `last_hit_at` 的至多 512 条灌入内存 LRU（不增加命中/写入统计）；`subtitle.js` `start()` 调 `warmTranslationCache()`，日志 `translation cache preloaded entries=N memory=M layer=sqlite`。此前启动预加载的是 ASR/Smart Turn 模型、短语包与电台目录缓存；翻译 SQLite 是惰性打开、内存缓存启动为空，但首次 lookup 仍会查 SQLite。
 - 边界：实时电台多为一次性新句，缓存命中天然有限（长句尤甚）；重复播放/回放/常见短句受益；投机候选与最终 ASR 词形不一致时仍可能多一次投机请求（最终仍走缓存精确命中）。
 
+
+## 10. 1.5.0 台标代理缓存与平台裁剪（2026-12-25）
+
+### 10.1 台标/电台图标代理
+- **新增模块**：`artwork-proxy.js`（主进程与 Web 共享），由 `server/core.js` 创建实例并暴露 `core.handleArtwork(req,res,url)`；桌面主进程本地回环 HTTP 服务新增 `/artwork?url=...`，`main.js` 通过 `--tv-artwork-base=` 传给 preload，渲染层用 `TA.artworkUrl(url)` 生成代理地址，`renderer/app.js` 的 `artworkSrc()` 同时用于收音机舞台台标与播放面板台标。
+- **校验链**：`validateArtworkUrlSyntax()` 仅允许 `http/https`，拒绝内嵌账号密码、空白/控制字符/反斜杠、authority 中的 `%`、单段主机名与非法域名标签；`resolveTarget()` 对每一跳解析 DNS，所有地址必须是公网 IP（桌面 `allowDnsFakeIp` 兼容 198.18/15 fake-IP），并把地址列表交给 `http.request` 的 `lookup` 固定连接；手动处理 301/302/303/307/308，最多 3 跳；整体 8 秒 deadline；响应体 ≤1 MiB；`inspectArtwork()` 校验 PNG（拒 APNG/非法 IHDR/IEND）、JPEG（8-bit SOF0–2、≤64 scans、EOI 结尾）、GIF（宽高 ≤1024）、WebP（VP8/VP8L/VP8X，拒 ANIM）；SVG/HTML/未知格式一律拒绝。
+- **缓存与响应**：缓存键为规范化 URL 的 SHA-256，文件位于 `Core CACHE_DIR/artwork/<hash>.img`，TTL 7 天；命中直接返回，过期重新抓取失败时回退旧缓存。响应带 `Content-Type`（校验后的 MIME）、`Cache-Control: public, max-age=86400`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; sandbox` 与 CORS 头；错误仅返回 400/403/502 通用文本。
+- **CSP**：`renderer/index.html` 的 `img-src` 从 `'self' data: https: http:` 收紧为 `'self' data: http://127.0.0.1:*`，外链图标无法绕过代理；媒体流 `media-src` 保持原样（电视直链播放需要）。
+
+### 10.2 平台条件打包
+- `package.json` 的 `build.extraResources` 移到 `build.win.extraResources`：仅 Windows 包携带 `sensevoice/models/sense-voice`、`whisper/models`、`smart-turn/models`；Linux/macOS 包只含 `app.asar` 与 `app.asar.unpacked`。`package.json` 的 `files` 增加 `artwork-proxy.js`。
+- `.github/workflows/build-release.yml` 中 Linux/macOS 任务不再执行 `npm run model:fetch`；Windows 保持。`server/core.js` 的 `VERSION` 改为读取 `package.json`，避免再次落后于应用版本。
+
+### 10.3 上游兼容改动落点
+- Radio Atlas #95 的缩放清晰度：本项目已有详细/简略地图 LOD（`detailScaleEnter=1.8`、`detailScaleExit=1.6`、`worldCountries`、`ringIsCulled` 视锥裁剪），本次在 `paintCountries()` 按 `globeScale - detailScaleEnter` 动态增强详细地图国界线宽（0.7→1.25px）、描边透明度（0.34→0.55）与高亮国界线宽（1.5→2.0px），不增加几何计算。
+- Radio Atlas #92/#70/#83/#90：`renderer/app.js` 增加 `describeMediaError()` 映射媒体错误码并在收音机舞台提示/画中画显示失败原因与重试提示；`server/core.js` `normalizeRadioRows()` 在 `url_resolved` 为空时回退 `url`（非 http 已解析地址仍丢弃），`radioFetch()` 每个镜像重试 3 次（150/300ms 退避）；CSS 增加 `:focus-visible`、`prefers-reduced-motion`，HTML 为状态提示添加 `role=status/aria-live=polite`。

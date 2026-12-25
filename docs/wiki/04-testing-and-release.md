@@ -336,3 +336,18 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 - Windows：本机 `npx electron-builder --win portable --x64 --publish never`（`CSC_IDENTITY_AUTO_DISCOVERY=false`）→ `TV-Atlas-1.3.1-win-x64.exe` 427,073,497 bytes，SHA-256 `5ABAFD456F9575798379244DF2A0068610E4A3EC0732B15BD8751B7D014AB3D7`。
 - Linux/macOS 1.3.1：远端 `192.168.0.50` `/tmp/tv120-build/proj-1.3.1` Docker `node:20-slim` 构建（`--linux AppImage --x64` + `--mac zip --x64 --arm64`）；构建产物、大小、SHA-256、asar 检查与 GitHub Release 元数据待回填。
 
+
+## 8. 1.5.0 测试与发布记录（2026-12-25）
+
+### 8.1 自动化与探针
+- `node --test` → **86 pass / 0 fail**（原 81 + 新增 `tests/artwork-proxy.test.js` 5 条：PNG/JPEG/GIF/WebP 校验与超限/APNG/SVG 拒绝；URL 语法与凭据/非法主机拒绝；DNS 混合/私网/回环/公网/fake-IP 校验；本地 HTTP 服务测试外置 ASR 成功/401/未配置）。
+- Windows 源码 Electron 探针（`probe-1.5.0-artwork.js`）：`bridge.artworkUrl=function`、`subtitleTestAsr=function`；代理 URL 返回 `200 image/png` 26259 bytes；`Image` 加载 288×288；`http://127.0.0.1:1/x.png` 经代理返回 403；外置 ASR 测试按钮 `测试外置 ASR 连接` 存在。
+- Windows `dist/win-unpacked` 探针结果与源码一致；`resources/` 下 `sensevoice/whisper/smart-turn` 模型目录存在，`app.asar` 含 `artwork-proxy.js`。
+- Linux AppImage（`release-1.5.0/verify/linux-1.5.0-headless.log`）：`version=1.5.0`、`platform=linux`、`radioCount=500`、`themeBtn/updateBtn/sourceSwitch=true`、`asrTestBtn=true`、代理台标加载 288×288、SSRF 返回 403；`dist/linux-unpacked/resources` 仅有 `app.asar` 与 `app.asar.unpacked`（无字幕模型）。
+- macOS x64/arm64 zip：`unzip -tq` 无错误；Info.plist 均为 1.5.0；主程序为 `Mach-O 64-bit x86_64` / `arm64`；`app.asar` 含 `artwork-proxy.js`、`subtitle:test-asr`、`subtitleTestAsr`；zip 内无模型条目。
+
+### 8.2 四平台产物（2026-12-25 构建）
+- `TV-Atlas-1.5.0-win-x64.exe` 427,085,990 bytes SHA-256 `40F4F4D2B090908EEE18D08CE4641B7C6EEBCE70DDDF9AB752591004CCEE3F8A`（本机 electron-builder 26.18.0 / Electron 45.8.0，未签名）。
+- `TV-Atlas-1.5.0-linux-x64.AppImage` 128,368,685 bytes SHA-256 `39D85426385E2D46F8DFF54B95E1EC08B2F2E3DDB2BF8CF79071E62875102A1E`（远端 192.168.0.50 Docker `node:20-slim` 构建；较 1.4.1 的 375MB 减少约 66%）。
+- `TV-Atlas-1.5.0-mac-x64.zip` 123,649,128 bytes SHA-256 `7A5FA36616EE2FA281BEF6FDC68183E26240CDC571E64947FE8B53D713FC275C`；`TV-Atlas-1.5.0-mac-arm64.zip` 119,498,292 bytes SHA-256 `6A422A74F5F028ACEF44218365FD04ABC11A42CCD7CB39174D4A5F3D7062B1EA`（较 1.4.1 的 363/359MB 减少约 66–67%）。
+- 本地与远端 SHA-256 一致；旧 `release-1.2.0`–`release-1.4.1` 全部保留。GitHub Release 与上传元数据待发布后回填。

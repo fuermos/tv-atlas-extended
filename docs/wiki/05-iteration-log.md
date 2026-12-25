@@ -657,3 +657,12 @@
 - 悬浮窗右上角新增 ×，点击会关闭悬浮窗（销毁窗口）并切回内置字幕，同时通知主窗口同步配置；关闭模式由 hide 改为 destroy，避免管不掉。
 - 内置字幕和悬浮字幕最左侧新增检测语言徽标（中文 / EN / 日本語 / 한국어 等短标签，音乐行不显示）。
 - 验证：node 语法检查通过、全量 node:test 81 pass / 0 fail；Windows 包 427,078,217 bytes，SHA-256 `6F76ED6E499076117215731D4BA86B994C36948ACD4D4C3ECDD934F3C63943E7`。
+
+## 1.5.0（2026-12-25）台标代理缓存 + Linux/macOS 瘦身 + 外置 ASR 连接测试 + 上游兼容
+- 台标/电台图标改走主进程 `/artwork` 代理与磁盘缓存：逐跳公网 DNS 固定、3 跳重定向、8s、1MiB、1024px、PNG/JPEG/GIF/非动画 WebP，拒绝 SVG/HTML；CSP `img-src` 收紧；桌面与 Web 均可路由。
+- 字幕模型改为仅 Windows 打包；Linux AppImage 375MB→128MB，macOS zip 363/359MB→124/119MB；workflow Linux/macOS 不再拉模型。
+- 外置 ASR 设置新增连接测试按钮（0.5s 测试音频/12s 超时/结果与错误提示）；`subtitle:test-asr` IPC。
+- 吸收上游：放大国界更清晰、媒体失败具体原因、Radio Browser 每镜像 3 次重试、空 `url_resolved` 回退原始 URL、焦点/减少动画/ARIA；`core.js` 版本改用 package.json。
+- 修复 1.4.1 遗留的无效 `package-lock.json` 并重新生成（`npm ci` 可安装）。
+- 验证：node:test 86 pass / 0 fail；Windows 源码与 win-unpacked 探针通过；Linux AppImage headless 通过（version=1.5.0、radio=500、台标代理加载、SSRF 403、无模型目录）；macOS x64/arm64 zip 完整性与结构检查通过。
+- 产物：`release-1.5.0/` 四平台包（Windows 427,085,990 bytes SHA-256 `40F4F4D2…CE3F8A`；Linux 128,368,685 `39D85426…102A1E`；macOS x64 123,649,128 `7A5FA366…FC275C`；macOS arm64 119,498,292 `6A422A74…62B1EA`）。详见 [releases/v1.5.0.md](releases/v1.5.0.md)。

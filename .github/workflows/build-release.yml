@@ -58,8 +58,6 @@ jobs:
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
           npm_config_onnxruntime_node_install_cuda: skip
-      - name: Fetch local inference models
-        run: npm run model:fetch
       - name: Run unit tests
         run: npm test
       - name: Build Linux AppImage
@@ -90,8 +88,6 @@ jobs:
         env:
           ONNXRUNTIME_NODE_INSTALL_CUDA: skip
           npm_config_onnxruntime_node_install_cuda: skip
-      - name: Fetch local inference models
-        run: npm run model:fetch
       - name: Run unit tests
         run: npm test
       - name: Build macOS zip (x64 + arm64)

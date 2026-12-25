@@ -48,6 +48,7 @@ const core = createCore({
 // ---------------------------------------------------------------------------
 let relayServer = null
 let streamBase = ''
+let artworkBase = ''
 
 function startStreamRelay() {
   return new Promise((resolve, reject) => {
@@ -65,6 +66,13 @@ function startStreamRelay() {
         })
         return
       }
+      if (url.pathname === '/artwork') {
+        core.handleArtwork(req, res, url).catch(() => {
+          if (!res.headersSent) res.writeHead(502)
+          try { res.end() } catch (error) { /* ignore */ }
+        })
+        return
+      }
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
       res.end('Not found')
     })
@@ -72,6 +80,7 @@ function startStreamRelay() {
     server.listen(0, '127.0.0.1', () => {
       const port = server.address().port
       streamBase = `http://127.0.0.1:${port}/stream?url=`
+      artworkBase = `http://127.0.0.1:${port}/artwork?url=`
       relayServer = server
       resolve()
     })
@@ -537,7 +546,7 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       backgroundThrottling: false,
-      additionalArguments: [`--tv-stream-base=${streamBase}`]
+      additionalArguments: [`--tv-stream-base=${streamBase}`, `--tv-artwork-base=${artworkBase}`]
     }
   })
 
@@ -1385,6 +1394,7 @@ ipcMain.handle('subtitle:set-translation-enabled', (_event, enabled) => {
   }
 })
 ipcMain.handle('subtitle:test', (_event, config) => subtitleEngine.testTranslation(config))
+ipcMain.handle('subtitle:test-asr', (_event, config) => subtitleEngine.testExternalAsr(config))
 ipcMain.handle('subtitle:cache-stats', () => subtitleEngine.getCacheStats())
 ipcMain.handle('subtitle:cache-clear', () => subtitleEngine.clearTranslationCache())
 ipcMain.handle('subtitle:export-history', async (_event, payload) => {

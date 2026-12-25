@@ -14,8 +14,13 @@ const path = require('path')
 const dns = require('dns').promises
 const net = require('net')
 const { Readable } = require('stream')
+const { createArtworkProxy } = require('../artwork-proxy')
 
-const VERSION = '1.3.0'
+let VERSION = '1.3.0'
+try {
+  const pkg = require('../package.json')
+  if (pkg && typeof pkg.version === 'string' && pkg.version) VERSION = pkg.version
+} catch (error) { /* keep fallback when core is used standalone */ }
 const USER_AGENT = `TVAtlas/${VERSION} (Omarchy shell plugin web port)`
 const RADIO_UA = `TVAtlas/${VERSION} (https://github.com/fuermos/tv-atlas-extended)`
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
@@ -252,6 +257,11 @@ function createCore(options = {}) {
   for (const dir of [DATA_DIR, CACHE_DIR, COUNTRY_DIR, CATEGORY_DIR, RADIO_DIR, RADIO_COUNTRY_DIR]) {
     fs.mkdirSync(dir, { recursive: true })
   }
+  const artworkProxy = createArtworkProxy({
+    cacheDir: path.join(CACHE_DIR, 'artwork'),
+    allowDnsFakeIp,
+    userAgent: USER_AGENT
+  })
 
   function freshSync(mtimeMs) {
     return Number.isFinite(mtimeMs) && Date.now() - mtimeMs < CATALOG_CACHE_MINUTES * 60 * 1000
@@ -615,31 +625,36 @@ function createCore(options = {}) {
   async function radioFetch(pathAndQuery) {
     let lastError = null
     for (const base of radioMirrorOrder()) {
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), 12000)
-      try {
-        const response = await fetchImpl(`${base}${pathAndQuery}`, {
-          method: 'GET',
-          headers: {
-            'User-Agent': RADIO_UA,
-            'Accept': 'application/json'
-          },
-          signal: controller.signal,
-          redirect: 'follow'
-        })
-        if (!response.ok) throw new Error(`HTTP ${response.status}`)
-        const declared = Number(response.headers.get('content-length') || 0)
-        if (declared > MAX_RADIO_BYTES) throw new Error('response too large')
-        const buffer = Buffer.from(await response.arrayBuffer())
-        if (buffer.length === 0 || buffer.length > MAX_RADIO_BYTES) throw new Error('bad size')
-        const parsed = JSON.parse(buffer.toString('utf8'))
-        if (!Array.isArray(parsed)) throw new Error('invalid data')
-        preferredRadioMirror = base
-        return parsed
-      } catch (error) {
-        lastError = error
-      } finally {
-        clearTimeout(timer)
+      // Directory mirrors occasionally reset TLS connections mid-handshake.
+      // Retry each mirror up to 3 times before moving to the next one.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), 12000)
+        try {
+          const response = await fetchImpl(`${base}${pathAndQuery}`, {
+            method: 'GET',
+            headers: {
+              'User-Agent': RADIO_UA,
+              'Accept': 'application/json'
+            },
+            signal: controller.signal,
+            redirect: 'follow'
+          })
+          if (!response.ok) throw new Error(`HTTP ${response.status}`)
+          const declared = Number(response.headers.get('content-length') || 0)
+          if (declared > MAX_RADIO_BYTES) throw new Error('response too large')
+          const buffer = Buffer.from(await response.arrayBuffer())
+          if (buffer.length === 0 || buffer.length > MAX_RADIO_BYTES) throw new Error('bad size')
+          const parsed = JSON.parse(buffer.toString('utf8'))
+          if (!Array.isArray(parsed)) throw new Error('invalid data')
+          preferredRadioMirror = base
+          return parsed
+        } catch (error) {
+          lastError = error
+          if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 150 * (attempt + 1)))
+        } finally {
+          clearTimeout(timer)
+        }
       }
     }
     throw new Error(`Radio Browser is unavailable${lastError ? ` (${lastError.message})` : ''}`)
@@ -655,7 +670,10 @@ function createCore(options = {}) {
       if (!ID_REGEX.test(uuid) || seen.has(uuid)) continue
       let name = cleanText(row.name === undefined || row.name === null ? '' : String(row.name), 160)
       if (!name) name = 'Unknown station'
-      const rawUrl = cleanText(row.url_resolved || row.url || '', 2048).trim()
+      let rawUrl = cleanText(row.url_resolved || '', 2048).trim()
+      // Upstream radio-fetch: an empty resolved address falls back to the
+      // station's original stream URL; a non-http resolved value is invalid.
+      if (!rawUrl) rawUrl = cleanText(row.url || '', 2048).trim()
       if (!/^https?:\/\//i.test(rawUrl)) continue
       let homepage = cleanText(row.homepage || '', 2048).trim()
       if (!/^https?:\/\//i.test(homepage)) homepage = ''
@@ -1013,7 +1031,7 @@ function createCore(options = {}) {
           else res.end()
           return
         }
-        sendText(res, 502, 'Invalid playlist')
+        sendText(res, 502, 'Empty playlist')
         return
       }
 
@@ -1044,6 +1062,7 @@ function createCore(options = {}) {
     SOURCES,
     apiAction,
     handleStream,
+    handleArtwork: (req, res, url) => artworkProxy.handleArtwork(req, res, url),
     ensureCatalog,
     warmRadioWorld: () => radioWorldStations().catch(() => []),
     getPreferredSource: () => preferredSource,

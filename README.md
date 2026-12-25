@@ -6,6 +6,11 @@
 
 ## 功能特性
 
+- **安全加固、瘦身与外置 ASR 测试（1.5.0）**
+  - **台标代理缓存**：电台图标不再由渲染层直连第三方，改走主进程本地 `/artwork`（Web 版同路由）代理与磁盘缓存；校验 http(s)、无内嵌凭据、主机名合法，每跳含重定向（最多 3 跳）解析并固定公网 IP，8 秒超时、1 MiB、1024×1024，仅接受 PNG/JPEG/GIF/非动画 WebP，拒绝 SVG/HTML；CSP `img-src` 收紧为 `'self' data: http://127.0.0.1:*`。
+  - **Linux / macOS 包瘦身**：SenseVoice / Whisper / Smart Turn 模型改为仅 Windows 打包；Linux AppImage 128 MB（原 375 MB）、macOS zip 约 119–124 MB（原 359–363 MB），Windows 保持完整字幕功能。
+  - **外置 ASR 连接测试**：字幕设置的外置 ASR 区域新增测试按钮，向 `/v1/audio/transcriptions` 发送 0.5 秒测试音频，12 秒超时，返回耗时、模型名、识别文本或明确错误。
+  - **上游兼容吸收**：TV Atlas v1.1.0 台标校验思路；Radio Atlas 放大国界清晰度、流失败具体原因、目录镜像 TLS 重试、空 `url_resolved` 回退原 URL、焦点/减少动画/ARIA 无障碍改进。
 - **收音机整合与 TV / Radio 一键切换（1.3.0）**
   - 顶部新增 `TV / Radio` 切换器：电视继续使用 Famelack 目录；收音机接入免费开放的 **Radio Browser** 公共目录（`de1`/`at1`/`nl1`/`fi1`/`all` 多镜像自动回退），首次加载全球 500 个带地理坐标的热门电台，24 小时本地目录缓存，国家/地区/随机/搜索（按名称与标签合并）与收藏、最近、上次电台全部独立持久化，不与电视收藏混用。
   - 收音机播放舞台：显示 LIVE RADIO 台标（加载失败回退 FM 占位）、电台名称、国家/编码/码率/标签、动态光晕与均衡器动画；流媒体统一经本地 `/stream` 中继以支持 **M3U / PLS / M3U8** 播放列表解析（自动提取首个流 302 跳转，HLS 继续重写播放）；收音机主页按钮可在系统浏览器打开。
@@ -76,7 +81,7 @@
 
 ```bash
 npm install
-npm run model:fetch   # 下载 Whisper base + SenseVoice int8 + Smart Turn v3.2 int8 模型（不随 Git 仓库提交）
+npm run model:fetch   # 仅构建 Windows 包需要：下载 Whisper base + SenseVoice int8 + Smart Turn v3.2 int8 模型（不随 Git 仓库提交）
 # 也可单独下载：npm run model:fetch:whisper / npm run model:fetch:sensevoice / npm run model:fetch:smart-turn
 ```
 
@@ -95,7 +100,7 @@ npm install
 
 ```powershell
 npx electron-builder --win portable --x64 --publish never
-# 生成 dist\TV-Atlas-1.3.1-win-x64.exe（便携单文件）
+# 生成 dist\TV-Atlas-1.5.0-win-x64.exe（便携单文件）
 ```
 
 构建配置会把 `subtitle-whisper-worker.js`、`subtitle-sensevoice-worker.js` 与 `node_modules` 解包到 `resources/app.asar.unpacked`，并把 `whisper/models`、`sensevoice/models/sense-voice`、`smart-turn/models` 分别放入 `resources/whisper/models`、`resources/sensevoice/models/sense-voice`、`resources/smart-turn/models`。`dist/`、`test-shots/`、`whisper/models/`、`sensevoice/models/` 与 `smart-turn/models/` 均不提交到仓库。
@@ -107,9 +112,15 @@ npm run dist:linux   # 生成 Linux x64 AppImage
 npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux 环境交叉构建）
 ```
 
-当前实时字幕仅在 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 桌面端与 Web 版不显示字幕按钮。Linux / macOS 包沿用统一 `extraResources` 配置，仍附带 Whisper 与 SenseVoice 模型文件，便于后续跨平台字幕复用，但不会在非 Windows 平台启动字幕引擎（1.3.0 起 TV/Radio 双源、字幕/翻译双开关、多主题自定义配色在所有桌面平台可用）。
+当前实时字幕仅在 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 桌面端与 Web 版不显示字幕按钮。**1.5.0 起字幕模型仅随 Windows 包打包**（`build.win.extraResources`），Linux / macOS 包不再包含 `sensevoice` / `whisper` / `smart-turn` 模型，无需执行 `npm run model:fetch` 即可构建；如果后续在 Linux / macOS 启用实时字幕，需要重新加回模型或改为按需下载（1.3.0 起 TV/Radio 双源、字幕/翻译双开关、多主题自定义配色在所有桌面平台可用）。
 
-当前源码版本为 1.4.1（四平台已发布 GitHub Release [`v1.4.1`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.4.1)：外置 ASR、字幕显示二选一、检测语言标签、悬浮窗可关闭、字幕设置移到主窗口顶栏；1.3.1–1.3.5 的收音机字幕 dock、国家信息、两行放大字幕和翻译缓存预载均已包含）。1.3.0 已发布 GitHub Release [`v1.3.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.3.0)，release id `493855504`，tag 指向 `6591da5`；四平台资产：`TV-Atlas-1.3.0-win-x64.exe`、`TV-Atlas-1.3.0-linux-x64.AppImage`、`TV-Atlas-1.3.0-mac-x64.zip`、`TV-Atlas-1.3.0-mac-arm64.zip`，本地保留在 `release-1.3.0/`。1.3.0 新增收音机整合（Radio Browser、TV/Radio 切换、M3U/PLS 解析、收音机复用字幕/翻译）、字幕与翻译双开关、6 套主题与自定义配色。1.2.12 已发布 GitHub Release [`v1.2.12`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.12)，release id `489849852`，tag 指向 `e092f20`；四平台资产与本地 `release-1.2.12/` 保留。1.2.11 已发布 GitHub Release [`v1.2.11`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.11)，四平台资产与本地 `release-1.2.11/` 保留。1.2.10 已发布 GitHub Release [`v1.2.10`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.10)，下载 [`TV-Atlas-1.2.10-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.10/TV-Atlas-1.2.10-win-x64.exe)，本地保留在 `release-1.2.10/TV-Atlas-1.2.10-win-x64.exe`。1.2.9 已发布 GitHub Release [`v1.2.9`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.9)，下载 [`TV-Atlas-1.2.9-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.9/TV-Atlas-1.2.9-win-x64.exe)，本地保留在 `release-1.2.9/TV-Atlas-1.2.9-win-x64.exe`。1.2.8 已发布 GitHub Release `v1.2.8`（本地保留在 `release-1.2.8/`）；1.2.7 已发布 GitHub Release `v1.2.7`（本地保留在 `release-1.2.7/`）；1.2.6 已发布 GitHub Release `v1.2.6`（本地保留在 `release-1.2.6/`）；1.2.5 本地测试构建保留在 `release-1.2.5/`，1.2.4 保留在 `release-1.2.4/`，1.2.3 保留在 `release-1.2.3/`，1.2.1 保留在 `release-1.2.1/`；1.2.2 已发布 GitHub Release `v1.2.2`（Windows 测试包，本地保留在 `release-1.2.2/`）；1.2.0 四平台发布包与 1.1.3 历史包保持不变：
+当前源码版本为 1.5.0（四平台已发布 GitHub Release [`v1.5.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.5.0)：台标代理缓存与 SSRF 加固、Linux/macOS 包移除无用字幕模型瘦身、外置 ASR 连接测试、吸收 TV Atlas v1.1.0 与 Radio Atlas 上游改进；修复无效 `package-lock.json`）。1.4.1 已发布 GitHub Release [`v1.4.1`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.4.1)：外置 ASR、字幕显示二选一、检测语言标签、悬浮窗可关闭、字幕设置移到主窗口顶栏；1.3.1–1.3.5 的收音机字幕 dock、国家信息、两行放大字幕和翻译缓存预载均已包含。1.3.0 已发布 GitHub Release [`v1.3.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.3.0)，release id `493855504`，tag 指向 `6591da5`；四平台资产：`TV-Atlas-1.3.0-win-x64.exe`、`TV-Atlas-1.3.0-linux-x64.AppImage`、`TV-Atlas-1.3.0-mac-x64.zip`、`TV-Atlas-1.3.0-mac-arm64.zip`，本地保留在 `release-1.3.0/`。1.3.0 新增收音机整合（Radio Browser、TV/Radio 切换、M3U/PLS 解析、收音机复用字幕/翻译）、字幕与翻译双开关、6 套主题与自定义配色。1.2.12 已发布 GitHub Release [`v1.2.12`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.12)，release id `489849852`，tag 指向 `e092f20`；四平台资产与本地 `release-1.2.12/` 保留。1.2.11 已发布 GitHub Release [`v1.2.11`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.11)，四平台资产与本地 `release-1.2.11/` 保留。1.2.10 已发布 GitHub Release [`v1.2.10`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.10)，下载 [`TV-Atlas-1.2.10-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.10/TV-Atlas-1.2.10-win-x64.exe)，本地保留在 `release-1.2.10/TV-Atlas-1.2.10-win-x64.exe`。1.2.9 已发布 GitHub Release [`v1.2.9`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.9)，下载 [`TV-Atlas-1.2.9-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.9/TV-Atlas-1.2.9-win-x64.exe)，本地保留在 `release-1.2.9/TV-Atlas-1.2.9-win-x64.exe`。1.2.8 已发布 GitHub Release `v1.2.8`（本地保留在 `release-1.2.8/`）；1.2.7 已发布 GitHub Release `v1.2.7`（本地保留在 `release-1.2.7/`）；1.2.6 已发布 GitHub Release `v1.2.6`（本地保留在 `release-1.2.6/`）；1.2.5 本地测试构建保留在 `release-1.2.5/`，1.2.4 保留在 `release-1.2.4/`，1.2.3 保留在 `release-1.2.3/`，1.2.1 保留在 `release-1.2.1/`；1.2.2 已发布 GitHub Release `v1.2.2`（Windows 测试包，本地保留在 `release-1.2.2/`）；1.2.0 四平台发布包与 1.1.3 历史包保持不变：
+
+1.5.0 发布包（未签名，四平台，GitHub Release [`v1.5.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.5.0)）：
+
+- `TV-Atlas-1.5.0-win-x64.exe`（427,085,990 bytes，SHA-256 `40F4F4D2B090908EEE18D08CE4641B7C6EEBCE70DDDF9AB752591004CCEE3F8A`）：Windows 10/11 x64 便携单文件，含完整字幕模型、台标代理缓存、外置 ASR 连接测试、TV/Radio、主题与一键升级。
+- `TV-Atlas-1.5.0-linux-x64.AppImage`（128,368,685 bytes，SHA-256 `39D85426385E2D46F8DFF54B95E1EC08B2F2E3DDB2BF8CF79071E62875102A1E`）：Linux x64 AppImage，不含字幕模型（较 1.4.1 瘦身约 66%），headless 探针通过。
+- `TV-Atlas-1.5.0-mac-x64.zip`（123,649,128 bytes，SHA-256 `7A5FA36616EE2FA281BEF6FDC68183E26240CDC571E64947FE8B53D713FC275C`）、`TV-Atlas-1.5.0-mac-arm64.zip`（119,498,292 bytes，SHA-256 `6A422A74F5F028ACEF44218365FD04ABC11A42CCD7CB39174D4A5F3D7062B1EA`）：macOS Intel / Apple Silicon zip，不含字幕模型（较 1.4.1 瘦身约 66–67%），`unzip -tq` 无错误、Info.plist 版本 1.5.0。
 
 1.4.1 发布包（未签名，四平台，GitHub Release [`v1.4.1`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.4.1)）：
 
@@ -163,7 +174,8 @@ docker compose up -d --build
 ## 项目结构
 
 ```text
-main.js                       Electron 主进程：窗口、托盘、YouTube 登录、本地流中继、字幕 IPC
+main.js                       Electron 主进程：窗口、托盘、YouTube 登录、本地流/台标中继、字幕 IPC
+artwork-proxy.js              台标代理与磁盘缓存：SSRF/公网 DNS 固定、重定向/超时/大小/尺寸/格式校验（1.5.0）
 preload.js                    预加载脚本：window.tvAtlas / window.TA 桥接 API
 login-preload.js              YouTube 登录窗口的隐私/UA 伪装脚本
 subtitle.js                   字幕引擎：配置校验、VAD、双引擎调度、LocalAgreement、流式翻译
@@ -185,7 +197,7 @@ renderer/
   icons.js / vendor/hls.*     图标与 HLS 播放库
   assets/                     地图数据、国家搜索索引及其 NOTICE
 server/
-  core.js                     共享数据核心：Famelack 抓取/缓存/归一化、HLS 中继、SSRF 防护
+  core.js                     共享数据核心：Famelack/Radio 抓取、缓存与归一化、HLS 中继、SSRF 防护、/artwork 路由
   server.js                   Web 版 HTTP 宿主
 tools/
   fetch-whisper-model.js      下载 Whisper ONNX 模型文件

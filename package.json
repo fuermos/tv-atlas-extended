@@ -1,7 +1,7 @@
 {
   "name": "tv-atlas-win",
   "productName": "TV Atlas",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Explore live TV and internet radio from around the world on a rotatable globe — TV Atlas Extended with low-latency Windows Chinese subtitles",
   "author": "TV Atlas port",
   "main": "main.js",
@@ -33,6 +33,7 @@
     },
     "files": [
       "main.js",
+      "artwork-proxy.js",
       "preload.js",
       "login-preload.js",
       "subtitle.js",
@@ -65,29 +66,6 @@
       "!node_modules/@huggingface/transformers/dist/transformers.web.min.js",
       "!node_modules/@huggingface/transformers/dist/ort-wasm-*"
     ],
-    "extraResources": [
-      {
-        "from": "sensevoice/models/sense-voice",
-        "to": "sensevoice/models/sense-voice",
-        "filter": [
-          "**/*"
-        ]
-      },
-      {
-        "from": "whisper/models",
-        "to": "whisper/models",
-        "filter": [
-          "**/*"
-        ]
-      },
-      {
-        "from": "smart-turn/models",
-        "to": "smart-turn/models",
-        "filter": [
-          "**/*"
-        ]
-      }
-    ],
     "asarUnpack": [
       "subtitle-whisper-worker.js",
       "subtitle-sensevoice-worker.js",
@@ -100,6 +78,29 @@
     },
     "win": {
       "icon": "build/icon.ico",
+      "extraResources": [
+        {
+          "from": "sensevoice/models/sense-voice",
+          "to": "sensevoice/models/sense-voice",
+          "filter": [
+            "**/*"
+          ]
+        },
+        {
+          "from": "whisper/models",
+          "to": "whisper/models",
+          "filter": [
+            "**/*"
+          ]
+        },
+        {
+          "from": "smart-turn/models",
+          "to": "smart-turn/models",
+          "filter": [
+            "**/*"
+          ]
+        }
+      ],
       "target": [
         {
           "target": "portable",

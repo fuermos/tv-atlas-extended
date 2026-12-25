@@ -4,11 +4,14 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 const streamArg = process.argv.find(arg => typeof arg === 'string' && arg.startsWith('--tv-stream-base='))
 const streamBase = streamArg ? streamArg.slice('--tv-stream-base='.length) : ''
+const artworkArg = process.argv.find(arg => typeof arg === 'string' && arg.startsWith('--tv-artwork-base='))
+const artworkBase = artworkArg ? artworkArg.slice('--tv-artwork-base='.length) : ''
 
 contextBridge.exposeInMainWorld('tvAtlas', {
   platform: process.platform,
   api: (action, payload) => ipcRenderer.invoke('api', action, payload),
   streamUrl: url => streamBase ? streamBase + encodeURIComponent(String(url || '')) : 'stream?url=' + encodeURIComponent(String(url || '')),
+  artworkUrl: url => artworkBase ? artworkBase + encodeURIComponent(String(url || '')) : '',
   cacheRead: name => ipcRenderer.invoke('cache:read', name),
   cacheWrite: (name, data) => ipcRenderer.invoke('cache:write', name, data),
   cacheStale: name => ipcRenderer.invoke('cache:stale', name),
@@ -66,6 +69,7 @@ contextBridge.exposeInMainWorld('tvAtlas', {
   subtitleSetConfig: config => ipcRenderer.invoke('subtitle:set-config', config),
   subtitleSetTranslationEnabled: enabled => ipcRenderer.invoke('subtitle:set-translation-enabled', enabled !== false),
   subtitleTest: config => ipcRenderer.invoke('subtitle:test', config),
+  subtitleTestAsr: config => ipcRenderer.invoke('subtitle:test-asr', config),
   subtitleCacheStats: () => ipcRenderer.invoke('subtitle:cache-stats'),
   subtitleClearCache: () => ipcRenderer.invoke('subtitle:cache-clear'),
   subtitleStartCapture: () => ipcRenderer.invoke('subtitle:start'),

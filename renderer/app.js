@@ -71,6 +71,7 @@
     subtitleCacheBackend: $('subtitleCacheBackend'), subtitleRedisUrl: $('subtitleRedisUrl'),
     subtitleCacheState: $('subtitleCacheState'), subtitleCacheClearBtn: $('subtitleCacheClearBtn'),
     subtitleTestResult: $('subtitleTestResult'), subtitleTestBtn: $('subtitleTestBtn'),
+    subtitleAsrTestResult: $('subtitleAsrTestResult'), subtitleTestAsrBtn: $('subtitleTestAsrBtn'),
     subtitleCancelBtn: $('subtitleCancelBtn'), subtitleSaveBtn: $('subtitleSaveBtn'),
     videoPlayer: $('videoPlayer'), youtubeFrame: $('youtubeFrame'),
     sidebar: $('sidebar'), tabs: $('tabs'), tabMarker: $('tabMarker'),
@@ -135,6 +136,13 @@
   }
 
   // ------------------------------------------------------------------ helpers
+  function artworkSrc(raw) {
+    const value = typeof raw === 'string' ? raw.trim() : ''
+    if (!/^https?:\/\//i.test(value)) return ''
+    if (TA && typeof TA.artworkUrl === 'function') return TA.artworkUrl(value)
+    return value
+  }
+
   function escapeHtml(value) {
     return String(value === undefined || value === null ? '' : value)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -1298,7 +1306,7 @@
           fragLoadingMaxRetry: 3
         })
         hls.on(HlsCtor.Events.ERROR, (event, data) => {
-          if (data && data.fatal) handleStreamError(token)
+          if (data && data.fatal) handleStreamError(token, data.details ? 'HLS 流加载失败：' + data.details : '')
         })
         hls.loadSource(source)
         hls.attachMedia(video)
@@ -1327,15 +1335,28 @@
       promise.catch(error => {
         if (token !== playToken) return
         if (error && (error.name === 'AbortError' || error.name === 'NotAllowedError')) return
-        handleStreamError(token)
+        handleStreamError(token, video.error
+          ? describeMediaError(video.error, Boolean(S.playingStation && (S.playingStation.kind === 'radio' || isRadioMode())))
+          : '无法开始播放音频流')
       })
     }
     connectTimer = setTimeout(() => {
       connectTimer = null
       if (token !== playToken || S.playerStopped || S.playerPaused || S.streamError) return
       if (S.playerType === 'youtube') return
-      if (video.readyState < 2) handleStreamError(token)
+      if (video.readyState < 2) handleStreamError(token, '连接超时：流地址无响应或加载过慢')
     }, 25000)
+  }
+
+  function describeMediaError(error, radioStation) {
+    const code = error && typeof error.code === 'number' ? error.code : 0
+    let reason = ''
+    if (code === 1) reason = '播放已中止'
+    else if (code === 2) reason = '网络错误，流地址不可用或连接中断'
+    else if (code === 3) reason = '音频解码失败，编码格式不受支持'
+    else if (code === 4) reason = radioStation ? '电台播放列表为空，或流格式不受支持' : '频道流格式不受支持'
+    if (!reason) reason = radioStation ? '无法播放该电台' : '无法播放该频道'
+    return reason
   }
 
   function handleStreamError(token, message) {
@@ -1356,7 +1377,9 @@
       video.play().catch(error => {
         if (token !== playToken) return
         if (error && (error.name === 'AbortError' || error.name === 'NotAllowedError')) return
-        handleStreamError(token)
+        handleStreamError(token, video.error
+          ? describeMediaError(video.error, Boolean(S.playingStation && (S.playingStation.kind === 'radio' || isRadioMode())))
+          : '无法开始播放音频流')
       })
     }
   }
@@ -1385,7 +1408,8 @@
   video.addEventListener('error', () => {
     if (internalMediaChange || S.playerStopped || !S.playerRunning) return
     if (!video.currentSrc && !video.getAttribute('src')) return
-    handleStreamError()
+    const radioStation = Boolean(S.playingStation && (S.playingStation.kind === 'radio' || isRadioMode()))
+    handleStreamError(undefined, describeMediaError(video.error, radioStation))
   })
 
   video.addEventListener('ended', () => {
@@ -2280,6 +2304,10 @@
     if (el.subtitleExternalAsrUrl) el.subtitleExternalAsrUrl.value = subtitleConfig.externalAsrUrl || ''
     if (el.subtitleExternalAsrModel) el.subtitleExternalAsrModel.value = subtitleConfig.externalAsrModel || 'Qwen3-ASR-0.6B'
     if (el.subtitleExternalAsrApiKey) el.subtitleExternalAsrApiKey.value = subtitleConfig.externalAsrApiKey || ''
+    if (el.subtitleAsrTestResult) {
+      el.subtitleAsrTestResult.hidden = true
+      el.subtitleAsrTestResult.textContent = ''
+    }
     const language = subtitleConfig.sourceLanguage || 'auto'
     const exists = Array.from(el.subtitleLanguage.options).some(option => option.value === language)
     if (!exists && language) {
@@ -2510,6 +2538,44 @@
     } catch (error) {
       el.subtitleTestResult.className = 'sub-test-result error'
       el.subtitleTestResult.textContent = '连接失败：' + subtitleErrorText(error)
+    } finally {
+      button.disabled = false
+      button.textContent = originalLabel
+    }
+  }
+
+  async function testExternalAsrSettings() {
+    if (!canUseSubtitles()) return
+    const button = el.subtitleTestAsrBtn
+    if (!button || !el.subtitleAsrTestResult) return
+    const originalLabel = button.textContent
+    button.disabled = true
+    button.textContent = '测试中…'
+    el.subtitleAsrTestResult.hidden = false
+    el.subtitleAsrTestResult.className = 'sub-test-result'
+    el.subtitleAsrTestResult.textContent = '正在请求外置 ASR 接口…'
+    try {
+      if (typeof TA.subtitleTestAsr !== 'function') {
+        throw new Error('当前版本不支持外置 ASR 连接测试')
+      }
+      const result = await TA.subtitleTestAsr({
+        engine: 'external',
+        sourceLanguage: el.subtitleLanguage ? el.subtitleLanguage.value : 'auto',
+        externalAsrUrl: el.subtitleExternalAsrUrl ? el.subtitleExternalAsrUrl.value.trim() : '',
+        externalAsrModel: el.subtitleExternalAsrModel ? el.subtitleExternalAsrModel.value.trim() : '',
+        externalAsrApiKey: el.subtitleExternalAsrApiKey ? el.subtitleExternalAsrApiKey.value.trim() : ''
+      })
+      if (result && result.ok) {
+        const transcript = result.text ? ` · 识别返回：${result.text.slice(0, 80)}` : ' · 识别返回：空文本（接口可达）'
+        el.subtitleAsrTestResult.className = 'sub-test-result ok'
+        el.subtitleAsrTestResult.textContent = `连接成功 · ${result.ms}ms · ${result.model || 'ASR'}${transcript}`
+      } else {
+        el.subtitleAsrTestResult.className = 'sub-test-result error'
+        el.subtitleAsrTestResult.textContent = '连接失败：' + ((result && result.error) || '未知错误')
+      }
+    } catch (error) {
+      el.subtitleAsrTestResult.className = 'sub-test-result error'
+      el.subtitleAsrTestResult.textContent = '连接失败：' + subtitleErrorText(error)
     } finally {
       button.disabled = false
       button.textContent = originalLabel
@@ -2765,11 +2831,14 @@
         el.radioStageName.textContent = name || 'Live radio'
         const meta = M.stationDetails(station, 3)
         el.radioStageMeta.textContent = meta || [station.country, station.codec].filter(Boolean).join(' · ') || 'Live stream'
-        el.radioStageTip.textContent = canUseSubtitles()
-          ? '点上方「字幕」开启实时识别与翻译 · 识别系统正在播放的声音'
-          : '收音机直播中 · 实时字幕与翻译目前仅在 Windows 桌面版可用'
+        el.radioStageTip.classList.toggle('error', Boolean(S.streamError))
+        el.radioStageTip.textContent = S.streamError
+          ? S.streamError + ' · 按播放键重试'
+          : (canUseSubtitles()
+            ? '点上方「字幕」开启实时识别与翻译 · 识别系统正在播放的声音'
+            : '收音机直播中 · 实时字幕与翻译目前仅在 Windows 桌面版可用')
         el.radioStageGlow.style.background = radioGlowColor(station.uuid)
-        const favicon = typeof station.favicon === 'string' && /^https?:\/\//i.test(station.favicon) ? station.favicon : ''
+        const favicon = artworkSrc(station.favicon)
         if (favicon) {
           if (radioLogoUrl !== favicon) {
             radioLogoUrl = favicon
@@ -2800,8 +2869,7 @@
     }
 
     // TV channels have no logo; radio stations use their directory favicon.
-    const playerFavicon = radioPlaying && typeof station.favicon === 'string' && /^https?:\/\//i.test(station.favicon)
-      ? station.favicon : ''
+    const playerFavicon = radioPlaying ? artworkSrc(station.favicon) : ''
     if (playerFavicon) {
       if (playerLogoUrl !== playerFavicon) {
         playerLogoUrl = playerFavicon
@@ -2850,7 +2918,7 @@
       el.pipTitle.textContent = name || 'Unknown channel'
       if (S.streamError) {
         el.pipMessage.hidden = false
-        el.pipMessage.textContent = S.streamError + ' · Press Play to retry'
+        el.pipMessage.textContent = S.streamError + ' · 按播放键重试'
       } else {
         el.pipMessage.hidden = true
       }
@@ -3309,6 +3377,7 @@
     el.subtitleCancelBtn.addEventListener('click', closeSubtitleSettings)
     el.subtitleSaveBtn.addEventListener('click', saveSubtitleSettings)
     el.subtitleTestBtn.addEventListener('click', testSubtitleSettings)
+    if (el.subtitleTestAsrBtn) el.subtitleTestAsrBtn.addEventListener('click', testExternalAsrSettings)
     if (el.subtitleOverlayFontSize) el.subtitleOverlayFontSize.addEventListener('input', updateOverlayControlLabels)
     if (el.subtitleOverlayOpacity) el.subtitleOverlayOpacity.addEventListener('input', updateOverlayControlLabels)
     if (el.subtitleExportBtn) el.subtitleExportBtn.addEventListener('click', exportSubtitleHistory)
