@@ -666,3 +666,4 @@
 - 修复 1.4.1 遗留的无效 `package-lock.json` 并重新生成（`npm ci` 可安装）。
 - 验证：node:test 86 pass / 0 fail；Windows 源码与 win-unpacked 探针通过；Linux AppImage headless 通过（version=1.5.0、radio=500、台标代理加载、SSRF 403、无模型目录）；macOS x64/arm64 zip 完整性与结构检查通过。
 - 产物：`release-1.5.0/` 四平台包（Windows 427,085,990 bytes SHA-256 `40F4F4D2…CE3F8A`；Linux 128,368,685 `39D85426…102A1E`；macOS x64 123,649,128 `7A5FA366…FC275C`；macOS arm64 119,498,292 `6A422A74…62B1EA`）。详见 [releases/v1.5.0.md](releases/v1.5.0.md)。
+- 发布：main 推送至提交 `8e741fc141ca26053f3720508f17ba90dc308192`（临时 deploy key 已删除，`DEPLOY_KEYS_REMAIN=0`）；GitHub Release `v1.5.0` release id `496753632`，tag 指向同一提交；四平台资产均 `state=uploaded` 且 API digest 与本地 SHA-256 一致：Windows asset id `937524290`、Linux `937533164`、macOS x64 `937535221`、macOS arm64 `937537494`；旧 Release 与 `release-1.2.0`–`release-1.4.1` 全部保留；发布元数据已回填 HANDOFF/README/wiki 并二次提交推送。

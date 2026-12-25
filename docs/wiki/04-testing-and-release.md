@@ -350,4 +350,5 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 - `TV-Atlas-1.5.0-win-x64.exe` 427,085,990 bytes SHA-256 `40F4F4D2B090908EEE18D08CE4641B7C6EEBCE70DDDF9AB752591004CCEE3F8A`（本机 electron-builder 26.18.0 / Electron 45.8.0，未签名）。
 - `TV-Atlas-1.5.0-linux-x64.AppImage` 128,368,685 bytes SHA-256 `39D85426385E2D46F8DFF54B95E1EC08B2F2E3DDB2BF8CF79071E62875102A1E`（远端 192.168.0.50 Docker `node:20-slim` 构建；较 1.4.1 的 375MB 减少约 66%）。
 - `TV-Atlas-1.5.0-mac-x64.zip` 123,649,128 bytes SHA-256 `7A5FA36616EE2FA281BEF6FDC68183E26240CDC571E64947FE8B53D713FC275C`；`TV-Atlas-1.5.0-mac-arm64.zip` 119,498,292 bytes SHA-256 `6A422A74F5F028ACEF44218365FD04ABC11A42CCD7CB39174D4A5F3D7062B1EA`（较 1.4.1 的 363/359MB 减少约 66–67%）。
-- 本地与远端 SHA-256 一致；旧 `release-1.2.0`–`release-1.4.1` 全部保留。GitHub Release 与上传元数据待发布后回填。
+- 本地与远端 SHA-256 一致；旧 `release-1.2.0`–`release-1.4.1` 全部保留。
+- **GitHub 发布**：main 推送至提交 `8e741fc141ca26053f3720508f17ba90dc308192`（临时 deploy key 已删除，`DEPLOY_KEYS_REMAIN=0`）；创建 Release `v1.5.0`（release id `496753632`，tag 指向同一提交）；四平台资产上传均 HTTP 201 / `state=uploaded`，API digest 与本地 SHA-256 一致：Windows asset id `937524290`（427,085,990 bytes）、Linux `937533164`（128,368,685 bytes）、macOS x64 `937535221`（123,649,128 bytes）、macOS arm64 `937537494`（119,498,292 bytes）；发布页 <https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.5.0>。发布元数据已回填 HANDOFF/README/wiki 并二次提交推送。
