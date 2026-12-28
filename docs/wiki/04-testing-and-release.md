@@ -421,7 +421,7 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
   - `TV-Atlas-1.8.0-mac-x64.zip` 139,910,123 bytes `0FD1C2FC4678D1F80A215EB6FFD2D6E2D101BE451892C9AD4224896FE9EFCDBC`
   - `TV-Atlas-1.8.0-mac-arm64.zip` 135,759,287 bytes `366FCF1B688FBFF5D2847CC540446C06D219F1C05CC804443A718FB6EDD450B2`
 - 状态：本地候选，未 `git commit` / 未推送 / 未创建 GitHub Release；Linux/macOS 真实桌面音频采集与 TTS 未在本轮真机验收。
-### 9.7 v1.9.0 验证与四平台候选包（2026-12-27，未提交/未发布）
+### 9.7 v1.9.0 验证与四平台发布（2026-12-27 构建，2026-12-28 发布）
 - 单测：Windows Node 22 `npm run lint:syntax` 通过，`npm test` **122 pass / 0 fail**（新增 `tests/v190-features.test.js` 6 条）；`npm audit --omit=dev --registry=https://registry.npmjs.org` 为 0 vulnerabilities。
 - Electron 探针：`node tools/electron-smoke.js` 对源码与 `dist/win-unpacked/TV Atlas.exe`（`SMOKE_EXE`）均返回 `ok:true`、`failures:[]`、`exceptions:[]`，`copyDiagBtn=true`、`urlSafetyModule=object`、`urlSafetyApi=function`；1.8.0 的 177/177 地图、源健康度、字号、EPG 刷新、健康重置、搜索与列表可访问性回归均通过。
 - UI 探针（`probe-1.9.0-ui.js`）：自定义源弹窗显示脱敏提示与诊断按钮；导入带 `user:pass` 来源标签与 `?token=secret` 的频道后，状态行显示 `已导入 1 个电视频道 · https://example.com/list.m3u?…`，`customState()` 中频道 URL/台标均为 `?…`，诊断 JSON 与状态文本均无 `secret` / `user:pass`；`version=1.9.0`、`exceptions=[]`、`leak=false`；截图 `verify-1.9.0-custom-source.png` 目视确认布局正常。
@@ -433,4 +433,5 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
   - `TV-Atlas-1.9.0-linux-x64.AppImage` 145,384,042 bytes `AD9CD9FFB4E3665F18C8EC9730C0C5DE2C0AEB71907B6292F28936CFFA2C6EA7`
   - `TV-Atlas-1.9.0-mac-x64.zip` 139,915,181 bytes `BFA65933DD9E72DC9FA246E10F9D7B72DACF46690ECAE69D0EC065BDC5DA161B`
   - `TV-Atlas-1.9.0-mac-arm64.zip` 135,764,345 bytes `D1EC6EC90FFAFC1079A993AEA82873E3013A2A6998E9D932EBF111CFE88FC8AC`
-- 状态：本地候选，未 `git commit` / 未推送 / 未创建 GitHub Release；Linux/macOS 真实桌面音频采集、TTS 流式与延迟基准未在本轮真机验收。
+- 发布：GitHub Release `v1.9.0` 已发布（release id `500203128`，tag 指向提交 `9cd186fe3ea609593ef1eeedfd8e33d8578619e7`，发布时间 `2026-12-28T01:16:45Z`）；四平台资产均 `state=uploaded` 且 API digest 与本地 SHA-256 一致：Windows asset id `955437263`、Linux `955443259`、macOS x64 `955445786`、macOS arm64 `955448104`；发布页 <https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.9.0>；旧 Release 与旧产物全部保留。
+- 限制：Linux/macOS 真实桌面音频采集、TTS 流式与延迟基准未在本轮真机验收；后续 TODO 见 HANDOFF。

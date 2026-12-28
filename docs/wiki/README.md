@@ -33,7 +33,7 @@
 | [releases/v1.7.1.md](releases/v1.7.1.md) | 1.7.1：播报小开关门控、翻译重复词不重复读、原声滑块与一键归零、系统本地 TTS、latest-wins 跟读提速 |
 | [releases/v1.7.2.md](releases/v1.7.2.md) | 1.7.2：修复 Whisper 日语误判为中文导致原始语言字幕消失与翻译被跳过（SenseVoice 交叉纠正、低置信不锁语种） |
 | [releases/v1.8.0.md](releases/v1.8.0.md) | 1.8.0：P0 安全加固（流式限长、SSRF 保留段/IPv6、XMLTV DTD 拒绝、安全头、sharp/tar 漏洞归零）、源健康度阶梯冷却、EPG 状态机与自动刷新、ASR/TTS 看门狗、双细节地图、界面字号与可访问性、Electron 探针与 audit CI（本地候选） |
-| [releases/v1.9.0.md](releases/v1.9.0.md) | 1.9.0：URL 凭据脱敏（`url-safety.js`、复制脱敏诊断信息）、按主机限流与 429/503 退避（`network-guard.js`）、DNS pinning 收尾、6 条新单测、Electron 探针扩展（本地候选） |
+| [releases/v1.9.0.md](releases/v1.9.0.md) | 1.9.0：URL 凭据脱敏（`url-safety.js`、复制脱敏诊断信息）、按主机限流与 429/503 退避（`network-guard.js`）、DNS pinning 收尾、6 条新单测、Electron 探针扩展（已发布 GitHub Release） |
 
 ## 项目定位与许可
 
@@ -42,11 +42,11 @@
 - 第三方组件与模型许可见仓库根目录 `THIRD_PARTY_NOTICES.md`；SenseVoice/FunASR 模型权重协议全文见 `licenses/FunASR-MODEL_LICENSE.txt`，Smart Turn 模型 BSD-2-Clause 全文见 `licenses/Smart-Turn-BSD-2-Clause.txt`。
 - 公开发布仓库：<https://github.com/fuermos/tv-atlas-extended>。内网镜像不写入公开文档，凭据与个人 API Key 一律不进入仓库。
 
-## 当前状态（2026-12-27）
+## 当前状态（2026-12-28）
 
-- 最新版本：**1.9.0**（2026-12-27，本地候选，未提交/未推送/未发布）：按巡检日报 P1 建议落地 URL 凭据脱敏、按主机限流与 429/503 退避、DNS pinning 收尾。验证：Windows 122 pass / 0 fail；Linux Docker 121 pass / 0 fail / 1 skipped；Windows 源码/打包版 Electron 探针与 UI 探针通过（`leak=false`）；Linux/macOS asar 817 文件、版本 1.9.0、含新模块、无字幕模型，macOS Info.plist=1.9.0 且 zip 完整；四平台包在 `release-1.9.0/`。详见 [releases/v1.9.0.md](releases/v1.9.0.md)。
-- 上一候选：**1.8.0**（2026-12-26，未发布）：P0 安全加固、源健康度阶梯冷却、EPG 自动刷新、ASR/TTS 看门狗、双细节地图、界面字号/可访问性与 CI Electron 探针；1.7.2 修复 Whisper 误判导致原文丢失；详见各自 release 文档与 [HANDOFF.md](../../HANDOFF.md)。
-- 历史已发布最新版本：**1.5.0**（GitHub Release [`v1.5.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.5.0)）：台标代理缓存、Linux/macOS 瘦身（不含字幕模型）、外置 ASR 连接测试。
+- 最新已发布版本：**1.9.0**（2026-12-28，GitHub Release [`v1.9.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.9.0)，release id `500203128`，tag 指向提交 `9cd186f`）：按巡检日报 P1 建议落地 URL 凭据脱敏、按主机限流与 429/503 退避、DNS pinning 收尾。验证：Windows 122 pass / 0 fail；Linux Docker 121 pass / 0 fail / 1 skipped；Windows 源码/打包版 Electron 探针与 UI 探针通过（`leak=false`）；Linux/macOS asar 817 文件、版本 1.9.0、含新模块、无字幕模型，macOS Info.plist=1.9.0 且 zip 完整；四平台资产已上传且 API digest 与本地一致。详见 [releases/v1.9.0.md](releases/v1.9.0.md)。
+- 历史本地候选（已纳入 v1.9.0 发布）：**1.8.0**（P0 安全加固、源健康度阶梯冷却、EPG 自动刷新、ASR/TTS 看门狗、双细节地图、界面字号/可访问性与 CI Electron 探针）；**1.7.2** 修复 Whisper 误判导致原文丢失；**1.6.0–1.7.1** 见各自 release 文档与 [HANDOFF.md](../../HANDOFF.md)。
+- 上一独立发布版本：**1.5.0**（GitHub Release [`v1.5.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.5.0)）：台标代理缓存、Linux/macOS 瘦身（不含字幕模型）、外置 ASR 连接测试。
 - 1.9.0 之后 TODO：Linux/macOS 按需字幕模型下载与真机采集验收、TTS 流式首包与延迟基准、2×2 多画面、字幕显示模式/样式预览、CI 打包冒烟、签名/公证、Linux/macOS 包体积（sharp libvips）裁剪、远端旧构建目录与 `node:22-slim` 镜像清理待确认。
 - 更早版本：**1.3.1**（2026-12-23）：收音机 PiP 改为**底部独立字幕带**（舞台底部留白 124/170px、渐变遮罩、仅当前行最多 2 行、隐藏普通 chip 与重复“翻译中…”），解决字幕遮挡台名；翻译缓存读取补全——`startSpeculativeTranslation()` 先查 KV 缓存，启动 `warm()` 将最近 512 条 SQLite 热条目预载入内存 LRU；真实 SenseVoice + 假 LLM e2e 第二轮请求 3→1，单测 81/81，Windows 1.3.1 便携包探针 `overlapPx=0`。发布元数据待回填。
 - 上一版本：**1.3.0**（2026-12-23）：整合 **Radio Browser 收音机模式**（TV/Radio 切换、500 个带地理坐标热门台、国家/搜索/随机/收藏/最近、M3U/PLS/M3U8 中继解析、收音机复用实时字幕）；**字幕 / 翻译双开关**（关闭翻译时仅显示识别原文且不调用翻译模型/短语包/缓存，在途翻译中止）；**6 套主题 + 自定义强调色/背景色**（`state.appearance` 持久化并同步地球仪配色）；同步构建 Windows / Linux / macOS 四平台包。已发布 GitHub Release `v1.3.0`（release id `493855504`，tag 指向 `6591da5`，四平台资产 digest 均与本地一致）；详见 [releases/v1.3.0.md](releases/v1.3.0.md)。

@@ -711,10 +711,11 @@
 - 验证：Windows 116 pass / 0 fail；Linux 115 pass / 0 fail / 1 skipped；Windows 源码与打包版 Electron 探针通过；UI 探针通过并复验主题弹窗无横向滚动条；Linux/macOS 三份 asar 815 文件且无模型；macOS Info.plist=1.8.0、zip 完整。
 - 产物：`release-1.8.0/` 四平台包（Windows 427,725,316B；Linux 145,379,945B；macOS x64 139,910,123B；macOS arm64 135,759,287B），详见 [releases/v1.8.0.md](releases/v1.8.0.md)。
 - 状态：本地候选，未提交/未推送/未发布；Linux/macOS 体积较 1.7.2 增加约 12–17MB（主要来自 sharp 0.35.6 原生 libvips），记 TODO 评估裁剪；DNS pinning TOCTOU、按需字幕模型下载、TTS 流式首包与延迟基准、2×2 多画面、打包冒烟、签名/公证保留 TODO。
-## 1.9.0（2026-12-27）URL 凭据脱敏 + 按主机限流/429·503 退避 + DNS pinning 收尾（本地候选，未发布）
+## 1.9.0（2026-12-27 构建，2026-12-28 发布）URL 凭据脱敏 + 按主机限流/429·503 退避 + DNS pinning 收尾（已发布）
 - 按 2026-12-27 巡检日报 P1 建议实施：新增 `renderer/url-safety.js`，自定义源状态/错误/最终地址/导入标签、EPG 状态与错误、拨测结果、调试快照与诊断 JSON 全部脱敏；新增「复制脱敏诊断信息」按钮与提示行；主进程调试 console 日志接入 `redactText`；可编辑输入框与持久化地址保留原值。
 - 新增 `network-guard.js`：每主机并发/启动间隔/冷却队列、`Retry-After`（150ms–8s）、`pinnedRequest` 固定连接地址。`stream-probe.js` 流拨测/EPG 每主机 2 并发/250ms，429/503 最多重试 2 次并冷却；`server/core.js` 的 `/stream` 每主机 6 并发，429/503 仅冷却不重试；UA 更新为 `TV-Atlas/1.9`。
 - DNS pinning 收尾：`assertPublicHost`/`resolvePublicHost` 返回规范化地址列表，`pinnedRequest` 用自定义 `lookup` 固定 TCP 连接，重定向逐跳重新校验（最多 4 跳），保留桌面 VPN fake-IP 放行；固定请求使用 HTTP/1.1 独立连接与 identity 编码。
 - 验证：Windows 122 pass / 0 fail、lint 通过、生产依赖 audit 0；Linux Docker 121 pass / 0 fail / 1 skipped；Windows 源码与打包版 Electron 探针通过（新增 `TVUrlSafety`/`copyDiagBtn` 检查）；`probe-1.9.0-ui.js` 通过且 `leak=false`；Linux/macOS 三份 `app.asar` 817 文件、版本 1.9.0、含新模块、无字幕模型，macOS `Info.plist=1.9.0` 且 zip 完整。
 - 产物：`release-1.9.0/` 四平台包（Windows 427,730,190B `8661DEC4…EB01E4B`；Linux 145,384,042B `AD9CD9FF…FA2C6EA7`；macOS x64 139,915,181B `BFA65933…C5DA161B`；macOS arm64 135,764,345B `D1EC6EC9…E88FC8AC`）。详见 [releases/v1.9.0.md](releases/v1.9.0.md)。
-- 状态：本地候选，未提交/未推送/未发布；远端旧构建目录与 `node:22-slim` 镜像清理待确认；其余 TODO 见 HANDOFF/v1.9.0 发布说明。
+- 发布：提交 `9cd186fe3ea609593ef1eeedfd8e33d8578619e7` 已推送至 main；GitHub Release `v1.9.0`（release id `500203128`，发布时间 `2026-12-28T01:16:45Z`）四平台资产已上传并核验 digest：Windows asset id `955437263`、Linux `955443259`、macOS x64 `955445786`、macOS arm64 `955448104`；旧 Release 与旧产物全部保留。
+- 状态：已发布；远端旧构建目录与 `node:22-slim` 镜像清理待确认；后续 TODO 见 HANDOFF/v1.9.0 发布说明。

@@ -148,7 +148,7 @@ npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux
 
 Windows 下实时字幕默认启用内置本地模型（SenseVoice / Whisper）与系统回环采集；**1.5.0 起字幕模型仅随 Windows 包打包**（`build.win.extraResources`），Linux / macOS 包不包含 `sensevoice` / `whisper` / `smart-turn` 模型，无需执行 `npm run model:fetch` 即可构建。**1.6.0 起 Linux / macOS 支持实验性实时字幕**：需在字幕设置勾选「实验性：允许 Linux/macOS 采集系统音频」并配置外置 ASR 地址（Linux 需要 PulseAudio / PipeWire loopback；macOS 13+ 需要屏幕录制权限）；默认关闭、仅外置 ASR，Web 版不启用实时字幕（1.3.0 起 TV/Radio 双源、字幕/翻译双开关、多主题自定义配色在所有桌面平台可用）。
 
-当前源码版本为 1.9.0（**本地候选版，尚未提交/推送或发布 GitHub Release，等待验收**；按 2026-12-27 巡检日报落地 URL 凭据脱敏、按主机限流与 429/503 退避、DNS pinning 收尾，详见 [releases/v1.9.0.md](docs/wiki/releases/v1.9.0.md)）。`release-1.9.0/` 候选包（未签名，四平台，旧 `release-1.2.0`–`release-1.8.0` 全部保留）：
+当前源码版本为 1.9.0（**已发布 GitHub Release [`v1.9.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.9.0)**；按 2026-12-27 巡检日报落地 URL 凭据脱敏、按主机限流与 429/503 退避、DNS pinning 收尾，详见 [releases/v1.9.0.md](docs/wiki/releases/v1.9.0.md)）。`release-1.9.0/` 发布包（未签名，四平台，旧 `release-1.2.0`–`release-1.8.0` 全部保留）：
 
 - `TV-Atlas-1.9.0-win-x64.exe`（427,730,190 bytes，SHA-256 `8661DEC4DD5F65E056E55BDA01FD4AAA27893FBA2E7F85559014D4BE3EB01E4B`）：Windows 10/11 x64 便携单文件，含完整字幕模型与系统本地/Edge TTS；打包版 Electron 探针通过（含 `TVUrlSafety` 与脱敏诊断按钮检查）。
 - `TV-Atlas-1.9.0-linux-x64.AppImage`（145,384,042 bytes，SHA-256 `AD9CD9FFB4E3665F18C8EC9730C0C5DE2C0AEB71907B6292F28936CFFA2C6EA7`）：Linux x64 AppImage，不含字幕模型；asar 核验 817 文件、版本 1.9.0、含 `network-guard.js` 与 `renderer/url-safety.js`、无模型。
@@ -162,7 +162,7 @@ Windows 下实时字幕默认启用内置本地模型（SenseVoice / Whisper）�
 
 > 1.8.0 起 Linux / macOS 包较 1.7.2 增加约 12–17MB，主要来自 `sharp@0.35.6` 平台原生 `libvips` 依赖（安全升级所需）；1.9.0 包体积与 1.8.0 基本持平（Windows +4.9KB、Linux +4.1KB、macOS +5.1KB）。是否裁剪留待后续评估。
 
-上一发布版本 1.5.0 发布包（未签名，四平台，GitHub Release [`v1.5.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.5.0)）：
+历史发布版本 1.5.0 发布包（未签名，四平台，GitHub Release [`v1.5.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.5.0)）：
 
 - `TV-Atlas-1.5.0-win-x64.exe`（427,085,990 bytes，SHA-256 `40F4F4D2B090908EEE18D08CE4641B7C6EEBCE70DDDF9AB752591004CCEE3F8A`）：Windows 10/11 x64 便携单文件，含完整字幕模型、台标代理缓存、外置 ASR 连接测试、TV/Radio、主题与一键升级。
 - `TV-Atlas-1.5.0-linux-x64.AppImage`（128,368,685 bytes，SHA-256 `39D85426385E2D46F8DFF54B95E1EC08B2F2E3DDB2BF8CF79071E62875102A1E`）：Linux x64 AppImage，不含字幕模型（较 1.4.1 瘦身约 66%），headless 探针通过。

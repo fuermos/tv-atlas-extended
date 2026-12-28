@@ -1,8 +1,8 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-27（1.9.0 四平台候选包已构建并完成验证，尚未提交/推送/发布 GitHub Release，等待验收）
+最后更新：2026-12-28（1.9.0 已发布 GitHub Release，四平台资产已上传并完成摘要核验）
 
-### 当前版本：1.9.0（本地候选，未发布）
+### 当前版本：1.9.0（已发布 GitHub Release）
 - 背景：按 2026-12-27「TV Atlas 每日上游与同类项目巡检」日报 P1 建议，用户回复「按你的建议更新」后实施「URL 凭据脱敏 + 按主机限流/429·503 退避 + DNS pinning 收尾」，并补测试与打包验证。
 - 本轮变更（源码见 `docs/wiki/releases/v1.9.0.md`）：
   - **URL 凭据脱敏**：新增共享模块 `renderer/url-safety.js`（`redactUrl`/`redactText`，最长 320 字符；清空 userinfo、query 替换 `?…`、去 hash；解析失败正则兜底）。自定义源状态/错误/最终地址/导入标签、EPG 状态与错误、拨测结果、`__tvAtlas.customState()`、诊断 JSON 全部脱敏；`main.js` 调试 console 日志接入 `redactText`；可编辑输入框与持久化 `epgUrl`/频道地址保留原值。自定义源弹窗新增「复制脱敏诊断信息」按钮与提示行（版本、平台、EPG 脱敏状态、前 5 个自定义频道、健康度统计）。
@@ -14,7 +14,7 @@
   - `TV-Atlas-1.9.0-linux-x64.AppImage` 145,384,042 bytes，SHA-256 `AD9CD9FFB4E3665F18C8EC9730C0C5DE2C0AEB71907B6292F28936CFFA2C6EA7`
   - `TV-Atlas-1.9.0-mac-x64.zip` 139,915,181 bytes，SHA-256 `BFA65933DD9E72DC9FA246E10F9D7B72DACF46690ECAE69D0EC065BDC5DA161B`
   - `TV-Atlas-1.9.0-mac-arm64.zip` 135,764,345 bytes，SHA-256 `D1EC6EC90FFAFC1079A993AEA82873E3013A2A6998E9D932EBF111CFE88FC8AC`
-- 发布：**尚未提交 git、未推送 GitHub、未创建 Release**；Windows 包在本地 `release-1.9.0/` 与 `dist/`；Linux/macOS 三包已从远端 `192.168.0.50:/tmp/tv120-build/proj-1.9.0/dist/` 下载回本地并通过 `Get-FileHash`/远端 `sha256sum` 双端复核一致。
+- 发布：GitHub Release `v1.9.0` 已发布（release id `500203128`，tag 指向提交 `9cd186fe3ea609593ef1eeedfd8e33d8578619e7`，发布时间 `2026-12-28T01:16:45Z`）；四平台资产均 `state=uploaded` 且 API digest 与本地 SHA-256 一致：Windows asset id `955437263`、Linux `955443259`、macOS x64 `955445786`、macOS arm64 `955448104`；旧 release 与本地旧产物全部保留。发布页：<https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.9.0>。
 - 验证：`npm run lint:syntax` 通过；Windows Node 22 `npm test` **122 pass / 0 fail**；`npm audit --omit=dev` **0 vulnerabilities**；Linux Docker `node:22-slim`（全新 `proj-1.9.0`，`npm ci --ignore-scripts`）`npm test` **121 pass / 0 fail / 1 skipped**，AppImage 与 macOS zip 构建成功；`tools/electron-smoke.js` 源码与 `SMOKE_EXE=dist\win-unpacked\TV Atlas.exe` 均 `ok:true`、`failures:[]`、`exceptions:[]`（新增 `copyDiagBtn=true`、`urlSafetyModule=object`、`urlSafetyApi=function`）；UI 探针 `probe-1.9.0-ui.js` `ok:true`、`leak:false`（状态行 `https://example.com/list.m3u?…`，customState 频道/台标 `?…`，诊断 JSON 无 `secret`/`user:pass`；截图 `verify-1.9.0-custom-source.png`）；Linux/macOS 三份 `app.asar` 均 **817 文件**、版本 1.9.0、含 `network-guard.js` 与 `renderer/url-safety.js`、无字幕模型/无 electron-smoke；macOS 两 zip `unzip -tq` 无错误且 `Info.plist=1.9.0`。
 - 构建环境：复用远端既有 `node:22-slim` 镜像（未删除旧镜像、未新增悬空镜像、未执行全局 prune）；`/tmp/tv120-build/proj-1.9.0`、v1.9 源码包/脚本、v1.8 旧目录与既有 `gitea`/`pgvector` 悬空镜像保留，清理需用户确认。
 - 未做/限制/TODO：Linux/macOS 按需字幕模型下载/删除 UI 与真机采集验收；TTS 流式首包与自动化延迟基准；2×2 多画面；字幕显示模式/样式实时预览；CI 打包产物冒烟；Windows/macOS 签名与公证；Linux/macOS 体积裁剪（sharp libvips）；远端构建目录/脚本与旧镜像清理待用户确认。
