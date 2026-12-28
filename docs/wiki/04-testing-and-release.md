@@ -446,4 +446,5 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
   - `TV-Atlas-1.10.0-linux-x64.AppImage` 145,392,293 bytes `4FA4E063474A288CD38D5356E5EECB5E64E153A83E2B95A252136C64D4C398BB`
   - `TV-Atlas-1.10.0-mac-x64.zip` 139,922,109 bytes `5D206DA0AF06B99C332FB77463A7B6B8EACC204C9DA375942649EB70AB8651C5`
   - `TV-Atlas-1.10.0-mac-arm64.zip` 135,771,273 bytes `1B745B9FFEDA2A4666F1844D16D2A71AE9D3BD14854FFEB5F746453B5A3E07B3`
-- 发布：源码与文档已提交并推送 GitHub `main`（`2246581`，随后文档状态更新相邻提交），尚未创建 tag / Release；后续如需发布按 §4 流程打 tag 并上传四平台资产。
+- GitHub Actions 首跑：push `2246581` 触发 CI run `52206379784`，全部 5 个 job success（Dependency audit、Ubuntu/Windows/macOS Test、Windows Package + asar smoke）。
+- 发布：源码与文档已提交并推送 GitHub `main`（`2246581`，随后文档状态更新 `2dabfa6`），尚未创建 tag / Release；后续如需发布按 §4 流程打 tag 并上传四平台资产。
