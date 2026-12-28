@@ -436,7 +436,7 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 - 发布：GitHub Release `v1.9.0` 已发布（release id `500203128`，tag 指向提交 `9cd186fe3ea609593ef1eeedfd8e33d8578619e7`，发布时间 `2026-12-28T01:16:45Z`）；四平台资产均 `state=uploaded` 且 API digest 与本地 SHA-256 一致：Windows asset id `955437263`、Linux `955443259`、macOS x64 `955445786`、macOS arm64 `955448104`；发布页 <https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.9.0>；旧 Release 与旧产物全部保留。
 - 限制：Linux/macOS 真实桌面音频采集、TTS 流式与延迟基准未在本轮真机验收；后续 TODO 见 HANDOFF。
 
-### 9.8 v1.10.0 验证与四平台候选包（2026-12-28，未提交/未发布）
+### 9.8 v1.10.0 验证与四平台候选包（2026-12-28，已推送 main，未发布）
 - 单测：Windows Node 22 `npm run lint:syntax` 通过，`npm test` **130 pass / 0 fail**（新增 `tests/v1100-features.test.js` 8 条；`tests/radio-core.test.js` 增补 mirrors 断言）；`npm audit --omit=dev --registry=https://registry.npmjs.org` 为 0 vulnerabilities。
 - Electron 探针：`tools/electron-smoke.js` 对源码与 `dist/win-unpacked/TV Atlas.exe`（`SMOKE_EXE`）均 `ok:true`、`failures:[]`、`exceptions:[]`，`asrDiagBtn=true`、`asrDiagApi=function`、`stationSourcesApi=function`、`regionalHealthApi=function`；`tools/verify-package.js` 通过（version 1.10.0、688 files、2,212,638 bytes、无模型）。
 - Linux Docker（复用既有 `node:22-slim` 镜像，`/tmp/tv120-build/proj-1.10.0`，`npm ci --ignore-scripts`）：`lint:syntax` 通过；`npm test` **129 pass / 0 fail / 1 skipped**；AppImage 与 macOS x64/arm64 zip 构建成功。首次 AppImage 因 GitHub 下载 `7zip-linux-x64.tar.gz` 超时停滞（0 字节），改用 `ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/` 后完成；未删旧镜像/目录，未全局 prune。
@@ -446,4 +446,4 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
   - `TV-Atlas-1.10.0-linux-x64.AppImage` 145,392,293 bytes `4FA4E063474A288CD38D5356E5EECB5E64E153A83E2B95A252136C64D4C398BB`
   - `TV-Atlas-1.10.0-mac-x64.zip` 139,922,109 bytes `5D206DA0AF06B99C332FB77463A7B6B8EACC204C9DA375942649EB70AB8651C5`
   - `TV-Atlas-1.10.0-mac-arm64.zip` 135,771,273 bytes `1B745B9FFEDA2A4666F1844D16D2A71AE9D3BD14854FFEB5F746453B5A3E07B3`
-- 发布：尚未提交 git / 推送 GitHub / 创建 Release；后续如需发布按 §4 流程推送提交、打 tag 并上传四平台资产。
+- 发布：源码与文档已提交并推送 GitHub `main`（`2246581`，随后文档状态更新相邻提交），尚未创建 tag / Release；后续如需发布按 §4 流程打 tag 并上传四平台资产。

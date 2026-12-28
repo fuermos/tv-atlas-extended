@@ -728,4 +728,4 @@
 - CI：三平台 test 矩阵运行 Electron 探针；新增 `package-windows` job（占位模型目录 → `electron-builder --win --dir --x64` → 无依赖 asar 校验 `tools/verify-package.js` → 打包版 smoke）；`tools/electron-smoke.js` 新增 4 项检查；新增 `tests/v1100-features.test.js` 8 条，`tests/radio-core.test.js` 增补 mirrors 断言；`package.json` 升至 1.10.0。
 - 验证：Windows `lint:syntax` 通过、`npm test` 130 pass / 0 fail、`npm audit --omit=dev` 0 漏洞；源码与打包版 smoke 均 `ok:true`；`verify-package.js` 通过（1.10.0、688 files、无模型）；Linux Docker `node:22-slim` 129 pass / 0 fail / 1 skipped，AppImage 与 macOS x64/arm64 zip 构建成功（首次 7zip 下载超时，改用 npmmirror 完成）；三份 asar 817 files、版本 1.10.0、无模型，macOS Info.plist=1.10.0 且 zip 完整。
 - 产物：`release-1.10.0/` 四平台候选包（Windows 427,737,189B `1A533EA6…DCB69B4C`；Linux 145,392,293B `4FA4E063…D4C398BB`；macOS x64 139,922,109B `5D206DA0…8651C5`；macOS arm64 135,771,273B `1B745B9F…5A3E07B3`），旧 `release-1.2.0`–`release-1.9.0` 全部保留。
-- 状态：本地候选，尚未提交 git、未推送、未发 GitHub Release；CI `package-windows` 未在 GitHub Actions 实跑；远端 `/tmp/tv120-build` 旧目录与 Docker 镜像清理待用户确认。
+- 状态：已提交并推送 GitHub `main`（源码提交 `2246581`），尚未发 GitHub Release；CI `package-windows` 正在 GitHub Actions 首跑验证；远端 `/tmp/tv120-build` 旧目录与 Docker 镜像清理待用户确认。

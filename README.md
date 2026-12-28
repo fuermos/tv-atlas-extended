@@ -6,7 +6,7 @@
 
 ## 功能特性
 
-- **外置 ASR 诊断、台标代理缓存治理、多线路回退与 Regional 标记（1.10.0 本地候选）**
+- **外置 ASR 诊断、台标代理缓存治理、多线路回退与 Regional 标记（1.10.0 已合并 main，待发布 Release）**
   - **外置 ASR 测试连接与诊断**：测试连接支持超时设置（100–60000ms，默认 12s），返回并展示耗时、HTTP 状态、模型、请求/响应字节数、空转写提示与错误分类（`config/auth/endpoint/payload/rate_limit/server/http/timeout/network/response`），每类附带中文排查提示；错误与 endpoint 自动脱敏，不再泄露 API Key/凭据。字幕设置新增「复制 ASR 诊断」按钮，复制 JSON 诊断（不含 API Key 与原始带凭据 URL）。
   - **台标统一走代理缓存**：`artworkSrc` 强制经 `artwork?url=...` 代理，Web bridge 补齐 `window.tvAtlas.artworkUrl`；无代理接口时直接返回空（fail-closed，不再直连外链）。列表行与播放器台标均走缓存，加载失败自动隐藏容器。`artwork-proxy.js` 新增 64MB / 500 条 LRU 上限、`cacheStats()`/`pruneCache()` 与同 URL single-flight，失败仍回退 stale cache。
   - **全 URL 入口安全校验**：目录（Famelack/Radio Browser）、自定义 M3U、持久化状态统一拒绝带用户名密码、非 http(s)、含空白/控制符/反斜杠或超 2048 字符的流/台标/主页地址；外置 ASR 端点仍允许 localhost/局域网以兼容本地服务。
@@ -155,7 +155,7 @@ npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux
 
 Windows 下实时字幕默认启用内置本地模型（SenseVoice / Whisper）与系统回环采集；**1.5.0 起字幕模型仅随 Windows 包打包**（`build.win.extraResources`），Linux / macOS 包不包含 `sensevoice` / `whisper` / `smart-turn` 模型，无需执行 `npm run model:fetch` 即可构建。**1.6.0 起 Linux / macOS 支持实验性实时字幕**：需在字幕设置勾选「实验性：允许 Linux/macOS 采集系统音频」并配置外置 ASR 地址（Linux 需要 PulseAudio / PipeWire loopback；macOS 13+ 需要屏幕录制权限）；默认关闭、仅外置 ASR，Web 版不启用实时字幕（1.3.0 起 TV/Radio 双源、字幕/翻译双开关、多主题自定义配色在所有桌面平台可用）。
 
-当前源码版本为 1.10.0（**本地候选，尚未提交 git / 发布 GitHub Release**；按 2026-12-28 巡检日报落地外置 ASR 诊断、台标代理缓存治理、多线路回退、Regional 标记与 CI 打包校验，详见 [releases/v1.10.0.md](docs/wiki/releases/v1.10.0.md)）。`release-1.10.0/` 候选包（未签名，四平台，旧 `release-1.2.0`–`release-1.9.0` 全部保留）：
+当前源码版本为 1.10.0（**已提交并推送 GitHub `main`，尚未发布 GitHub Release**；按 2026-12-28 巡检日报落地外置 ASR 诊断、台标代理缓存治理、多线路回退、Regional 标记与 CI 打包校验，详见 [releases/v1.10.0.md](docs/wiki/releases/v1.10.0.md)）。`release-1.10.0/` 候选包（未签名，四平台，旧 `release-1.2.0`–`release-1.9.0` 全部保留）：
 
 - `TV-Atlas-1.10.0-win-x64.exe`（427,737,189 bytes，SHA-256 `1A533EA6E235119320874A1B6B73E209AF8CFEE14EC94E3E7BC0F4F3DCB69B4C`）：Windows 10/11 x64 便携单文件，含完整字幕模型；`verify-package.js` 通过（版本 1.10.0，688 files，无模型）；打包版探针通过（含 ASR 诊断、多线路与 Regional API 检查）。
 - `TV-Atlas-1.10.0-linux-x64.AppImage`（145,392,293 bytes，SHA-256 `4FA4E063474A288CD38D5356E5EECB5E64E153A83E2B95A252136C64D4C398BB`）：Linux x64 AppImage，不含字幕模型；asar 核验 817 files、版本 1.10.0、无模型。

@@ -34,7 +34,7 @@
 | [releases/v1.7.2.md](releases/v1.7.2.md) | 1.7.2：修复 Whisper 日语误判为中文导致原始语言字幕消失与翻译被跳过（SenseVoice 交叉纠正、低置信不锁语种） |
 | [releases/v1.8.0.md](releases/v1.8.0.md) | 1.8.0：P0 安全加固（流式限长、SSRF 保留段/IPv6、XMLTV DTD 拒绝、安全头、sharp/tar 漏洞归零）、源健康度阶梯冷却、EPG 状态机与自动刷新、ASR/TTS 看门狗、双细节地图、界面字号与可访问性、Electron 探针与 audit CI（本地候选） |
 | [releases/v1.9.0.md](releases/v1.9.0.md) | 1.9.0：URL 凭据脱敏（`url-safety.js`、复制脱敏诊断信息）、按主机限流与 429/503 退避（`network-guard.js`）、DNS pinning 收尾、6 条新单测、Electron 探针扩展（已发布 GitHub Release） |
-| [releases/v1.10.0.md](releases/v1.10.0.md) | 1.10.0（本地候选）：外置 ASR 测试连接/诊断与复制诊断、台标统一代理缓存与 64MB/500 条 LRU+single-flight、全 URL 入口安全校验、同频道多线路合并与播放自动回退、Regional 403/451 识别与健康度标记、CI 三平台探针与 `package-windows` 打包校验、`tests/v1100-features.test.js` 8 条 |
+| [releases/v1.10.0.md](releases/v1.10.0.md) | 1.10.0（已合并 main，待发布 Release）：外置 ASR 测试连接/诊断与复制诊断、台标统一代理缓存与 64MB/500 条 LRU+single-flight、全 URL 入口安全校验、同频道多线路合并与播放自动回退、Regional 403/451 识别与健康度标记、CI 三平台探针与 `package-windows` 打包校验、`tests/v1100-features.test.js` 8 条 |
 
 ## 项目定位与许可
 
@@ -45,7 +45,7 @@
 
 ## 当前状态（2026-12-28）
 
-- 当前源码候选：**1.10.0**（本地候选，尚未提交/推送/发布）：外置 ASR 测试连接与诊断增强（错误分类、超时、脱敏诊断 JSON 复制）、台标统一走代理缓存与 64MB/500 条 LRU+single-flight、全 URL 入口安全校验、同频道多线路 `mirrors` 与播放自动回退、Regional（403/451）识别与健康度持久化、CI 三平台 Electron 探针与 `package-windows` 打包校验。验证：Windows `npm test` 130 pass / 0 fail、`lint:syntax` 通过、`npm audit --omit=dev` 0 漏洞；Windows 源码/打包版 smoke 与 `verify-package.js` 通过；Linux Docker 129 pass / 0 fail / 1 skipped，四平台候选包在 `release-1.10.0/`（Windows 427,737,189 / Linux 145,392,293 / macOS x64 139,922,109 / macOS arm64 135,771,273 bytes），Linux/macOS asar 817 files、版本 1.10.0、无字幕模型。详见 [releases/v1.10.0.md](releases/v1.10.0.md)。
+- 当前源码候选：**1.10.0**（已合并并推送 `main`，尚未发布 GitHub Release）：外置 ASR 测试连接与诊断增强（错误分类、超时、脱敏诊断 JSON 复制）、台标统一走代理缓存与 64MB/500 条 LRU+single-flight、全 URL 入口安全校验、同频道多线路 `mirrors` 与播放自动回退、Regional（403/451）识别与健康度持久化、CI 三平台 Electron 探针与 `package-windows` 打包校验。验证：Windows `npm test` 130 pass / 0 fail、`lint:syntax` 通过、`npm audit --omit=dev` 0 漏洞；Windows 源码/打包版 smoke 与 `verify-package.js` 通过；Linux Docker 129 pass / 0 fail / 1 skipped，四平台候选包在 `release-1.10.0/`（Windows 427,737,189 / Linux 145,392,293 / macOS x64 139,922,109 / macOS arm64 135,771,273 bytes），Linux/macOS asar 817 files、版本 1.10.0、无字幕模型。详见 [releases/v1.10.0.md](releases/v1.10.0.md)。
 - 最新已发布版本：**1.9.0**（2026-12-28，GitHub Release [`v1.9.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.9.0)，release id `500203128`，tag 指向提交 `9cd186f`）：按巡检日报 P1 建议落地 URL 凭据脱敏、按主机限流与 429/503 退避、DNS pinning 收尾。验证：Windows 122 pass / 0 fail；Linux Docker 121 pass / 0 fail / 1 skipped；Windows 源码/打包版 Electron 探针与 UI 探针通过（`leak=false`）；Linux/macOS asar 817 文件、版本 1.9.0、含新模块、无字幕模型，macOS Info.plist=1.9.0 且 zip 完整；四平台资产已上传且 API digest 与本地一致。详见 [releases/v1.9.0.md](releases/v1.9.0.md)。
 - 历史本地候选（已纳入 v1.9.0 发布）：**1.8.0**（P0 安全加固、源健康度阶梯冷却、EPG 自动刷新、ASR/TTS 看门狗、双细节地图、界面字号/可访问性与 CI Electron 探针）；**1.7.2** 修复 Whisper 误判导致原文丢失；**1.6.0–1.7.1** 见各自 release 文档与 [HANDOFF.md](../../HANDOFF.md)。
 - 上一独立发布版本：**1.5.0**（GitHub Release [`v1.5.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.5.0)）：台标代理缓存、Linux/macOS 瘦身（不含字幕模型）、外置 ASR 连接测试。
