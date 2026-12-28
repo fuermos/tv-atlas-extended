@@ -448,3 +448,18 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
   - `TV-Atlas-1.10.0-mac-arm64.zip` 135,771,273 bytes `1B745B9FFEDA2A4666F1844D16D2A71AE9D3BD14854FFEB5F746453B5A3E07B3`
 - GitHub Actions 首跑：push `2246581` 触发 CI run `52206379784`，全部 5 个 job success（Dependency audit、Ubuntu/Windows/macOS Test、Windows Package + asar smoke）。
 - 发布：源码与文档已提交并推送 GitHub `main`（`2246581`，随后文档状态更新 `2dabfa6`），尚未创建 tag / Release；后续如需发布按 §4 流程打 tag 并上传四平台资产。
+
+### 9.9 v1.11.0 字幕样式与实时预览验证及四平台发布（2026-12-28）
+- 功能：字幕设置新增内置字幕字号（12–32px）、背景不透明度（0–90%）、描边（0–4px，0.5 步进）、最多行数（1–3 行）、实时预览与恢复默认；`subtitle.js` 配置清洗与旧配置回退；新增 UMD 共享模块 `renderer/subtitle-style.js`；`renderer/app.js` 回填/预览/保存/事件应用；`renderer/styles.css` 内置字幕与 expanded 样式变量；`main.js`/`renderer/overlay.html`/`renderer/overlay.js` 悬浮窗同步描边与行数。
+- 单测：Windows Node 22 `npm run lint:syntax` 通过，`npm test` **136 pass / 0 fail**（新增 `tests/v1110-features.test.js` 6 条）；`npm audit --omit=dev --registry=https://registry.npmjs.org` 为 0 vulnerabilities。
+- Electron 探针：`tools/electron-smoke.js` 对源码与 `dist/win-unpacked/TV Atlas.exe`（`SMOKE_EXE`）均 `ok:true`、`failures:[]`、`exceptions:[]`，新增 `subtitleStyleModule=object`、`subtitleStyleApi=function`、`subtitleStylePreview=true`、`subtitleStyleControls=true`；`tools/verify-package.js` 通过（version 1.11.0、689 files、2,230,030 bytes、无模型）。
+- UI 探针（`probe-1.11.0-ui.js`，CDP + 临时 profile）：初次打开值 15/0/0/2；调 24px/40%/2px/3 行后预览 `computedFont=24px`、`computedBodyBg=rgba(0, 0, 0, 0.4)`、`computedStroke=2px`、`computedClamp=3`；切悬浮窗 + 30px + 70% + 取消原文后 `overlayClass=true`、背景 `rgba(8, 10, 16, 0.55)`、原文隐藏；重置回 15/0/0/2；保存 20px/30%/1.5px/3 行后关闭重开回填正确、`#subtitleOverlay` 实时变量 `20px/0.3/1.5px/3/184px`；`ok:true`、`exceptions:[]`；截图 `verify-1.11.0-subtitle-style.png` 目视确认布局与预览正常、选项文案不截断。
+- Linux Docker（复用既有 `node:22-slim` 镜像，`/tmp/tv120-build/proj-1.11.0`，`npm ci --ignore-scripts`）：`lint:syntax` 通过；`npm test` **135 pass / 0 fail / 1 skipped**；AppImage 与 macOS x64/arm64 zip 构建成功；使用 `ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/`；未删旧镜像/目录，未全局 prune。
+- Linux/macOS 产物核验：三份 `app.asar` 均 **818 files**、内嵌版本 `1.11.0`，含 `network-guard.js`、`renderer/url-safety.js`、`renderer/source-health.js`、`renderer/tv-utils.js`、`renderer/web-bridge.js`、`renderer/subtitle-style.js`、`renderer/assets/countries-world.json`，`modelEntries=0`、无 `tools/electron-smoke.js`；macOS 两 zip `unzip -tq` 无错误、`Info.plist=1.11.0`；本地下载后 SHA-256 与远端 `sha256sum` 一致。
+- 四平台产物（`release-1.11.0/`，旧 `release-1.2.0`–`release-1.10.0` 保留）：
+  - `TV-Atlas-1.11.0-win-x64.exe` 427,740,514 bytes `9C266073B1C76D41233B448D27DABECD975251C0B8FB8185DD48F26BE3C11B1E`
+  - `TV-Atlas-1.11.0-linux-x64.AppImage` 145,396,317 bytes `85F4CF3A53C98CEACA3DFE1AE647A461B89A0F67256173E3F4B0AFD786F1639E`
+  - `TV-Atlas-1.11.0-mac-x64.zip` 139,925,429 bytes `9F50D4E575FCB1A0E8FFB3AE39941A89A65F5EC75D0A1B473EE3A0CBDB15BFCA`
+  - `TV-Atlas-1.11.0-mac-arm64.zip` 135,774,593 bytes `B1F95CA2B443555678AFE0D82B1AE65BD24E685BE50D1416A24A4AEB3EA0579C`
+- 发布：GitHub Release `v1.11.0` 已发布（release id `500254240`，tag 指向提交 `c3138f9fba866f46f85bfa75d51f000cb34358da`，发布时间 `2026-12-28T02:23:51Z`）；四平台资产均 `state=uploaded` 且 API digest 与本地 SHA-256 一致：Windows asset id `955717390`、Linux `955727222`、macOS x64 `955730405`、macOS arm64 `955733100`；发布页 <https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.11.0>；旧 Release 与旧产物全部保留。
+- 限制：Linux/macOS 实时字幕仍为实验性外置 ASR；真实桌面音频采集、按需字幕模型下载/删除、TTS 流式首包与延迟基准未在本轮真机验收；后续 TODO 见 HANDOFF。

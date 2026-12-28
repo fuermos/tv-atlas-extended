@@ -6,7 +6,11 @@
 
 ## 功能特性
 
-- **外置 ASR 诊断、台标代理缓存治理、多线路回退与 Regional 标记（1.10.0 已合并 main，待发布 Release）**
+- **字幕样式设置与实时预览（1.11.0 已发布）**
+  - **实时样式调节**：字幕设置弹窗新增内置字幕字号（12–32px）、背景不透明度（0–90%）、描边宽度（0–4px，0.5 步进）、最多显示行数（1–3 行），提供复用真实字幕样式的实时预览框与「恢复默认样式」；保存后内置字幕与悬浮字幕窗同步生效，设置弹窗与 `#subtitleOverlay` 实时预览/应用样式变量。
+  - **配置与兼容**：`subtitle.js` 新增 `inlineFontSize/subtitleBackgroundOpacity/subtitleOutline/subtitleMaxLines` 默认值与清洗（旧配置回退默认）；新增共享 UMD 模块 `renderer/subtitle-style.js`（样式归一化、CSS 变量、inline/overlay 预览模型）；`main.js`/悬浮窗同步描边与行数。
+  - **测试与验证**：新增 `tests/v1110-features.test.js` 6 条，Windows 136 pass / 0 fail、Linux Docker 135 pass / 0 fail / 1 skipped；Electron 源码/打包版探针与 UI 探针（实时预览、悬浮窗模式、恢复默认、保存回填）通过；四平台包在 `release-1.11.0/`。
+- **外置 ASR 诊断、台标代理缓存治理、多线路回退与 Regional 标记（1.10.0，已包含在 1.11.0 中）**
   - **外置 ASR 测试连接与诊断**：测试连接支持超时设置（100–60000ms，默认 12s），返回并展示耗时、HTTP 状态、模型、请求/响应字节数、空转写提示与错误分类（`config/auth/endpoint/payload/rate_limit/server/http/timeout/network/response`），每类附带中文排查提示；错误与 endpoint 自动脱敏，不再泄露 API Key/凭据。字幕设置新增「复制 ASR 诊断」按钮，复制 JSON 诊断（不含 API Key 与原始带凭据 URL）。
   - **台标统一走代理缓存**：`artworkSrc` 强制经 `artwork?url=...` 代理，Web bridge 补齐 `window.tvAtlas.artworkUrl`；无代理接口时直接返回空（fail-closed，不再直连外链）。列表行与播放器台标均走缓存，加载失败自动隐藏容器。`artwork-proxy.js` 新增 64MB / 500 条 LRU 上限、`cacheStats()`/`pruneCache()` 与同 URL single-flight，失败仍回退 stale cache。
   - **全 URL 入口安全校验**：目录（Famelack/Radio Browser）、自定义 M3U、持久化状态统一拒绝带用户名密码、非 http(s)、含空白/控制符/反斜杠或超 2048 字符的流/台标/主页地址；外置 ASR 端点仍允许 localhost/局域网以兼容本地服务。
@@ -155,13 +159,19 @@ npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux
 
 Windows 下实时字幕默认启用内置本地模型（SenseVoice / Whisper）与系统回环采集；**1.5.0 起字幕模型仅随 Windows 包打包**（`build.win.extraResources`），Linux / macOS 包不包含 `sensevoice` / `whisper` / `smart-turn` 模型，无需执行 `npm run model:fetch` 即可构建。**1.6.0 起 Linux / macOS 支持实验性实时字幕**：需在字幕设置勾选「实验性：允许 Linux/macOS 采集系统音频」并配置外置 ASR 地址（Linux 需要 PulseAudio / PipeWire loopback；macOS 13+ 需要屏幕录制权限）；默认关闭、仅外置 ASR，Web 版不启用实时字幕（1.3.0 起 TV/Radio 双源、字幕/翻译双开关、多主题自定义配色在所有桌面平台可用）。
 
-当前源码版本为 1.10.0（**已提交并推送 GitHub `main`，尚未发布 GitHub Release**；按 2026-12-28 巡检日报落地外置 ASR 诊断、台标代理缓存治理、多线路回退、Regional 标记与 CI 打包校验，详见 [releases/v1.10.0.md](docs/wiki/releases/v1.10.0.md)）。`release-1.10.0/` 候选包（未签名，四平台，旧 `release-1.2.0`–`release-1.9.0` 全部保留）：
+当前源码版本为 1.11.0（**已发布 GitHub Release [`v1.11.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.11.0)**；按上一轮迭代主线落地字幕样式设置与实时预览，并累积包含 v1.10.0 的外置 ASR 诊断、台标代理缓存治理、多线路回退、Regional 标记与 CI 打包校验，详见 [releases/v1.11.0.md](docs/wiki/releases/v1.11.0.md)）。`release-1.11.0/` 发布包（未签名，四平台，旧 `release-1.2.0`–`release-1.10.0` 全部保留）：
 
-- `TV-Atlas-1.10.0-win-x64.exe`（427,737,189 bytes，SHA-256 `1A533EA6E235119320874A1B6B73E209AF8CFEE14EC94E3E7BC0F4F3DCB69B4C`）：Windows 10/11 x64 便携单文件，含完整字幕模型；`verify-package.js` 通过（版本 1.10.0，688 files，无模型）；打包版探针通过（含 ASR 诊断、多线路与 Regional API 检查）。
-- `TV-Atlas-1.10.0-linux-x64.AppImage`（145,392,293 bytes，SHA-256 `4FA4E063474A288CD38D5356E5EECB5E64E153A83E2B95A252136C64D4C398BB`）：Linux x64 AppImage，不含字幕模型；asar 核验 817 files、版本 1.10.0、无模型。
-- `TV-Atlas-1.10.0-mac-x64.zip`（139,922,109 bytes，SHA-256 `5D206DA0AF06B99C332FB77463A7B6B8EACC204C9DA375942649EB70AB8651C5`）、`TV-Atlas-1.10.0-mac-arm64.zip`（135,771,273 bytes，SHA-256 `1B745B9FFEDA2A4666F1844D16D2A71AE9D3BD14854FFEB5F746453B5A3E07B3`）：macOS Intel / Apple Silicon zip，不含字幕模型，`unzip -tq` 无错误、`Info.plist` 版本 1.10.0。
+- `TV-Atlas-1.11.0-win-x64.exe`（427,740,514 bytes，SHA-256 `9C266073B1C76D41233B448D27DABECD975251C0B8FB8185DD48F26BE3C11B1E`）：Windows 10/11 x64 便携单文件，含完整字幕模型；`verify-package.js` 通过（版本 1.11.0，689 files，无模型）；打包版探针通过（含字幕样式模块/预览/控件检查）。
+- `TV-Atlas-1.11.0-linux-x64.AppImage`（145,396,317 bytes，SHA-256 `85F4CF3A53C98CEACA3DFE1AE647A461B89A0F67256173E3F4B0AFD786F1639E`）：Linux x64 AppImage，不含字幕模型；asar 核验 818 files、版本 1.11.0、含 `renderer/subtitle-style.js`、无模型。
+- `TV-Atlas-1.11.0-mac-x64.zip`（139,925,429 bytes，SHA-256 `9F50D4E575FCB1A0E8FFB3AE39941A89A65F5EC75D0A1B473EE3A0CBDB15BFCA`）、`TV-Atlas-1.11.0-mac-arm64.zip`（135,774,593 bytes，SHA-256 `B1F95CA2B443555678AFE0D82B1AE65BD24E685BE50D1416A24A4AEB3EA0579C`）：macOS Intel / Apple Silicon zip，不含字幕模型，`unzip -tq` 无错误、`Info.plist` 版本 1.11.0。
 
-最新已发布版本为 1.9.0（**已发布 GitHub Release [`v1.9.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.9.0)**；按 2026-12-27 巡检日报落地 URL 凭据脱敏、按主机限流与 429/503 退避、DNS pinning 收尾，详见 [releases/v1.9.0.md](docs/wiki/releases/v1.9.0.md)）。`release-1.9.0/` 发布包（未签名，四平台，旧 `release-1.2.0`–`release-1.8.0` 全部保留）：
+上一候选 1.10.0（未单独发布，已包含在 1.11.0 中）四平台包保留在 `release-1.10.0/`：
+
+- `TV-Atlas-1.10.0-win-x64.exe`（427,737,189 bytes，SHA-256 `1A533EA6E235119320874A1B6B73E209AF8CFEE14EC94E3E7BC0F4F3DCB69B4C`）
+- `TV-Atlas-1.10.0-linux-x64.AppImage`（145,392,293 bytes，SHA-256 `4FA4E063474A288CD38D5356E5EECB5E64E153A83E2B95A252136C64D4C398BB`）
+- `TV-Atlas-1.10.0-mac-x64.zip`（139,922,109 bytes，SHA-256 `5D206DA0AF06B99C332FB77463A7B6B8EACC204C9DA375942649EB70AB8651C5`）、`TV-Atlas-1.10.0-mac-arm64.zip`（135,771,273 bytes，SHA-256 `1B745B9FFEDA2A4666F1844D16D2A71AE9D3BD14854FFEB5F746453B5A3E07B3`）
+
+上一已发布版本为 1.9.0（**GitHub Release [`v1.9.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.9.0)**；按 2026-12-27 巡检日报落地 URL 凭据脱敏、按主机限流与 429/503 退避、DNS pinning 收尾，详见 [releases/v1.9.0.md](docs/wiki/releases/v1.9.0.md)）。`release-1.9.0/` 发布包（未签名，四平台，旧 `release-1.2.0`–`release-1.8.0` 全部保留）：
 
 - `TV-Atlas-1.9.0-win-x64.exe`（427,730,190 bytes，SHA-256 `8661DEC4DD5F65E056E55BDA01FD4AAA27893FBA2E7F85559014D4BE3EB01E4B`）：Windows 10/11 x64 便携单文件，含完整字幕模型与系统本地/Edge TTS；打包版 Electron 探针通过（含 `TVUrlSafety` 与脱敏诊断按钮检查）。
 - `TV-Atlas-1.9.0-linux-x64.AppImage`（145,384,042 bytes，SHA-256 `AD9CD9FFB4E3665F18C8EC9730C0C5DE2C0AEB71907B6292F28936CFFA2C6EA7`）：Linux x64 AppImage，不含字幕模型；asar 核验 817 文件、版本 1.9.0、含 `network-guard.js` 与 `renderer/url-safety.js`、无模型。

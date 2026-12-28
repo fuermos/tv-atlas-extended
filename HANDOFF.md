@@ -1,8 +1,25 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-28（1.9.0 已发布 GitHub Release；1.10.0 候选代码、测试、四平台候选包与文档已完成并推送 GitHub `main`，待发布 Release）
+最后更新：2026-12-28（1.11.0 已发布 GitHub Release；包含 1.10.0 外置 ASR 诊断、台标代理缓存治理、多线路回退、Regional 与 CI 打包校验，以及 1.11.0 字幕样式设置与实时预览）
 
-### 当前候选版本：1.10.0（已合并并推送 main，未发布 GitHub Release）
+### 当前版本：1.11.0（已发布 GitHub Release）
+- 背景：延续 v1.10.0 后按 TODO「字幕显示模式/样式实时预览」完成体验迭代，并完成四平台构建、验证与正式发布；保留全部 1.7.x–1.10.0 功能。
+- 本轮变更（源码见 `docs/wiki/releases/v1.11.0.md`）：
+  - **字幕样式配置**：`subtitle.js` `DEFAULT_SUBTITLE_CONFIG` 新增 `inlineFontSize:15`、`subtitleBackgroundOpacity:0`、`subtitleOutline:0`、`subtitleMaxLines:2`；`sanitizeSubtitleConfig` 清洗（字号 12–32 取整、背景不透明度 0–0.9 两位小数、描边 0–4 半步进、行数 1–3 取整）并支持旧配置 fallback。
+  - **共享样式模块**：新增 `renderer/subtitle-style.js`（UMD：`DEFAULTS`/`normalize`/`inlineVars`/`overlayVars`/`previewModel`/`applyVars`）；内置字幕通过 `--sub-font-size`、`--sub-bg-opacity`、`--sub-outline`、`--sub-line-clamp`、`--sub-max-height` 应用样式，悬浮窗通过 `--overlay-outline`、`--overlay-line-clamp` 同步描边与行数。
+  - **设置弹窗**：`renderer/index.html` 新增 4 控件（内置字号 12–32、背景不透明度 0–90%、描边 0–4 步进 0.5、最多行数 1/2/3 行）、复用真实字幕样式的实时预览框、预览 meta 与「恢复默认样式」；`renderer/app.js` 完成回填/预览/保存/事件（`input`+`change`）/实时应用；`renderer/styles.css` 适配内置字幕、expanded 视图与预览框；`main.js` `overlayRenderConfig()` 增加 `outline`/`maxLines`，`renderer/overlay.html`/`renderer/overlay.js` 同步悬浮字幕窗。
+  - **测试与探针**：新增 `tests/v1110-features.test.js` 6 条；`tools/electron-smoke.js` 增加 `subtitleStyleModule/subtitleStyleApi/subtitleStylePreview/subtitleStyleControls` 检查；UI 探针 `probe-1.11.0-ui.js` 验证实时预览计算样式、悬浮窗模式、恢复默认、保存回填与实时变量；`lint:syntax` 增加 `renderer/subtitle-style.js`；`package.json` 升至 1.11.0。
+- 产物：`release-1.11.0/` 四平台发布包（旧 `release-1.2.0`–`release-1.10.0` 全部保留，不覆盖）：
+  - `TV-Atlas-1.11.0-win-x64.exe` 427,740,514 bytes，SHA-256 `9C266073B1C76D41233B448D27DABECD975251C0B8FB8185DD48F26BE3C11B1E`
+  - `TV-Atlas-1.11.0-linux-x64.AppImage` 145,396,317 bytes，SHA-256 `85F4CF3A53C98CEACA3DFE1AE647A461B89A0F67256173E3F4B0AFD786F1639E`
+  - `TV-Atlas-1.11.0-mac-x64.zip` 139,925,429 bytes，SHA-256 `9F50D4E575FCB1A0E8FFB3AE39941A89A65F5EC75D0A1B473EE3A0CBDB15BFCA`
+  - `TV-Atlas-1.11.0-mac-arm64.zip` 135,774,593 bytes，SHA-256 `B1F95CA2B443555678AFE0D82B1AE65BD24E685BE50D1416A24A4AEB3EA0579C`
+- 验证：`npm run lint:syntax` 通过；Windows Node 22 `npm test` **136 pass / 0 fail**；`npm audit --omit=dev --registry=https://registry.npmjs.org` **0 vulnerabilities**；源码与打包版（`dist\win-unpacked\TV Atlas.exe`）`tools/electron-smoke.js` 均 `ok:true`、`failures:[]`、`exceptions:[]`（`subtitleStyleModule=object`、`subtitleStyleApi=function`、`subtitleStylePreview=true`、`subtitleStyleControls=true`）；`tools/verify-package.js` `ok:true`（version 1.11.0、689 files、2,230,030 bytes、无模型）；UI 探针 `probe-1.11.0-ui.js` `ok:true`、`exceptions:[]`（初始 15/0/0/2；预览 24px/40%/2px/3 行计算样式；悬浮窗 30px/70%/隐藏原文；重置；保存 20px/30%/1.5px/3 行重开回填；`#subtitleOverlay` 实时变量 `20px/0.3/1.5px/3/184px`）；Linux Docker `node:22-slim`（`/tmp/tv120-build/proj-1.11.0`，`npm ci --ignore-scripts`）`npm test` **135 pass / 0 fail / 1 skipped**，AppImage 与 macOS 两 zip 构建成功；三份 `app.asar` 均 818 files、版本 1.11.0、含 `renderer/subtitle-style.js`、`modelEntries=0`、无 electron-smoke；macOS zip `unzip -tq` 无错误、Info.plist 1.11.0；四平台本地 SHA-256 与远端一致。
+- 发布：源码提交 `c3138f9fba866f46f85bfa75d51f000cb34358da` 已推送 `main`；GitHub Release `v1.11.0` 已发布（release id `500254240`，tag 指向上述提交，发布时间 `2026-12-28T02:23:51Z`，发布页 <https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.11.0>）；四平台资产均 `state=uploaded` 且 API digest 与本地 SHA-256 一致：Windows asset id `955717390`、Linux `955727222`、macOS x64 `955730405`、macOS arm64 `955733100`；旧 Release 与旧产物全部保留。
+- 构建环境：复用既有 `node:22-slim` 镜像（`ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/`）；未删除旧镜像/旧目录，未全局 prune；`/tmp/tv120-build/proj-1.11.0`、v1.11 源码包/脚本及旧 `proj-1.8.0`–`proj-1.10.0` 保留，清理待用户确认。
+- 未做/限制/TODO：Linux/macOS 按需字幕模型下载/删除与真机采集验收；外置 ASR 真实局域网服务验收；TTS 流式首包/延迟基准；2×2 多画面；Windows/macOS 签名/公证；Linux/macOS 体积（sharp libvips）裁剪；`renderer/app.js` 继续拆分；远端旧构建目录/Docker 镜像清理待用户确认。
+
+### 上一候选版本：1.10.0（未单独发布，已包含在 1.11.0 中）
 - 背景：按 2026-12-28 巡检日报推荐的 B/C 项实施——外置 ASR 测试连接/诊断增强、台标统一代理缓存与全 URL 入口安全、同频道多线路与 Regional 状态、CI 三平台探针与 Windows 打包校验；保留全部 1.7.x–1.9.0 功能。
 - 本轮变更（源码见 `docs/wiki/releases/v1.10.0.md`）：
   - **外置 ASR 诊断**：`subtitle.js` 模块级 `externalAsrEndpoint/validateExternalAsrEndpoint/classifyAsrHttpStatus/networkErrorDetail/makeAsrError`；`transcribeExternalPcm` 支持 `fetchImpl`/返回 `{text,language,meta}`；`testExternalAsr` 支持 100–60000ms 超时与结构化结果（errorKind: config/auth/endpoint/payload/rate_limit/server/http/timeout/network/response，hint、httpStatus、contentType、requestBytes/responseBytes、emptyTranscript、authConfigured，endpoint/错误脱敏）；字幕弹窗新增「复制 ASR 诊断」按钮与提示行；debug API 新增 `asrDiagnostics/copyAsrDiagnostics/lastAsrTest/stationSources/playbackSource`。
@@ -18,7 +35,7 @@
   - `TV-Atlas-1.10.0-mac-arm64.zip` 135,771,273 bytes，SHA-256 `1B745B9FFEDA2A4666F1844D16D2A71AE9D3BD14854FFEB5F746453B5A3E07B3`
 - 验证：`npm run lint:syntax` 通过；Windows Node 22 `npm test` **130 pass / 0 fail**；`npm audit --omit=dev --registry=https://registry.npmjs.org` **0 vulnerabilities**；源码与打包版（`dist\win-unpacked\TV Atlas.exe`）`tools/electron-smoke.js` 均 `ok:true`、`failures:[]`、`exceptions:[]`（`asrDiagBtn=true`、`asrDiagApi/stationSourcesApi/regionalHealthApi=function`）；`tools/verify-package.js` `ok:true`（version 1.10.0、688 files、无模型）；Linux Docker `node:22-slim`（`/tmp/tv120-build/proj-1.10.0`，`npm ci --ignore-scripts`）`npm test` **129 pass / 0 fail / 1 skipped**，AppImage 与 macOS 两 zip 构建成功；三份 `app.asar` 均 817 files、版本 1.10.0、含 `network-guard.js`/`renderer/url-safety.js`/`renderer/source-health.js`/`renderer/tv-utils.js`/`renderer/web-bridge.js`、`modelEntries=0`、无 electron-smoke；macOS zip `unzip -tq` 无错误、Info.plist 1.10.0；四平台本地 SHA-256 与远端一致。
 - 构建环境：复用既有 `node:22-slim` 镜像；远端首次 AppImage 因 GitHub 下载 `7zip-linux-x64.tar.gz` 超时停滞，使用 `ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/` 重跑完成；未删除旧镜像/旧目录，未全局 prune。`/tmp/tv120-build/proj-1.10.0`、v1.10 源码包/脚本及旧 `proj-1.8.0`、`proj-1.9.0` 保留，清理待用户确认。
-- 未做/限制/TODO：本候选已提交并推送 `main`（源码提交 `2246581`，文档状态更新 `2dabfa6`），尚未发 GitHub Release；CI `package-windows` 已在 GitHub Actions 首跑通过（run `52206379784`，5/5 jobs success：Dependency audit、三平台 Test、Windows Package + asar smoke）；外置 ASR 真实局域网服务与 Linux/macOS 真机采集验收；Linux/macOS 按需字幕模型下载/删除；TTS 流式首包/延迟基准；2×2 多画面；字幕显示模式/样式实时预览；签名/公证；Linux/macOS 体积裁剪；`renderer/app.js` 继续拆分；远端旧构建目录/Docker 镜像清理待用户确认。
+- 未做/限制/TODO：本候选后已包含在 v1.11.0 中并随 v1.11.0 发布；CI `package-windows` 已在 GitHub Actions 首跑通过（run `52206379784`，5/5 jobs success：Dependency audit、三平台 Test、Windows Package + asar smoke）；外置 ASR 真实局域网服务与 Linux/macOS 真机采集验收；Linux/macOS 按需字幕模型下载/删除；TTS 流式首包/延迟基准；2×2 多画面；字幕显示模式/样式实时预览（已在 1.11.0 完成）；签名/公证；Linux/macOS 体积裁剪；`renderer/app.js` 继续拆分；远端旧构建目录/Docker 镜像清理待用户确认。
 
 ### 上一发布版本：1.9.0（已发布 GitHub Release）
 - 背景：按 2026-12-27「TV Atlas 每日上游与同类项目巡检」日报 P1 建议，用户回复「按你的建议更新」后实施「URL 凭据脱敏 + 按主机限流/429·503 退避 + DNS pinning 收尾」，并补测试与打包验证。
