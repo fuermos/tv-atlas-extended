@@ -462,4 +462,5 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
   - `TV-Atlas-1.11.0-mac-x64.zip` 139,925,429 bytes `9F50D4E575FCB1A0E8FFB3AE39941A89A65F5EC75D0A1B473EE3A0CBDB15BFCA`
   - `TV-Atlas-1.11.0-mac-arm64.zip` 135,774,593 bytes `B1F95CA2B443555678AFE0D82B1AE65BD24E685BE50D1416A24A4AEB3EA0579C`
 - 发布：GitHub Release `v1.11.0` 已发布（release id `500254240`，tag 指向提交 `c3138f9fba866f46f85bfa75d51f000cb34358da`，发布时间 `2026-12-28T02:23:51Z`）；四平台资产均 `state=uploaded` 且 API digest 与本地 SHA-256 一致：Windows asset id `955717390`、Linux `955727222`、macOS x64 `955730405`、macOS arm64 `955733100`；发布页 <https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.11.0>；旧 Release 与旧产物全部保留。
+- GitHub Actions：CI run `52209106154`（head `c3138f9`）5/5 jobs success（Dependency audit、Ubuntu/Windows/macOS Test、Windows Package + asar smoke）。
 - 限制：Linux/macOS 实时字幕仍为实验性外置 ASR；真实桌面音频采集、按需字幕模型下载/删除、TTS 流式首包与延迟基准未在本轮真机验收；后续 TODO 见 HANDOFF。
