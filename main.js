@@ -14,6 +14,14 @@ const { spawn } = require('child_process')
 
 app.setName('TV Atlas')
 if (process.platform === 'win32') app.setAppUserModelId('org.tvatlas.win')
+if (process.platform === 'darwin') {
+  // macOS 13+ system-audio loopback for the experimental Linux/macOS
+  // subtitle capture path (same Chromium feature flags as DeLive).
+  app.commandLine.appendSwitch('enable-features', 'ScreenCaptureKitAudio,ScreenCaptureKitStreamPickerSonoma')
+}
+if (process.platform === 'linux') {
+  app.commandLine.appendSwitch('enable-features', 'PulseaudioLoopbackForScreenShare')
+}
 
 const { createCore, VERSION } = require(path.join(__dirname, 'server', 'core.js'))
 const {
@@ -23,6 +31,11 @@ const {
   DEFAULT_SUBTITLE_CONFIG
 } = require(path.join(__dirname, 'subtitle.js'))
 const { formatSubtitleHistory, subtitleExportExtension } = require(path.join(__dirname, 'subtitle-export.js'))
+const { TtsCacheStore } = require(path.join(__dirname, 'tts-cache-store.js'))
+const { TtsService, getVoices, resolveVoice, normalizeTargetLanguage, clampRate } = require(path.join(__dirname, 'tts-engine.js'))
+const { probeStreamUrl, fetchPublicText } = require(path.join(__dirname, 'stream-probe.js'))
+const sourceHealth = require(path.join(__dirname, 'renderer', 'source-health.js'))
+const { redactText: redactLogText } = require(path.join(__dirname, 'renderer', 'url-safety.js'))
 const updater = require(path.join(__dirname, 'updater.js'))
 
 const MAX_RESPONSE_BYTES = 4194304
@@ -31,6 +44,7 @@ const CACHE_MINUTES = 1440
 const DATA_DIR = app.getPath('userData')
 const CACHE_DIR = path.join(DATA_DIR, 'cache')
 const UPDATES_DIR = path.join(DATA_DIR, 'updates')
+const TTS_CACHE_DIR = path.join(DATA_DIR, 'tts-cache')
 const STATE_PATH = path.join(DATA_DIR, 'state.json')
 for (const dir of [DATA_DIR, CACHE_DIR]) fs.mkdirSync(dir, { recursive: true })
 
@@ -101,7 +115,10 @@ function defaultState() {
     radioFavorites: [],
     radioRecent: [],
     lastRadioStation: null,
-    appearance: { preset: '', accent: '', background: '' },
+    epgUrl: '',
+    customStations: [],
+    sourceHealth: {},
+    appearance: { preset: '', accent: '', background: '', uiScale: 1 },
     settings: {
       windowBounds: null,
       overlayBounds: null,
@@ -112,7 +129,7 @@ function defaultState() {
   }
 }
 
-const APPEARANCE_PRESETS = new Set(['', 'midnight', 'ocean', 'aurora', 'forest', 'ember', 'dawn'])
+const APPEARANCE_PRESETS = new Set(['', 'midnight', 'ocean', 'aurora', 'forest', 'ember', 'dawn', 'contrast'])
 
 function sanitizeHexColor(value) {
   const text = typeof value === 'string' ? value.trim() : ''
@@ -122,10 +139,13 @@ function sanitizeHexColor(value) {
 function sanitizeAppearance(value) {
   const source = value && typeof value === 'object' ? value : {}
   const preset = typeof source.preset === 'string' && APPEARANCE_PRESETS.has(source.preset) ? source.preset : ''
+  const scale = Number(source.uiScale)
+  const uiScale = scale === 1.15 || scale === 1.3 ? scale : 1
   return {
     preset,
     accent: sanitizeHexColor(source.accent),
-    background: sanitizeHexColor(source.background)
+    background: sanitizeHexColor(source.background),
+    uiScale
   }
 }
 
@@ -155,7 +175,10 @@ function sanitizeStation(value) {
       ? null : Number(value.latitude),
     longitude: value.longitude === null || value.longitude === undefined || !Number.isFinite(Number(value.longitude))
       ? null : Number(value.longitude),
-    kind: value.kind === 'radio' ? 'radio' : 'tv'
+    kind: value.kind === 'radio' ? 'radio' : 'tv',
+    tvgId: String(value.tvgId || '').slice(0, 128),
+    groupTitle: String(value.groupTitle || '').slice(0, 120),
+    custom: value.custom === true
   }
 }
 
@@ -184,7 +207,12 @@ function loadState() {
       base.radioRecent = parsed.radioRecent.slice(0, 30).map(sanitizeStation).filter(Boolean)
     }
     base.lastRadioStation = sanitizeStation(parsed.lastRadioStation)
+    base.epgUrl = typeof parsed.epgUrl === 'string' ? parsed.epgUrl.slice(0, 2048) : ''
+    if (Array.isArray(parsed.customStations)) {
+      base.customStations = parsed.customStations.slice(0, 500).map(sanitizeStation).filter(Boolean)
+    }
     if (parsed.appearance !== undefined) base.appearance = sanitizeAppearance(parsed.appearance)
+    if (parsed.sourceHealth !== undefined) base.sourceHealth = sourceHealth.sanitizeHealthMap(parsed.sourceHealth)
     if (parsed.settings && typeof parsed.settings === 'object') {
       const bounds = parsed.settings.windowBounds
       if (bounds && ['x', 'y', 'width', 'height'].every(k => Number.isFinite(bounds[k]))) {
@@ -231,6 +259,41 @@ const subtitleEngine = createSubtitleEngine({
   sendToRenderer: (channel, payload) => sendToRenderer(channel, payload)
 })
 
+// 1.7.0: Edge TTS speech synthesis with a persistent audio phrase cache.
+const ttsCacheStore = new TtsCacheStore({ dir: TTS_CACHE_DIR })
+const ttsService = new TtsService({
+  cache: ttsCacheStore,
+  log: (message) => { try { console.log('[tts]', message) } catch (error) { /* ignore */ } }
+})
+
+function ttsSampleText(targetLanguage) {
+  const samples = {
+    'zh-Hans': '你好，这是电视字幕语音播报试听。',
+    'zh-Hant': '你好，這是電視字幕語音播報試聽。',
+    en: 'Hello, this is a preview of the subtitle voice narration.',
+    ja: 'こんにちは、字幕の音声読み上げのプレビューです。',
+    ko: '안녕하세요, 자막 음성 읽기 미리듣기입니다.',
+    es: 'Hola, esta es una vista previa de la narración de subtítulos.',
+    fr: 'Bonjour, ceci est un aperçu de la lecture des sous-titres.',
+    de: 'Hallo, dies ist eine Vorschau der Untertitel-Sprachausgabe.',
+    ru: 'Здравствуйте, это пример озвучивания субтитров.',
+    pt: 'Olá, esta é uma prévia da narração de legendas.'
+  }
+  return samples[targetLanguage] || samples['zh-Hans']
+}
+
+function buildTtsRequest(input) {
+  const source = input && typeof input === 'object' ? input : {}
+  const targetLanguage = normalizeTargetLanguage(source.targetLanguage || state.settings.subtitles.targetLanguage)
+  const text = String(source.text || '').trim().slice(0, 2000)
+  return {
+    text,
+    targetLanguage,
+    voice: resolveVoice(targetLanguage, source.voice !== undefined ? source.voice : state.settings.subtitles.ttsVoice),
+    rate: clampRate(source.rate !== undefined ? source.rate : state.settings.subtitles.ttsRate)
+  }
+}
+
 function saveStateNow() {
   try {
     const temp = STATE_PATH + '.tmp'
@@ -252,6 +315,7 @@ function saveStateSoon() {
 function cachePath(name) {
   if (name === 'world') return path.join(CACHE_DIR, 'world.json')
   if (name === 'radio-world') return path.join(CACHE_DIR, 'radio-world.json')
+  if (name === 'epg') return path.join(CACHE_DIR, 'epg.json')
   const match = /^country-([A-Z]{2})$/.exec(String(name || ''))
   if (match) return path.join(CACHE_DIR, `country-${match[1]}.json`)
   const radioMatch = /^radio-country-([A-Z]{2})$/.exec(String(name || ''))
@@ -414,13 +478,19 @@ function configureYouTubeReferrer() {
   })
 }
 
-// Let the renderer capture Windows system-output audio (loopback) without
-// showing the screen picker or requiring a virtual audio cable.
+// Let the renderer capture system-output audio (loopback) without showing the
+// screen picker or requiring a virtual audio cable. Windows is always enabled;
+// Linux/macOS require the opt-in experimental capture setting because their
+// loopback support depends on PulseAudio/PipeWire or macOS 13+ permissions.
 function configureDisplayMedia() {
   try {
     session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
       try {
-        if (process.platform !== 'win32') {
+        const experimentalAllowed = Boolean(
+          state && state.settings && state.settings.subtitles &&
+          state.settings.subtitles.crossPlatformCapture === true
+        )
+        if (process.platform !== 'win32' && !experimentalAllowed) {
           callback({})
           return
         }
@@ -585,7 +655,7 @@ function createWindow() {
     win.webContents.on('console-message', (event, level, message, line, sourceId) => {
       const text = message !== undefined ? message : (event && event.message) || ''
       const source = sourceId !== undefined ? sourceId : (event && event.sourceId) || ''
-      log(`[console] ${text} (${source}:${line !== undefined ? line : (event && event.lineNumber) || 0})`)
+      log(`[console] ${redactLogText(text)} (${source}:${line !== undefined ? line : (event && event.lineNumber) || 0})`)
     })
     win.webContents.on('did-fail-load', (_event, code, description) => log(`[load-failed] ${code} ${description}`))
     win.webContents.once('did-finish-load', () => {
@@ -1301,7 +1371,12 @@ ipcMain.handle('state:set', (_event, patch) => {
     state.radioRecent = patch.radioRecent.slice(0, 30).map(sanitizeStation).filter(Boolean)
   }
   if (patch.lastRadioStation !== undefined) state.lastRadioStation = sanitizeStation(patch.lastRadioStation)
+  if (typeof patch.epgUrl === 'string') state.epgUrl = patch.epgUrl.trim().slice(0, 2048)
+  if (Array.isArray(patch.customStations)) {
+    state.customStations = patch.customStations.slice(0, 500).map(sanitizeStation).filter(Boolean)
+  }
   if (patch.appearance !== undefined) state.appearance = sanitizeAppearance(patch.appearance)
+  if (patch.sourceHealth !== undefined) state.sourceHealth = sourceHealth.sanitizeHealthMap(patch.sourceHealth)
   saveStateSoon()
   return state
 })
@@ -1397,6 +1472,63 @@ ipcMain.handle('subtitle:test', (_event, config) => subtitleEngine.testTranslati
 ipcMain.handle('subtitle:test-asr', (_event, config) => subtitleEngine.testExternalAsr(config))
 ipcMain.handle('subtitle:cache-stats', () => subtitleEngine.getCacheStats())
 ipcMain.handle('subtitle:cache-clear', () => subtitleEngine.clearTranslationCache())
+ipcMain.handle('tts:voices', (_event, targetLanguage) => getVoices(normalizeTargetLanguage(targetLanguage)))
+ipcMain.handle('tts:synthesize', async (_event, input) => {
+  try {
+    const request = buildTtsRequest(input)
+    if (!request.text) return { ok: false, error: 'TTS 文本为空' }
+    const result = await ttsService.synthesize(request)
+    if (!result || !result.ok) return { ok: false, error: (result && result.error) || 'TTS 失败' }
+    return {
+      ok: true,
+      cached: result.cached === true,
+      key: result.key,
+      audio: result.audio,
+      mime: result.mime,
+      voice: result.voice,
+      targetLanguage: result.targetLanguage,
+      rate: result.rate,
+      bytes: result.bytes,
+      durationMs: result.durationMs,
+      elapsedMs: result.elapsedMs
+    }
+  } catch (error) {
+    return { ok: false, error: String((error && error.message) || error) }
+  }
+})
+ipcMain.handle('tts:test', async (_event, input) => {
+  try {
+    const source = input && typeof input === 'object' ? input : {}
+    const targetLanguage = normalizeTargetLanguage(source.targetLanguage || state.settings.subtitles.targetLanguage)
+    const request = buildTtsRequest({
+      text: ttsSampleText(targetLanguage),
+      targetLanguage,
+      voice: source.voice !== undefined ? source.voice : state.settings.subtitles.ttsVoice,
+      rate: source.rate !== undefined ? source.rate : state.settings.subtitles.ttsRate
+    })
+    const result = await ttsService.synthesize(request)
+    if (!result || !result.ok) return { ok: false, error: (result && result.error) || 'TTS 试听失败' }
+    return {
+      ok: true,
+      cached: result.cached === true,
+      key: result.key,
+      audio: result.audio,
+      mime: result.mime,
+      voice: result.voice,
+      targetLanguage: result.targetLanguage,
+      bytes: result.bytes,
+      durationMs: result.durationMs,
+      elapsedMs: result.elapsedMs
+    }
+  } catch (error) {
+    return { ok: false, error: String((error && error.message) || error) }
+  }
+})
+ipcMain.handle('tts:stats', () => ttsService.stats())
+ipcMain.handle('tts:clear-cache', async () => {
+  const removed = await ttsService.clearCache()
+  return { ok: true, removed, stats: await ttsService.stats() }
+})
 ipcMain.handle('subtitle:export-history', async (_event, payload) => {
   try {
     const format = subtitleExportExtension(payload && payload.format)
@@ -1406,7 +1538,11 @@ ipcMain.handle('subtitle:export-history', async (_event, payload) => {
     const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
     const filters = format === 'csv'
       ? [{ name: 'CSV', extensions: ['csv'] }]
-      : (format === 'srt' ? [{ name: 'SubRip 字幕', extensions: ['srt'] }] : [{ name: '文本', extensions: ['txt'] }])
+      : (format === 'srt'
+        ? [{ name: 'SubRip 字幕', extensions: ['srt'] }]
+        : (format === 'vtt'
+          ? [{ name: 'WebVTT 字幕', extensions: ['vtt'] }]
+          : [{ name: '文本', extensions: ['txt'] }]))
     const options = {
       title: '导出字幕记录',
       defaultPath: path.join(app.getPath('documents'), `tv-atlas-subtitles-${stamp}.${format}`),
@@ -1448,6 +1584,8 @@ ipcMain.handle('subtitle:stop', () => subtitleEngine.endCapture())
 ipcMain.on('subtitle:audio', (_event, buffer) => {
   subtitleEngine.pushAudio(buffer)
 })
+ipcMain.handle('radio:probe', (_event, url) => probeStreamUrl(url))
+ipcMain.handle('epg:fetch', (_event, url) => fetchPublicText(url))
 ipcMain.handle('external:open', (_event, url) => {
   const target = String(url || '')
   let parsed
@@ -1484,7 +1622,9 @@ if (!gotLock) {
   app.whenReady().then(async () => {
     configureYouTubeReferrer()
     configureDisplayMedia()
-    if (process.platform === 'win32') subtitleEngine.start()
+    // On non-Windows this only warms the translation cache; local ASR workers
+    // are spawned inside subtitleEngine.start() on Windows only.
+    subtitleEngine.start()
     try {
       await startStreamRelay()
     } catch (error) {

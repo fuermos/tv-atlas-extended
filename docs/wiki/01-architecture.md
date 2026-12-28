@@ -242,3 +242,55 @@ Web 版（Docker：`node:20-slim`，端口 7094）仅复用 `server/core.js` 与
 ### 10.3 上游兼容改动落点
 - Radio Atlas #95 的缩放清晰度：本项目已有详细/简略地图 LOD（`detailScaleEnter=1.8`、`detailScaleExit=1.6`、`worldCountries`、`ringIsCulled` 视锥裁剪），本次在 `paintCountries()` 按 `globeScale - detailScaleEnter` 动态增强详细地图国界线宽（0.7→1.25px）、描边透明度（0.34→0.55）与高亮国界线宽（1.5→2.0px），不增加几何计算。
 - Radio Atlas #92/#70/#83/#90：`renderer/app.js` 增加 `describeMediaError()` 映射媒体错误码并在收音机舞台提示/画中画显示失败原因与重试提示；`server/core.js` `normalizeRadioRows()` 在 `url_resolved` 为空时回退 `url`（非 http 已解析地址仍丢弃），`radioFetch()` 每个镜像重试 3 次（150/300ms 退避）；CSS 增加 `:focus-visible`、`prefers-reduced-motion`，HTML 为状态提示添加 `role=status/aria-live=polite`。
+
+
+## 11. 1.6.0 跨平台外置 ASR 采集与 CI（2026-12-25）
+
+### 11.1 平台能力判定与采集开关
+- `subtitle.js` 导出 `isLocalAsrSupported(platform)`（仅 `win32`）与 `getSubtitleCaptureAvailability(config, platform)`：Windows 始终可用且走内置双引擎；Linux/macOS 返回 `externalOnly=true`、`captureExperimental=true`，只有 `crossPlatformCapture===true` 且 `externalAsrUrl` 非空才 `available=true`，否则返回对应的中文引导错误。`resolveEngineName()` 在非 Windows 恒返回 `external`；`start()` 仍仅在 win32 启动本地 worker。
+- `DEFAULT_SUBTITLE_CONFIG` 增加 `crossPlatformCapture: false`，`sanitizeSubtitleConfig` 保留并清洗该字段；`state.json` 旧配置缺省即关闭，不改变 Windows 行为。
+- `main.js`：Linux 添加 `app.commandLine.appendSwitch('enable-features','PulseaudioLoopbackForScreenShare')`，macOS 添加 `ScreenCaptureKitAudio,ScreenCaptureKitStreamPickerSonoma`；`configureDisplayMedia()` 条件从 `win32` 改为 `win32 || crossPlatformCapture===true`；`app.whenReady()` 全平台调用 `subtitleEngine.start()`（非 Windows 仅预热翻译缓存，不加载模型）；`APPEARANCE_PRESETS` 添加 `contrast`。
+- `preload.js` 的 `subtitleAvailable` 改为 `true`（各平台均露出设置入口，实际状态由主进程 `getStatus` 控制）；renderer 根据 `TA.platform !== 'win32'` 显示实验区、强制外置模式、禁用「自动/实时低延迟/高准确」选项，并在保存后由 `subtitle-status` 刷新为就绪文案。
+
+### 11.2 CI 与可访问性
+- 新增 `.github/workflows/ci.yml`：`push` main 与 `pull_request` 触发，matrix `ubuntu-latest/windows-latest/macos-latest` + Node 22，`npm ci`（`ONNXRUNTIME_NODE_INSTALL_CUDA=skip`）→ `npm run lint:syntax` → `npm test`；不替换原有手动发布 workflow。
+- `package.json` 新增 `lint:syntax`（`node --check` 覆盖 main/preload/subtitle/artwork-proxy/updater/renderer app/globe/server core）；`tests/subtitle-platform.test.js` 4 条覆盖平台判定与配置清洗。
+- 主题 `contrast` 使用 `body.dark[data-theme="contrast"]` 纯黑背景、白色前景、`#ffe14d` 强调与 3px 黄色 `:focus-visible` 描边；帮助页键盘表新增 Tab/Shift+Tab 与 Enter/Space 两行。Linux 包仍不携带字幕模型，读取/状态逻辑只在非 Windows 启用外置路径。
+
+## 12. 1.7.0 多语言翻译、Edge TTS、自定义 M3U/EPG 与渲染器模块化（2026-12-25）
+
+- **渲染器拆分**：`renderer/app.js` 保留主控逻辑，拆出 `tv-utils.js`（主题预设/颜色/`artworkSrc`/`escapeHtml`/字幕徽标等 `window.TVUtils`）、`tts-player.js`（`window.TVTtsPlayer`）、`library-tools.js`（`window.TVLibraryTools`：M3U/XMLTV/列表窗口）；`index.html` 按 `web-bridge → model → icons → globe → hls → tv-utils → library-tools → tts-player → app` 顺序加载。
+- **多语言翻译**：`subtitle.js` 定义 `TARGET_LANGUAGES`（10 种，默认 `zh-Hans`）与各语言独立 prompt/terms；`targetLanguageOf`/`translationPromptFor`/`translationCacheKey`（v3）/`translationLegacyCacheKey`（v2）均按目标语言区分；短语包/术语表仅 `zh-Hans` 启用；`isTargetPassThrough` 对简体中文保留中文/粤语直通、繁体永不直通、其他语言按 base 匹配直通。配置新增 `targetLanguage/ttsEnabled/ttsProvider/ttsVoice/ttsRate/ttsVolume`。
+- **翻译重试**：`TRANSLATION_RETRYABLE_STATUS={429,503}`、`TRANSLATION_MAX_RETRIES=2`、`retryAfterMsFromHeader`（秒/HTTP 日期，上限 8s）；普通与流式请求按 Retry-After 或指数退避重试，支持 AbortSignal，流式重试清空已累积内容。
+- **Edge TTS**：`tts-engine.js` 实现 Edge WebSocket 协议与 Sec-MS-GEC v2 token（CS64 + 定制 SHA-256），`TtsService` 合并同 key inflight 并接缓存；`tts-cache-store.js` 为磁盘 MP3 + JSON 索引 LRU（默认 100 MB / 30 天）；主进程新增 `tts:*` IPC；`tts-player.js` 仅播报最终译文、跳过音乐/标点、连续去重、队列 3 条丢弃最旧、入队即预取、切台/停止/配置变化停播、失败 4s 冷却。
+- **导出校对**：`subtitle-export.js` 新增 WebVTT；`main.js` 导出对话框支持 vtt；字幕设置新增历史编辑器（最近 200 条编辑/删除，导出仍全量）。
+- **自定义 M3U / EPG / 拨测**：`stream-probe.js` 提供 SSRF 防护的 `probeStreamUrl` 与 `fetchPublicText`；主进程新增 `radio:probe`/`epg:fetch` 与 `customStations`/`epgUrl` 持久化，`sanitizeStation` 保留 `tvgId/groupTitle/custom`；cache 支持 `epg.json`（60 分钟过期）；`app.js` 接入标题栏「源」面板、M3U 导入/清除、EPG 加载/自动刷新/当前与下一节目行、流拨测与结果展示。
+- **列表与测试**：`renderList` 改用 `TVLibraryTools.computeWindow`、rAF 节流与窗口 key 复用；`tests/v170-features.test.js` 13 条覆盖上述核心逻辑；`package.json` 升至 1.7.0 并把新模块加入 `build.files` 与 `lint:syntax`。
+
+## 13. 1.7.1 播报门控、重复词抑制、原声归零与系统本地 TTS（2026-12-25）
+
+- **播报小开关与门控**：`renderer/index.html` 的 `.pip-actions` 新增 `pipTtsBtn`（与字幕/翻译同款 `.pip-text-btn` 小开关）；`app.js` 新增 `subtitleTtsGateOpen()`（需 `subtitleActive && subtitleTranslationEnabled && canUseSubtitles()`）、`setSubtitleTtsEnabled`/`toggleSubtitleTts`/`forceDisableSubtitleTts`；`updateSubtitleUI` 门控按钮、标题与设置复选框/提示；关闭字幕/翻译时强制停播并持久化关闭；`subtitle.js` 清洁配置时强制 `ttsEnabled = translateEnabled && ...`。
+- **重复词折叠**：`renderer/tts-player.js` 新增 `collapseRepeatedSpeech()` 与词元化（CJK 单字 + 拉丁词），折叠重复短语（最长 16 词元）与重复词、保留中文叠词（妈妈/看看，哈哈哈→哈哈）；`handleResult`、`prefetchTranslation`、`normalizeSpeechText` 均基于折叠文本，字幕显示不变。
+- **原声音量控制**：设置弹窗 TTS 区域新增 `subtitleOriginalVolume` 滑块（实时同步 `setPlayerVolume`）与 `subtitleOriginalZeroBtn`「原声 0」按钮；播放器控制栏新增紧凑 `volumeZeroBtn`；`updateVolumeUI` 同步滑块/标签/高亮；`setPlayerVolume(value>0)` 自动解除静音。
+- **队列与预取提速**：`MAX_QUEUE=1` latest-wins（积压直接丢旧句）；`prefetchTranslation` 允许在当前句播报/排队时执行，450ms 节流、单请求在途、与当前/排队/上一句去重。
+- **系统本地 TTS**：`subtitle.js` 允许 `ttsProvider: 'edge' | 'system'`；`tts-player.js` 支持 `speechSynthesis` 分支（`pickSystemVoice` 按语言匹配音色、`listSystemVoices` 列表、语速 `1+rate/100`、音量 0–1、切换/停止时 `cancel`）；设置新增「语音引擎」下拉、系统音色列表、试听（`testSystemTtsVoice`）与 `voiceschanged` 刷新；主进程/缓存仍只用于 Edge。
+- **测试**：新增 `tests/v171-features.test.js` 4 条；`tests/v170-features.test.js` 同步 queue/latest-wins 与 TTS 清洗断言；Windows 107 pass / 0 fail，Linux 106 pass / 1 skipped；Windows 源码与打包版 Electron 探针通过（门控/归零/系统试听/持久化），Linux/macOS asar 均含 1.7.1 新字段且无字幕模型。
+
+## 14. 1.7.2 Whisper 语种误判交叉纠正（2026-12-25）
+
+- **问题链**：`accurate` = Whisper base；`pumpWhisperQueue` 原先把首句 `result.language` 写入 `sessionLanguage` 并锁定后续所有句子的 `language`。动漫/音乐短句被误判 `zh` 后，后续日语语音全按中文转写；`isTargetPassThrough` 见 `language=zh` 且文本主要为中文便直通跳过翻译，`currentOverlayPayload` 输出原文=译文，`overlay.js` 去重后只显示一行怪异中文，原始语言字幕消失。
+- **修复**：新增 `shouldUseSenseLanguageFallback(whisperLanguage, senseLanguage, senseText)`，仅在自动源语言、Whisper 为 `zh`（或空）、且同段 PCM 的 SenseVoice 结果为 `ja/ko/en/yue` 且文本有效时，用 SenseVoice 文本与语言覆盖 Whisper 结果；`pumpWhisperQueue` 交叉校验后再做音乐/噪声判断，`sessionLanguage` 仅在交叉纠正后或 Whisper `confidence >= 1.5` 时锁定；日志增加 `correctedFrom/conf/sense`。SenseVoice 解码原本已在 Whisper 路径为音乐检测执行，不新增推理请求。
+- **验证**：`test_wavs_ja.wav` 实测 SenseVoice worker 返回 `language=ja`、文本为日语；Whisper 对同一清晰样本返回 `ja`、conf 6.98；单测 `tests/v171-features.test.js` 新增交叉回退/不覆盖 es/ca/空文本用例。
+
+## 15. 1.8.0 安全边界、源健康度、EPG 刷新、看门狗与双细节地图（2026-12-26）
+
+- **安全与资源边界**：
+  - `stream-probe.js`：`fetchPublicText` 改用 `readResponseTextBounded` 流式读取，超 `maxBytes` 前取消并预检 `Content-Length`；`validateProbeUrl` 与 `isPrivateIPv4/IPv6` 补齐保留网段/NAT64/IPv4 映射 IPv6 与非法主机名校验。`server/core.js` 播放列表读取改用 `readStreamTextBounded`，`/stream` 与静态响应增加 `nosniff`、`Referrer-Policy`、`X-Frame-Options` 与 `CSP default-src 'none'; sandbox`。
+  - `renderer/library-tools.js`：M3U 4MB / XMLTV 12MB 上限；`isUnsafeXmltv` 拒绝 DTD/ENTITY 并返回 `rejected`；`safeCodePoint` 保护数字实体；`subtitle.js` 外置 ASR 响应 1MB 上限 + 30s 超时；`tts-engine.js` WebSocket `maxPayload` 2MB、音频累计 8MB 上限。
+  - `package.json` `overrides` 固定 `sharp@^0.35.6`、`tar@^8.2.1`（生产依赖 `npm audit` 0 漏洞）。
+- **源健康度（新模块 `renderer/source-health.js`）**：纯函数 UMD，失败阈值 2，冷却阶梯 30 分钟→24 小时→7 天，成功清零；`sanitizeHealthMap` 上限 500 条并保留带 `lastError` 记录；`pickNextPlayable` 优先跳过冷却源，全部冷却时回退正常切换；`main.js` 在 `defaultState/loadState/state:set` 持久化 `sourceHealth`；`app.js` 按 attempt token 去重记录播放成功/失败，列表行显示冷却剩余，自定义源弹窗显示冷却统计与「重置源健康度」。
+- **EPG 刷新**：`S.epgState`（idle/loading/ok/empty/error）、`epgError/epgChannels/epgLastAttemptAt/epgRefreshInFlight`；`loadEpgFromUrl`/`refreshEpgFromCache` 成功写缓存与状态，失败保留旧节目单并显示原因；`maybeAutoRefreshEpg` 每 60 秒检查、成功后 60 分钟触发后台刷新；`customEpgRefreshBtn` 手动刷新。
+- **看门狗**：`subtitle.js` 的 `watchdogRestartSlot` 在 `requestSlot` 或 `waitForReady` 超时后终止并重启对应 worker，拒绝挂起请求，5 分钟窗口最多 3 次并在成功后清零；`renderer/tts-player.js` 用 `estimateSpeechTimeoutMs`（CJK 320ms/字、其它 110ms/字符，5–30s，按语速缩放）为 Edge Audio 与 `speechSynthesis` 设置超时，超时跳过当前句。
+- **双细节地球仪**：`renderer/assets/countries.json`（1:50m 高细节，上游 `c559a6e`）与新增 `countries-world.json`（1:110m 世界概览），`loadMapData` 同时加载并 `globe.setCountries(S.countries, S.worldCountries)`；每个文件 177 features；`NOTICE.md`/`THIRD_PARTY_NOTICES.md` 记录来源。
+- **可访问性与界面字号**：`appearance.uiScale` 支持 1/1.15/1.3，`applyAppearance` 写 CSS 变量 `--ui-scale`；频道列表可聚焦并维护 `aria-activedescendant` 指向 `station-row-<uuid>`；`#searchInput` 加 `aria-label`；主题弹窗新增 `#themeUiScale`。
+- **CI 探针**：新增 `tools/electron-smoke.js`（spawn Electron → CDP 连接 → 校验 `window.__tvAtlas`、双地图、`TVSourceHealth`、uiScale、EPG/健康按钮、搜索标签、列表 tabindex，无异常退出），CI Linux 用 `xvfb-run` 执行；新增生产依赖 `npm audit` job。

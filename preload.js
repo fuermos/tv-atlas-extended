@@ -63,7 +63,10 @@ contextBridge.exposeInMainWorld('tvAtlas', {
     return () => ipcRenderer.removeListener('youtube-auth-changed', listener)
   },
   openExternal: url => ipcRenderer.invoke('external:open', url),
-  subtitleAvailable: process.platform === 'win32',
+  // Settings/controls are exposed on every platform so Linux/macOS users can
+  // configure external ASR + experimental loopback capture; the main process
+  // and subtitle engine enforce actual platform availability.
+  subtitleAvailable: true,
   subtitleState: () => ipcRenderer.invoke('subtitle:state'),
   subtitleGetConfig: () => ipcRenderer.invoke('subtitle:get-config'),
   subtitleSetConfig: config => ipcRenderer.invoke('subtitle:set-config', config),
@@ -76,6 +79,13 @@ contextBridge.exposeInMainWorld('tvAtlas', {
   subtitleStopCapture: () => ipcRenderer.invoke('subtitle:stop'),
   subtitleAudio: buffer => ipcRenderer.send('subtitle:audio', buffer),
   subtitleExportHistory: payload => ipcRenderer.invoke('subtitle:export-history', payload),
+  ttsVoices: targetLanguage => ipcRenderer.invoke('tts:voices', targetLanguage),
+  ttsSynthesize: request => ipcRenderer.invoke('tts:synthesize', request),
+  ttsTest: request => ipcRenderer.invoke('tts:test', request),
+  ttsStats: () => ipcRenderer.invoke('tts:stats'),
+  ttsClearCache: () => ipcRenderer.invoke('tts:clear-cache'),
+  radioProbe: url => ipcRenderer.invoke('radio:probe', url),
+  epgFetch: url => ipcRenderer.invoke('epg:fetch', url),
   subtitleOverlaySync: payload => ipcRenderer.send('subtitle:overlay-sync', payload),
   subtitleOverlayGetState: () => ipcRenderer.invoke('subtitle:overlay-state'),
   overlayCloseRequest: () => ipcRenderer.send('overlay:close-request'),

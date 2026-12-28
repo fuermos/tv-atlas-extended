@@ -45,7 +45,9 @@ function sendJson(res, status, body) {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(text),
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*'
+    'Access-Control-Allow-Origin': '*',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer'
   })
   res.end(text)
 }
@@ -119,7 +121,9 @@ async function serveStatic(req, res, pathname) {
     'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
     'Content-Length': stat.size,
     'Cache-Control': isHtml || isCode ? 'no-cache' : 'public, max-age=3600',
-    'X-Content-Type-Options': 'nosniff'
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY'
   })
   if (req.method === 'HEAD') { res.end(); return }
   fs.createReadStream(target).on('error', () => res.end()).pipe(res)

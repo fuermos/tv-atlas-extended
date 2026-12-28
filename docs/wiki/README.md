@@ -27,6 +27,13 @@
 | [releases/v1.2.12.md](releases/v1.2.12.md) | 1.2.12：旧 `state.json` 中历史默认翻译模型（`hy-mt2-1.8b` / `qwen3-4b-instruct-2507`）按 `defaultsVersion: 2` 一次性迁移到 `hy-mt3-1.8b`，自定义模型与迁移后手动选择保留；四平台同步构建发布 |
 | [releases/v1.3.0.md](releases/v1.3.0.md) | 1.3.0：整合 Radio Browser 收音机模式与 TV/Radio 切换（含 M3U/PLS 中继解析、收音机字幕复用）；字幕与翻译拆成两个独立开关；6 套主题（午夜/海洋/极光/森林/琥珀/晨光）+ 自定义强调色/背景色；GitHub 同类项目调研与后续改进路线；四平台同步发布 |
 | [releases/v1.3.1.md](releases/v1.3.1.md) | 1.3.1：收音机 PiP 底部独立字幕带修复台名遮挡；句末投机翻译先查 KV 缓存；启动将最近 512 条 SQLite 热条目预载入内存 LRU；真实 SenseVoice + 假 LLM e2e 验证重复句第二轮请求 3→1 |
+| [releases/v1.5.0.md](releases/v1.5.0.md) | 1.5.0：台标代理缓存、Linux/macOS 瘦身（不含字幕模型）、外置 ASR 连接测试、上游兼容吸收（已发布 GitHub Release） |
+| [releases/v1.6.0.md](releases/v1.6.0.md) | 1.6.0：Linux/macOS 实验性系统音频采集 + 外置 ASR、GitHub Actions CI、高对比主题与键盘可访问性 |
+| [releases/v1.7.0.md](releases/v1.7.0.md) | 1.7.0：10 种翻译目标语言、Edge TTS 朗读与语料缓存/播放队列、字幕导出校对与历史编辑、自定义 M3U/XMLTV EPG/流拨测、渲染器模块拆分与大列表窗口化 |
+| [releases/v1.7.1.md](releases/v1.7.1.md) | 1.7.1：播报小开关门控、翻译重复词不重复读、原声滑块与一键归零、系统本地 TTS、latest-wins 跟读提速 |
+| [releases/v1.7.2.md](releases/v1.7.2.md) | 1.7.2：修复 Whisper 日语误判为中文导致原始语言字幕消失与翻译被跳过（SenseVoice 交叉纠正、低置信不锁语种） |
+| [releases/v1.8.0.md](releases/v1.8.0.md) | 1.8.0：P0 安全加固（流式限长、SSRF 保留段/IPv6、XMLTV DTD 拒绝、安全头、sharp/tar 漏洞归零）、源健康度阶梯冷却、EPG 状态机与自动刷新、ASR/TTS 看门狗、双细节地图、界面字号与可访问性、Electron 探针与 audit CI（本地候选） |
+| [releases/v1.9.0.md](releases/v1.9.0.md) | 1.9.0：URL 凭据脱敏（`url-safety.js`、复制脱敏诊断信息）、按主机限流与 429/503 退避（`network-guard.js`）、DNS pinning 收尾、6 条新单测、Electron 探针扩展（本地候选） |
 
 ## 项目定位与许可
 
@@ -35,9 +42,13 @@
 - 第三方组件与模型许可见仓库根目录 `THIRD_PARTY_NOTICES.md`；SenseVoice/FunASR 模型权重协议全文见 `licenses/FunASR-MODEL_LICENSE.txt`，Smart Turn 模型 BSD-2-Clause 全文见 `licenses/Smart-Turn-BSD-2-Clause.txt`。
 - 公开发布仓库：<https://github.com/fuermos/tv-atlas-extended>。内网镜像不写入公开文档，凭据与个人 API Key 一律不进入仓库。
 
-## 当前状态（2026-12）
+## 当前状态（2026-12-27）
 
-- 最新版本：**1.3.1**（2026-12-23）：收音机 PiP 改为**底部独立字幕带**（舞台底部留白 124/170px、渐变遮罩、仅当前行最多 2 行、隐藏普通 chip 与重复“翻译中…”），解决字幕遮挡台名；翻译缓存读取补全——`startSpeculativeTranslation()` 先查 KV 缓存，启动 `warm()` 将最近 512 条 SQLite 热条目预载入内存 LRU；真实 SenseVoice + 假 LLM e2e 第二轮请求 3→1，单测 81/81，Windows 1.3.1 便携包探针 `overlapPx=0`。发布元数据待回填。
+- 最新版本：**1.9.0**（2026-12-27，本地候选，未提交/未推送/未发布）：按巡检日报 P1 建议落地 URL 凭据脱敏、按主机限流与 429/503 退避、DNS pinning 收尾。验证：Windows 122 pass / 0 fail；Linux Docker 121 pass / 0 fail / 1 skipped；Windows 源码/打包版 Electron 探针与 UI 探针通过（`leak=false`）；Linux/macOS asar 817 文件、版本 1.9.0、含新模块、无字幕模型，macOS Info.plist=1.9.0 且 zip 完整；四平台包在 `release-1.9.0/`。详见 [releases/v1.9.0.md](releases/v1.9.0.md)。
+- 上一候选：**1.8.0**（2026-12-26，未发布）：P0 安全加固、源健康度阶梯冷却、EPG 自动刷新、ASR/TTS 看门狗、双细节地图、界面字号/可访问性与 CI Electron 探针；1.7.2 修复 Whisper 误判导致原文丢失；详见各自 release 文档与 [HANDOFF.md](../../HANDOFF.md)。
+- 历史已发布最新版本：**1.5.0**（GitHub Release [`v1.5.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.5.0)）：台标代理缓存、Linux/macOS 瘦身（不含字幕模型）、外置 ASR 连接测试。
+- 1.9.0 之后 TODO：Linux/macOS 按需字幕模型下载与真机采集验收、TTS 流式首包与延迟基准、2×2 多画面、字幕显示模式/样式预览、CI 打包冒烟、签名/公证、Linux/macOS 包体积（sharp libvips）裁剪、远端旧构建目录与 `node:22-slim` 镜像清理待确认。
+- 更早版本：**1.3.1**（2026-12-23）：收音机 PiP 改为**底部独立字幕带**（舞台底部留白 124/170px、渐变遮罩、仅当前行最多 2 行、隐藏普通 chip 与重复“翻译中…”），解决字幕遮挡台名；翻译缓存读取补全——`startSpeculativeTranslation()` 先查 KV 缓存，启动 `warm()` 将最近 512 条 SQLite 热条目预载入内存 LRU；真实 SenseVoice + 假 LLM e2e 第二轮请求 3→1，单测 81/81，Windows 1.3.1 便携包探针 `overlapPx=0`。发布元数据待回填。
 - 上一版本：**1.3.0**（2026-12-23）：整合 **Radio Browser 收音机模式**（TV/Radio 切换、500 个带地理坐标热门台、国家/搜索/随机/收藏/最近、M3U/PLS/M3U8 中继解析、收音机复用实时字幕）；**字幕 / 翻译双开关**（关闭翻译时仅显示识别原文且不调用翻译模型/短语包/缓存，在途翻译中止）；**6 套主题 + 自定义强调色/背景色**（`state.appearance` 持久化并同步地球仪配色）；同步构建 Windows / Linux / macOS 四平台包。已发布 GitHub Release `v1.3.0`（release id `493855504`，tag 指向 `6591da5`，四平台资产 digest 均与本地一致）；详见 [releases/v1.3.0.md](releases/v1.3.0.md)。
 - 1.3.0 验证摘要：单测 **80/80**（74 + 收音机核心 5 + `translateEnabled` 1）；Radio Browser 真实冒烟（`de1` 镜像，world 500 / JP 141 / jazz 161 / random 60）；源码 Electron 与 Windows 便携包探针验证收音机播放（`Jazz24`、`101 SMOOTH JAZZ`）、字幕复用、收藏与模式隔离持久化、6 主题切换与自定义配色持久化、字幕原文模式（关闭翻译时 `translation=""`、不显示“翻译中/失败”、悬浮 payload 去重）、恢复翻译开关；`consoleErrors=[]`。Linux/macOS 交叉构建验证见发布页。
 - 上一版本：**1.2.12**（已发布 GitHub Release [`v1.2.12`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.12)，release id `489849852`，tag 指向 `e092f20`：修复旧 `state.json` 已保存的历史默认翻译模型未跟随升级的问题，引入 `SUBTITLE_CONFIG_VERSION = 2` 与 `migrateLegacySubtitleDefaults`，旧配置缺 `defaultsVersion` 时一次性把 `hy-mt2-1.8b` / `qwen3-4b-instruct-2507` 映射到 `hy-mt3-1.8b`，自定义模型与迁移后手动选择保留；同步构建 Windows/Linux/macOS 四平台包；实时字幕仍仅 Windows 启用）。

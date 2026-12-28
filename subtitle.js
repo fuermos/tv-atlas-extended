@@ -33,6 +33,20 @@ const CLAUSE_PREVIEW_FALLBACK_TOKENS = 12
 const CLAUSE_PREVIEW_FALLBACK_CJK = 24
 const TRANSLATION_CACHE_LIMIT = DEFAULT_MEMORY_LIMIT
 const TRANSLATION_TARGET_LANG = 'zh-Hans'
+// 1.7.0: configurable translation target language (default Simplified Chinese).
+const TARGET_LANGUAGES = Object.freeze({
+  'zh-Hans': { label: '简体中文', english: 'Simplified Chinese', voice: 'zh-CN-XiaoxiaoNeural' },
+  'zh-Hant': { label: '繁體中文', english: 'Traditional Chinese', voice: 'zh-TW-HsiaoChenNeural' },
+  en: { label: 'English', english: 'English', voice: 'en-US-AriaNeural' },
+  ja: { label: '日本語', english: 'Japanese', voice: 'ja-JP-NanamiNeural' },
+  ko: { label: '한국어', english: 'Korean', voice: 'ko-KR-SunHiNeural' },
+  es: { label: 'Español', english: 'Spanish', voice: 'es-ES-ElviraNeural' },
+  fr: { label: 'Français', english: 'French', voice: 'fr-FR-DeniseNeural' },
+  de: { label: 'Deutsch', english: 'German', voice: 'de-DE-KatjaNeural' },
+  ru: { label: 'Русский', english: 'Russian', voice: 'ru-RU-SvetlanaNeural' },
+  pt: { label: 'Português', english: 'Portuguese', voice: 'pt-BR-FranciscaNeural' }
+})
+const TARGET_LANGUAGE_IDS = Object.keys(TARGET_LANGUAGES)
 // 1.2.8: very short fragments ("The.", "は。") are kept in memory only so they
 // cannot flood the persistent cache with one-off ASR artefacts.
 const MIN_PERSIST_CACHE_CHARS = 4
@@ -43,6 +57,10 @@ const SMART_TURN_TIMEOUT_MS = 220
 // cached translations do not silently override the new prompt's results.
 // 1.2.10: p2 = Hy-MT3 official single-turn instruction + official sampling.
 const TRANSLATION_PROMPT_VERSION = 2
+const MAX_EXTERNAL_ASR_RESPONSE_BYTES = 1024 * 1024
+const ASR_REQUEST_TIMEOUT_MS = 30000
+const ASR_READY_TIMEOUT_MS = 20000
+const ASR_MAX_WORKER_RESTARTS = 3
 
 const REALTIME_VAD = {
   preRollFrames: 4,
@@ -95,7 +113,16 @@ const DEFAULT_SUBTITLE_CONFIG = {
   overlayEnabled: false,
   displayMode: 'inline',
   overlayFontSize: 24,
-  overlayOpacity: 0.85
+  overlayOpacity: 0.85,
+  // Linux/macOS packages ship without local ASR models. Opt-in to the
+  // experimental system-audio loopback capture path and use external ASR.
+  crossPlatformCapture: false,
+  targetLanguage: 'zh-Hans',
+  ttsEnabled: false,
+  ttsProvider: 'edge',
+  ttsVoice: '',
+  ttsRate: 0,
+  ttsVolume: 80
 }
 
 const ENGINE_LABELS = {
@@ -233,6 +260,27 @@ function sanitizeSubtitleConfig(input, base) {
   const overlayOpacity = Number.isFinite(opacityRaw)
     ? Math.max(0.2, Math.min(1, opacityRaw))
     : 0.85
+  const crossPlatformCapture = source.crossPlatformCapture !== undefined
+    ? source.crossPlatformCapture === true
+    : fallback.crossPlatformCapture === true
+  const requestedTarget = typeof source.targetLanguage === 'string' ? source.targetLanguage.trim() : ''
+  const fallbackTarget = fallback.targetLanguage && TARGET_LANGUAGES[fallback.targetLanguage] ? fallback.targetLanguage : 'zh-Hans'
+  const targetLanguage = TARGET_LANGUAGES[requestedTarget] ? requestedTarget : fallbackTarget
+  // 1.7.1: TTS is gated by translation; subtitle-active gating stays in the renderer.
+  const ttsEnabled = translateEnabled && (source.ttsEnabled !== undefined
+    ? source.ttsEnabled === true
+    : fallback.ttsEnabled === true)
+  const requestedProvider = source.ttsProvider !== undefined
+    ? String(source.ttsProvider || '').trim().toLowerCase()
+    : String(fallback.ttsProvider || '').trim().toLowerCase()
+  const ttsProvider = requestedProvider === 'system' ? 'system' : 'edge'
+  const ttsVoice = source.ttsVoice !== undefined
+    ? String(source.ttsVoice || '').trim().slice(0, 80)
+    : String(fallback.ttsVoice || '').trim().slice(0, 80)
+  const ttsRateRaw = Number(source.ttsRate !== undefined ? source.ttsRate : fallback.ttsRate)
+  const ttsRate = Number.isFinite(ttsRateRaw) ? Math.max(-50, Math.min(50, Math.round(ttsRateRaw))) : 0
+  const ttsVolumeRaw = Number(source.ttsVolume !== undefined ? source.ttsVolume : fallback.ttsVolume)
+  const ttsVolume = Number.isFinite(ttsVolumeRaw) ? Math.max(0, Math.min(100, Math.round(ttsVolumeRaw))) : 80
 
   return {
     baseUrl,
@@ -253,8 +301,44 @@ function sanitizeSubtitleConfig(input, base) {
     overlayEnabled,
     displayMode,
     overlayFontSize,
-    overlayOpacity
+    overlayOpacity,
+    crossPlatformCapture,
+    targetLanguage,
+    ttsEnabled,
+    ttsProvider,
+    ttsVoice,
+    ttsRate,
+    ttsVolume
   }
+}
+
+function isLocalAsrSupported(platform) {
+  return (platform || process.platform) === 'win32'
+}
+
+function getSubtitleCaptureAvailability(rawConfig, platform) {
+  const target = platform || process.platform
+  if (isLocalAsrSupported(target)) {
+    return { available: true, externalOnly: false, experimental: false, error: '' }
+  }
+  const config = sanitizeSubtitleConfig(rawConfig || {}, DEFAULT_SUBTITLE_CONFIG)
+  if (!config.crossPlatformCapture) {
+    return {
+      available: false,
+      externalOnly: true,
+      experimental: true,
+      error: 'Linux/macOS 实验性系统音频采集未开启，请在字幕设置中勾选并配置外置 ASR'
+    }
+  }
+  if (!String(config.externalAsrUrl || '').trim()) {
+    return {
+      available: false,
+      externalOnly: true,
+      experimental: true,
+      error: 'Linux/macOS 不内置本地识别模型，请先在字幕设置中配置外置 ASR 接口'
+    }
+  }
+  return { available: true, externalOnly: true, experimental: true, error: '' }
 }
 
 function isTranslationEnabled(config) {
@@ -367,8 +451,48 @@ function chatCompletionsUrl(baseUrl) {
 // 1.2.10 Hy-MT3 official prompt: a single user instruction, no system prompt.
 // A/B on LM Studio (hy-mt3-1.8b, 10 multilingual snippets) showed this plus
 // the official sampling had the lowest first-token / total latency.
-const TRANSLATE_INSTRUCTION_PROMPT = '将以下文本翻译为简体中文，注意只需要输出翻译后的结果，不要额外解释：\n\n'
-const TRANSLATE_GLOSSARY_PROMPT = '请将以下文本翻译为简体中文，注意只需要输出翻译后的结果，不要额外解释。译文必须原样保留源文本中的 ⟦G1⟧、⟦G2⟧ 等占位符，不得遗漏、改写或翻译占位符：\n\n'
+const TRANSLATE_PROMPTS = Object.freeze({
+  'zh-Hans': {
+    plain: '将以下文本翻译为简体中文，注意只需要输出翻译后的结果，不要额外解释：\n\n',
+    glossary: '请将以下文本翻译为简体中文，注意只需要输出翻译后的结果，不要额外解释。译文必须原样保留源文本中的 ⟦G1⟧、⟦G2⟧ 等占位符，不得遗漏、改写或翻译占位符：\n\n'
+  },
+  'zh-Hant': {
+    plain: '將以下文字翻譯為繁體中文，只需輸出翻譯後的結果，不要額外解釋：\n\n',
+    glossary: '請將以下文字翻譯為繁體中文，只需輸出翻譯後的結果，不要額外解釋。譯文必須原樣保留來源文字中的 ⟦G1⟧、⟦G2⟧ 等佔位符，不得遺漏、改寫或翻譯佔位符：\n\n'
+  },
+  en: {
+    plain: 'Translate the following text into English. Output only the translation, with no explanation:\n\n',
+    glossary: 'Translate the following text into English. Output only the translation, with no explanation. Preserve placeholders such as ⟦G1⟧ and ⟦G2⟧ exactly as they appear; do not omit, rewrite, or translate them:\n\n'
+  },
+  ja: {
+    plain: '次のテキストを日本語に翻訳してください。翻訳結果のみを出力し、説明は不要です：\n\n',
+    glossary: '次のテキストを日本語に翻訳してください。翻訳結果のみを出力し、説明は不要です。⟦G1⟧、⟦G2⟧ などのプレースホルダーは原文のまま保持し、省略・書き換え・翻訳しないでください：\n\n'
+  },
+  ko: {
+    plain: '다음 텍스트를 한국어로 번역하세요. 번역 결과만 출력하고 설명은 생략하세요:\n\n',
+    glossary: '다음 텍스트를 한국어로 번역하세요. 번역 결과만 출력하고 설명은 생략하세요. ⟦G1⟧, ⟦G2⟧ 같은 자리표시자는 원문 그대로 유지하고 생략하거나 바꾸거나 번역하지 마세요:\n\n'
+  },
+  es: {
+    plain: 'Traduce el siguiente texto al español. Devuelve únicamente la traducción, sin explicaciones:\n\n',
+    glossary: 'Traduce el siguiente texto al español. Devuelve únicamente la traducción, sin explicaciones. Conserva los marcadores como ⟦G1⟧ y ⟦G2⟧ exactamente como aparecen; no los omitas, reescribas ni traduzcas:\n\n'
+  },
+  fr: {
+    plain: 'Traduisez le texte suivant en français. Renvoyez uniquement la traduction, sans explication :\n\n',
+    glossary: 'Traduisez le texte suivant en français. Renvoyez uniquement la traduction, sans explication. Conservez les espaces réservés tels que ⟦G1⟧ et ⟦G2⟧ exactement tels quels ; ne les omettez pas, ne les réécrivez pas et ne les traduisez pas :\n\n'
+  },
+  de: {
+    plain: 'Übersetze den folgenden Text ins Deutsche. Gib nur die Übersetzung aus, ohne Erklärung:\n\n',
+    glossary: 'Übersetze den folgenden Text ins Deutsche. Gib nur die Übersetzung aus, ohne Erklärung. Behalte Platzhalter wie ⟦G1⟧ und ⟦G2⟧ exakt bei; nicht weglassen, umschreiben oder übersetzen:\n\n'
+  },
+  ru: {
+    plain: 'Переведи следующий текст на русский язык. Выведи только перевод, без пояснений:\n\n',
+    glossary: 'Переведи следующий текст на русский язык. Выведи только перевод, без пояснений. Сохраняй заполнители вида ⟦G1⟧ и ⟦G2⟧ в исходном виде; не пропускай, не переписывай и не переводи их:\n\n'
+  },
+  pt: {
+    plain: 'Traduza o texto a seguir para português. Retorne apenas a tradução, sem explicações:\n\n',
+    glossary: 'Traduza o texto a seguir para português. Retorne apenas a tradução, sem explicações. Preserve marcadores como ⟦G1⟧ e ⟦G2⟧ exatamente como aparecem; não os omita, reescreva ou traduza:\n\n'
+  }
+})
 const TRANSLATION_SAMPLING = Object.freeze({
   temperature: 0.7,
   top_p: 0.6,
@@ -377,8 +501,44 @@ const TRANSLATION_SAMPLING = Object.freeze({
 })
 const GLOSSARY_PLACEHOLDER_PATTERN = /⟦G\d+⟧/
 
-function translationPromptFor(text) {
-  return (GLOSSARY_PLACEHOLDER_PATTERN.test(text) ? TRANSLATE_GLOSSARY_PROMPT : TRANSLATE_INSTRUCTION_PROMPT) + text
+function targetLanguageOf(config) {
+  const value = String((config && config.targetLanguage) || '').trim()
+  return TARGET_LANGUAGES[value] ? value : TRANSLATION_TARGET_LANG
+}
+
+// 1.7.2: Whisper base often misclassifies anime/Japanese speech as zh on short
+// noisy chunks; once that wrong language is locked, original captions turn
+// into gibberish Chinese and pass-through skips translation. When Whisper says
+// zh but the already-decoded SenseVoice result says another supported language
+// with real text, trust SenseVoice for both text and language.
+function shouldUseSenseLanguageFallback(whisperLanguage, senseLanguage, senseText) {
+  const wl = String(whisperLanguage || '').trim().toLowerCase().split(/[-_]/)[0]
+  const sl = String(senseLanguage || '').trim().toLowerCase().split(/[-_]/)[0]
+  if (sl !== 'ja' && sl !== 'ko' && sl !== 'en' && sl !== 'yue') return false
+  if (wl && wl !== 'zh') return false
+  const text = String(senseText || '').trim()
+  return text.length >= 2 && !/^[\s\p{P}\p{S}]+$/u.test(text)
+}
+
+function isTargetPassThrough(text, language, config) {
+  const target = targetLanguageOf(config)
+  const lang = String(language || '').toLowerCase()
+  if (target === 'zh-Hans') {
+    return isMostlyChinese(text) && (lang === 'zh' || lang === 'yue' || (!lang && config && config.sourceLanguage === 'zh'))
+  }
+  if (target === 'zh-Hant') return false
+  const targetBase = target.split('-')[0].toLowerCase()
+  return Boolean(lang && lang.split(/[-_]/)[0] === targetBase)
+}
+
+function dictionaryAllowedFor(config) {
+  return Boolean(config && config.dictionaryEnabled !== false && targetLanguageOf(config) === 'zh-Hans')
+}
+
+function translationPromptFor(text, targetLanguage) {
+  const target = TARGET_LANGUAGES[targetLanguage] ? targetLanguage : TRANSLATION_TARGET_LANG
+  const prompts = TRANSLATE_PROMPTS[target] || TRANSLATE_PROMPTS[TRANSLATION_TARGET_LANG]
+  return (GLOSSARY_PLACEHOLDER_PATTERN.test(text) ? prompts.glossary : prompts.plain) + text
 }
 
 function translationMaxTokens(text, stream) {
@@ -394,7 +554,7 @@ function buildTranslationBody(config, text, previousPair, stream) {
     model: config.model,
     // 1.2.10: pure single-turn prompt (previous context messages increased
     // latency in A/B and are kept out of the live request for now).
-    messages: [{ role: 'user', content: translationPromptFor(value) }],
+    messages: [{ role: 'user', content: translationPromptFor(value, targetLanguageOf(config)) }],
     ...TRANSLATION_SAMPLING,
     max_tokens: translationMaxTokens(value, stream),
     stream: Boolean(stream),
@@ -762,7 +922,8 @@ function translationCacheKey(config, text, glossaryHash) {
   const baseUrl = String((config && config.baseUrl) || '').trim().replace(/\/+$/, '')
   const model = String((config && config.model) || '').trim()
   const glossary = String(glossaryHash || 'none').replace(/[^a-z0-9_-]/gi, '').slice(0, 24) || 'none'
-  return `v3|${TRANSLATION_TARGET_LANG}|p${TRANSLATION_PROMPT_VERSION}|${baseUrl}|${model}|g${glossary}|${normalized}`
+  const target = targetLanguageOf(config)
+  return `v3|${target}|p${TRANSLATION_PROMPT_VERSION}|${baseUrl}|${model}|g${glossary}|${normalized}`
 }
 
 // 1.2.8 keeps read-through compatibility with 1.2.4–1.2.7 cache keys so
@@ -778,7 +939,8 @@ function translationLegacyCacheKey(config, text) {
   if (!normalized) return ''
   const baseUrl = String((config && config.baseUrl) || '').trim().replace(/\/+$/, '')
   const model = String((config && config.model) || '').trim()
-  return `v2|${TRANSLATION_TARGET_LANG}|p${TRANSLATION_PROMPT_VERSION}|${baseUrl}|${model}|${normalized}`
+  const target = targetLanguageOf(config)
+  return `v2|${target}|p${TRANSLATION_PROMPT_VERSION}|${baseUrl}|${model}|${normalized}`
 }
 
 function isPersistableCacheSource(text) {
@@ -791,7 +953,7 @@ function translationCacheMeta(config, text) {
     sourceText: String(text || '').slice(0, 500),
     model: String((config && config.model) || ''),
     baseUrl: String((config && config.baseUrl) || '').trim().replace(/\/+$/, ''),
-    targetLang: TRANSLATION_TARGET_LANG,
+    targetLang: targetLanguageOf(config),
     promptVersion: TRANSLATION_PROMPT_VERSION
   }
 }
@@ -802,30 +964,81 @@ function translationHeaders(config) {
   return headers
 }
 
+const TRANSLATION_RETRYABLE_STATUS = new Set([429, 503])
+const TRANSLATION_MAX_RETRIES = 2
+
+function retryAfterMsFromHeader(value, attempt) {
+  const fallback = Math.min(3000, 400 * Math.pow(2, attempt))
+  const raw = String(value || '').trim()
+  if (!raw) return fallback
+  const seconds = Number(raw)
+  if (Number.isFinite(seconds)) return Math.max(150, Math.min(8000, Math.round(seconds * 1000)))
+  const at = Date.parse(raw)
+  if (Number.isFinite(at)) return Math.max(150, Math.min(8000, at - Date.now()))
+  return fallback
+}
+
+function waitAbortable(ms, externalSignal) {
+  return new Promise((resolve, reject) => {
+    if (externalSignal && externalSignal.aborted) {
+      const aborted = new Error('翻译已取消')
+      aborted.name = 'AbortError'
+      reject(aborted)
+      return
+    }
+    const timer = setTimeout(() => {
+      if (externalSignal) externalSignal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      const aborted = new Error('翻译已取消')
+      aborted.name = 'AbortError'
+      reject(aborted)
+    }
+    if (externalSignal) externalSignal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 async function translateWithQwen(text, config, previousPair, timeoutMs) {
   const url = chatCompletionsUrl(config.baseUrl)
   const body = buildTranslationBody(config, text, previousPair, false)
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs || 15000)
+  let timedOut = false
+  const timer = setTimeout(() => { timedOut = true; controller.abort() }, timeoutMs || 15000)
   try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: translationHeaders(config),
-      body: JSON.stringify(body),
-      signal: controller.signal
-    })
-    if (!response.ok) {
+    let attempt = 0
+    while (true) {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: translationHeaders(config),
+        body: JSON.stringify(body),
+        signal: controller.signal
+      })
+      if (response.ok) {
+        const data = await response.json()
+        const message = data && data.choices && data.choices[0] && data.choices[0].message
+        const translation = cleanTranslation(message && typeof message.content === 'string' ? message.content : '')
+        if (!translation) throw new Error('翻译接口返回了空译文')
+        return translation
+      }
       let detail = ''
       try { detail = (await response.text()).slice(0, 200) } catch (error) { detail = '' }
-      throw new Error(`翻译接口 HTTP ${response.status}${detail ? ' ' + detail : ''}`)
+      if (TRANSLATION_RETRYABLE_STATUS.has(response.status) && attempt < TRANSLATION_MAX_RETRIES) {
+        const delay = retryAfterMsFromHeader(response.headers.get('retry-after'), attempt)
+        attempt += 1
+        log(`translate HTTP ${response.status} retry ${attempt}/${TRANSLATION_MAX_RETRIES} in ${delay}ms`)
+        await waitAbortable(delay, controller.signal)
+        continue
+      }
+      const err = new Error(`翻译接口 HTTP ${response.status}${detail ? ' ' + detail : ''}`)
+      err.status = response.status
+      throw err
     }
-    const data = await response.json()
-    const message = data && data.choices && data.choices[0] && data.choices[0].message
-    const translation = cleanTranslation(message && typeof message.content === 'string' ? message.content : '')
-    if (!translation) throw new Error('翻译接口返回了空译文')
-    return translation
   } catch (error) {
-    if (error && error.name === 'AbortError') throw new Error('翻译接口超时')
+    if (error && error.name === 'AbortError') {
+      throw new Error(timedOut ? '翻译接口超时' : '翻译已取消')
+    }
     throw error
   } finally {
     clearTimeout(timer)
@@ -884,16 +1097,30 @@ async function translateStreamWithQwen(text, config, previousPair, timeoutMs, op
   }
 
   try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: translationHeaders(config),
-      body: JSON.stringify(body),
-      signal: controller.signal
-    })
-    if (!response.ok) {
+    let attempt = 0
+    let response
+    while (true) {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: translationHeaders(config),
+        body: JSON.stringify(body),
+        signal: controller.signal
+      })
+      if (response.ok) break
       let detail = ''
       try { detail = (await response.text()).slice(0, 200) } catch (error) { detail = '' }
-      throw new Error(`翻译接口 HTTP ${response.status}${detail ? ' ' + detail : ''}`)
+      if (TRANSLATION_RETRYABLE_STATUS.has(response.status) && attempt < TRANSLATION_MAX_RETRIES && !externalSignal?.aborted) {
+        const delay = retryAfterMsFromHeader(response.headers.get('retry-after'), attempt)
+        attempt += 1
+        log(`translate-stream HTTP ${response.status} retry ${attempt}/${TRANSLATION_MAX_RETRIES} in ${delay}ms`)
+        await waitAbortable(delay, controller.signal)
+        accumulated = ''
+        emitted = ''
+        continue
+      }
+      const err = new Error(`翻译接口 HTTP ${response.status}${detail ? ' ' + detail : ''}`)
+      err.status = response.status
+      throw err
     }
 
     const contentType = String(response.headers.get('content-type') || '').toLowerCase()
@@ -1212,7 +1439,9 @@ function createSubtitleEngine(options) {
       restartAttempts: 0,
       generation: 0,
       pending: new Map(),
-      reqSeq: 0
+      reqSeq: 0,
+      watchdogRestarts: 0,
+      lastWatchdogAt: 0
     }
   }
 
@@ -1239,6 +1468,7 @@ function createSubtitleEngine(options) {
 
   function resolveEngineName(rawConfig) {
     const config = sanitizeSubtitleConfig(rawConfig || getConfig(), DEFAULT_SUBTITLE_CONFIG)
+    if (!isLocalAsrSupported()) return 'external'
     const pref = config.engine || 'auto'
     const language = config.sourceLanguage || 'auto'
     const sense = slots.sensevoice
@@ -1261,24 +1491,39 @@ function createSubtitleEngine(options) {
 
   function getStatus() {
     const config = sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG)
-    const engine = sessionEngine || resolveEngineName(config)
-    const slot = slots[engine] || slots.sensevoice
+    const localAsr = isLocalAsrSupported()
+    const capture = getSubtitleCaptureAvailability(config, process.platform)
+    const engine = localAsr ? (sessionEngine || resolveEngineName(config)) : 'external'
+    const slot = localAsr ? (slots[engine] || slots.sensevoice) : slots.external
     const info = slotInfo(engine)
     return {
-      available: process.platform === 'win32',
-      loading: slot.loading,
-      ready: slot.ready,
-      error: slot.error,
+      available: localAsr ? true : capture.available,
+      loading: localAsr ? slot.loading : false,
+      ready: localAsr ? slot.ready : capture.available,
+      error: localAsr ? slot.error : capture.error,
       active,
       translationEnabled: isTranslationEnabled(config),
       engine,
       model: info.label,
       worker: info.model,
       language: sessionLanguage || 'auto',
+      targetLanguage: targetLanguageOf(config),
+      ttsEnabled: config.ttsEnabled === true,
+      platform: process.platform,
+      externalOnly: !localAsr,
+      captureExperimental: !localAsr,
       smartTurn: semanticTurn.status(),
       engines: {
-        sensevoice: { ready: slots.sensevoice.ready, loading: slots.sensevoice.loading, error: slots.sensevoice.error },
-        whisper: { ready: slots.whisper.ready, loading: slots.whisper.loading, error: slots.whisper.error },
+        sensevoice: {
+          ready: localAsr && slots.sensevoice.ready,
+          loading: localAsr && slots.sensevoice.loading,
+          error: localAsr ? slots.sensevoice.error : '仅 Windows 内置本地识别模型'
+        },
+        whisper: {
+          ready: localAsr && slots.whisper.ready,
+          loading: localAsr && slots.whisper.loading,
+          error: localAsr ? slots.whisper.error : '仅 Windows 内置本地识别模型'
+        },
         external: { ready: true, loading: false, error: '' }
       }
     }
@@ -1314,17 +1559,60 @@ function createSubtitleEngine(options) {
   function scheduleRestart(kind) {
     const slot = slots[kind]
     if (stopping || slot.restartTimer) return
-    if (slot.restartAttempts >= 3) {
+    if (slot.restartAttempts >= ASR_MAX_WORKER_RESTARTS) {
       slot.error = slot.error || (slotInfo(kind).label + ' 多次启动失败')
       log(`${kind} restart limit reached`)
       emitStatus()
       return
     }
     slot.restartAttempts += 1
+    const delay = Math.min(8000, 1500 * slot.restartAttempts)
     slot.restartTimer = setTimeout(() => {
       slot.restartTimer = null
       if (!stopping) spawnSlot(kind)
-    }, 1500)
+    }, delay)
+  }
+
+  // Watchdog: a worker can accept a request and then hang forever (sherpa /
+  // onnxruntime native deadlock). A request or model-load timeout must actually
+  // recycle the child process instead of leaving the queue blocked forever.
+  function watchdogRestartSlot(kind, reason) {
+    const slot = slots[kind]
+    if (stopping || !slot.worker) return
+    const now = Date.now()
+    if (now - slot.lastWatchdogAt > 5 * 60 * 1000) slot.watchdogRestarts = 0
+    slot.lastWatchdogAt = now
+    const label = slotInfo(kind).label
+    if (slot.watchdogRestarts >= ASR_MAX_WORKER_RESTARTS) {
+      const message = label + ' 多次无响应，已停止自动重启（请重启应用或切换识别引擎）'
+      slot.error = message
+      const target = slot.worker
+      slot.worker = null
+      slot.generation += 1
+      slot.ready = false
+      slot.loading = false
+      try { target.terminate() } catch (error) { /* ignore */ }
+      rejectSlotPending(slot, new Error(message))
+      resolveWaiters()
+      emitStatus()
+      log(`${kind} watchdog limit reached: ${reason || ''}`)
+      return
+    }
+    slot.watchdogRestarts += 1
+    slot.restartAttempts = 0
+    const message = label + (reason ? ` ${reason}` : ' 无响应，已由看门狗重启')
+    slot.error = message
+    const target = slot.worker
+    slot.worker = null
+    slot.generation += 1
+    slot.ready = false
+    slot.loading = false
+    try { target.terminate() } catch (error) { /* ignore */ }
+    rejectSlotPending(slot, new Error(message))
+    resolveWaiters()
+    emitStatus()
+    log(`${kind} watchdog restart #${slot.watchdogRestarts}: ${reason || 'no response'}`)
+    scheduleRestart(kind)
   }
 
   function handleSlotMessage(kind, message) {
@@ -1356,6 +1644,7 @@ function createSubtitleEngine(options) {
       if (!item) return
       slot.pending.delete(message.id)
       clearTimeout(item.timer)
+      slot.watchdogRestarts = 0
       if (message.error) item.reject(new Error(message.error))
       else item.resolve(message)
     }
@@ -1508,8 +1797,10 @@ function createSubtitleEngine(options) {
         reject,
         timer: setTimeout(() => {
           readyWaiters.delete(waiter)
-          reject(new Error(slot.error || (slotInfo(kind).label + ' 加载超时')))
-        }, timeoutMs || 20000)
+          const message = slot.error || (slotInfo(kind).label + ' 加载超时')
+          if (!slot.ready && !stopping) watchdogRestartSlot(kind, '加载超时，已由看门狗重启')
+          reject(new Error(message))
+        }, timeoutMs || ASR_READY_TIMEOUT_MS)
       }
       readyWaiters.add(waiter)
     })
@@ -1525,8 +1816,10 @@ function createSubtitleEngine(options) {
       const timer = setTimeout(() => {
         if (!slot.pending.has(id)) return
         slot.pending.delete(id)
-        reject(new Error('语音识别超时'))
-      }, timeoutMs || 30000)
+        const message = '语音识别超时'
+        reject(new Error(message))
+        if (!stopping) watchdogRestartSlot(slot.kind, '识别请求超时，已由看门狗重启')
+      }, timeoutMs || ASR_REQUEST_TIMEOUT_MS)
       slot.pending.set(id, { resolve, reject, timer })
       try {
         slot.worker.postMessage(Object.assign({ type, id }, extra))
@@ -1620,6 +1913,7 @@ function createSubtitleEngine(options) {
     const payload = Object.assign({
       id: utt.id,
       translation,
+      targetLanguage: targetLanguageOf(getConfig()),
       translated: false,
       done: false,
       error: '',
@@ -1693,9 +1987,8 @@ function createSubtitleEngine(options) {
     utterances.delete(utt.id)
   }
 
-  function isChinesePassThrough(text, language, config) {
-    const lang = String(language || '').toLowerCase()
-    return isMostlyChinese(text) && (lang === 'zh' || lang === 'yue' || (!lang && config.sourceLanguage === 'zh'))
+  function dictionaryAllowedFor(config) {
+    return config && config.dictionaryEnabled !== false && targetLanguageOf(config) === 'zh-Hans'
   }
 
   function abortPendingTranslations() {
@@ -1727,6 +2020,7 @@ function createSubtitleEngine(options) {
       translated: Boolean(translated),
       error: error || '',
       language: utt.language || sessionLanguage || '',
+      targetLanguage: targetLanguageOf(getConfig()),
       final: true,
       ts: Date.now()
     })
@@ -1762,9 +2056,9 @@ function createSubtitleEngine(options) {
     if (!isTranslationEnabled(config)) return
     const candidate = String(utt.lastHypothesis || utt.committedText || '').trim()
     if (!candidate || !isUsefulPreviewSource(candidate)) return
-    if (isChinesePassThrough(candidate, utt.language, config)) return
-    // Known short phrases do not need a speculative API request.
-    const specDictHit = translationDictionary.lookup(candidate, { lang: utt.language })
+    if (isTargetPassThrough(candidate, utt.language, config)) return
+    // Known short phrases do not need a speculative API request (zh-Hans only).
+    const specDictHit = dictionaryAllowedFor(config) ? translationDictionary.lookup(candidate, { lang: utt.language }) : null
     if (specDictHit) {
       utt.speculative = {
         source: candidate,
@@ -1858,7 +2152,7 @@ function createSubtitleEngine(options) {
     if (!isTranslationEnabled(config)) return
     const glossaryHash = translationDictionary.getGlossaryHash()
 
-    if (isChinesePassThrough(committed, utt.language, config)) {
+    if (isTargetPassThrough(committed, utt.language, config)) {
       if (committed === utt.translatingSource && utt.partialDone) return
       utt.translatingSource = committed
       utt.partialTranslation = committed
@@ -1887,7 +2181,7 @@ function createSubtitleEngine(options) {
 
     // 1.2.6: bundled phrase pack + user glossary answer short known lines
     // locally, skipping both the KV cache lookup and the API request.
-    const dictHit = translationDictionary.lookup(source, { lang: utt.language })
+    const dictHit = dictionaryAllowedFor(config) ? translationDictionary.lookup(source, { lang: utt.language }) : null
     if (dictHit) {
       if (utt.translationInFlight) abortPartialTranslation(utt)
       const alreadySame = utt.translatingSource === source && utt.partialDone &&
@@ -2050,7 +2344,7 @@ function createSubtitleEngine(options) {
       finishUtteranceResult(utt, text, '', false, '')
       return
     }
-    if (isChinesePassThrough(text, language, config)) {
+    if (isTargetPassThrough(text, language, config)) {
       previousPair = { source: text, translation: text }
       lastSource = text
       finishUtteranceResult(utt, text, text, true, '')
@@ -2060,7 +2354,7 @@ function createSubtitleEngine(options) {
     // Same source seen before (repeat line, looped video, or a finished
     // partial clause): reuse cached translation without another API request.
     // 1.2.6: first try the offline phrase pack/glossary, then the KV cache.
-    const dictHit = translationDictionary.lookup(text, { lang: language })
+    const dictHit = dictionaryAllowedFor(config) ? translationDictionary.lookup(text, { lang: language }) : null
     if (dictHit) {
       previousPair = { source: text, translation: dictHit.translation }
       lastSource = text
@@ -2334,6 +2628,40 @@ function createSubtitleEngine(options) {
     return buffer
   }
 
+  async function readResponseTextBounded(response, maxBytes) {
+    const declared = Number(response.headers && response.headers.get('content-length'))
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      try { if (response.body && typeof response.body.cancel === 'function') await response.body.cancel() } catch (error) { /* ignore */ }
+      throw new Error('外置 ASR 响应超过 1MB 上限')
+    }
+    if (response.body && typeof response.body.getReader === 'function') {
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder('utf-8')
+      let total = 0
+      let text = ''
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (!value) continue
+          total += value.byteLength || value.length || 0
+          if (total > maxBytes) {
+            try { await reader.cancel() } catch (error) { /* ignore */ }
+            throw new Error('外置 ASR 响应超过 1MB 上限')
+          }
+          text += decoder.decode(value, { stream: true })
+        }
+        text += decoder.decode()
+        return text
+      } finally {
+        try { reader.releaseLock() } catch (error) { /* ignore */ }
+      }
+    }
+    const raw = await response.text()
+    if (Buffer.byteLength(raw, 'utf8') > maxBytes) throw new Error('外置 ASR 响应超过 1MB 上限')
+    return raw
+  }
+
   async function transcribeExternalPcm(pcm, config, timeoutMs = 30000) {
     const endpoint = externalAsrEndpoint(config.externalAsrUrl)
     if (!endpoint) throw new Error('外置 ASR 地址未配置')
@@ -2346,10 +2674,19 @@ function createSubtitleEngine(options) {
     const headers = {}
     if (config.externalAsrApiKey) headers.Authorization = `Bearer ${config.externalAsrApiKey}`
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), Number(timeoutMs) > 0 ? Number(timeoutMs) : 30000)
+    let timedOut = false
+    const timeoutValue = Number(timeoutMs) > 0 ? Number(timeoutMs) : 30000
+    const timer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, timeoutValue)
     try {
       const response = await fetch(endpoint, { method: 'POST', headers, body: form, signal: controller.signal })
-      const raw = await response.text()
+      const declared = Number(response.headers.get('content-length'))
+      if (Number.isFinite(declared) && declared > MAX_EXTERNAL_ASR_RESPONSE_BYTES) {
+        throw new Error('外置 ASR 响应超过 1MB 上限')
+      }
+      const raw = await readResponseTextBounded(response, MAX_EXTERNAL_ASR_RESPONSE_BYTES)
       if (!response.ok) throw new Error(`外置 ASR HTTP ${response.status}: ${raw.slice(0, 120)}`)
       let data = {}
       try { data = JSON.parse(raw) } catch (error) { throw new Error('外置 ASR 返回不是有效 JSON') }
@@ -2358,6 +2695,11 @@ function createSubtitleEngine(options) {
         : (typeof data.transcription === 'string' ? data.transcription : (typeof data.result === 'string' ? data.result : ''))
       const language = String(data.language || data.lang || '').toLowerCase()
       return { text, language: language === 'auto' ? '' : language }
+    } catch (error) {
+      if (timedOut || (error && error.name === 'AbortError')) {
+        throw new Error(`外置 ASR 请求超时（${Math.round(timeoutValue / 1000)} 秒）`)
+      }
+      throw error
     } finally {
       clearTimeout(timer)
     }
@@ -2396,7 +2738,7 @@ function createSubtitleEngine(options) {
             finalizeUtteranceText(utt, text, detectedLanguage)
             continue
           }
-          const result = await requestSlot(slots.whisper, 'transcribe', { pcm: item.pcm, language }, 30000)
+          let result = await requestSlot(slots.whisper, 'transcribe', { pcm: item.pcm, language }, 30000)
           if (!active || utt.epoch !== sessionId) continue
           const durationMs = item.durationMs || utt.durationMs || 0
           let senseResult = null
@@ -2408,7 +2750,19 @@ function createSubtitleEngine(options) {
             }
           }
           if (!active || utt.epoch !== sessionId) continue
-          const text = cleanTranscript(result.text)
+          let text = cleanTranscript(result.text)
+          const rawLanguage = result.language || (language === 'auto' ? '' : language)
+          let detectedLanguage = rawLanguage
+          const autoSource = (config.sourceLanguage || 'auto') === 'auto'
+          const senseLanguage = senseResult && senseResult.language ? String(senseResult.language).toLowerCase() : ''
+          const senseText = senseResult ? cleanTranscript(senseResult.text) : ''
+          let correctedFrom = ''
+          if (autoSource && shouldUseSenseLanguageFallback(rawLanguage, senseLanguage, senseText)) {
+            correctedFrom = rawLanguage || 'auto'
+            detectedLanguage = senseLanguage
+            text = senseText
+            result = Object.assign({}, result, { language: senseLanguage, corrected: true })
+          }
           const music = senseResult
             ? isMusicResult(senseResult, durationMs)
             : isExplicitMusicTranscript(text)
@@ -2421,13 +2775,14 @@ function createSubtitleEngine(options) {
             discardUtterance(utt)
             continue
           }
-          let detectedLanguage = result.language || (language === 'auto' ? '' : language)
-          if (language === 'auto' && !sessionLanguage && result.detectedLanguage) {
-            sessionLanguage = result.language || result.detectedLanguage
+          if (autoSource && !sessionLanguage && detectedLanguage) {
+            const confidence = Number(result.confidence)
+            const confident = result.corrected === true || !Number.isFinite(confidence) || confidence >= 1.5
+            if (confident) sessionLanguage = detectedLanguage
           }
           utt.language = detectedLanguage || ''
           emitOriginal(utt, text, false)
-          log(`whisper final chars=${text.length} lang=${detectedLanguage || 'auto'}`)
+          log(`whisper final chars=${text.length} lang=${detectedLanguage || 'auto'}${correctedFrom ? ` correctedFrom=${correctedFrom}` : ''}${Number.isFinite(Number(result.confidence)) ? ` conf=${Number(result.confidence).toFixed(2)}` : ''}${senseLanguage ? ` sense=${senseLanguage}` : ''}`)
           finalizeUtteranceText(utt, text, detectedLanguage)
         } catch (error) {
           if (active && utt.epoch === sessionId) log('whisper transcribe failed: ' + ((error && error.message) || error))
@@ -2712,8 +3067,9 @@ function createSubtitleEngine(options) {
   }
 
   async function beginCapture() {
-    if (process.platform !== 'win32') throw new Error('实时字幕目前只支持 Windows')
     const config = sanitizeSubtitleConfig(getConfig(), DEFAULT_SUBTITLE_CONFIG)
+    const capture = getSubtitleCaptureAvailability(config, process.platform)
+    if (!capture.available) throw new Error(capture.error)
     let engine = resolveEngineName(config)
     if (engine === 'external') {
       if (!String(config.externalAsrUrl || '').trim()) throw new Error('外置 ASR 地址未配置')
@@ -2830,6 +3186,8 @@ module.exports = {
   createSubtitleEngine,
   sanitizeSubtitleConfig,
   migrateLegacySubtitleDefaults,
+  isLocalAsrSupported,
+  getSubtitleCaptureAvailability,
   isTranslationEnabled,
   DEFAULT_SUBTITLE_CONFIG,
   SUBTITLE_CONFIG_VERSION,
@@ -2864,6 +3222,15 @@ module.exports = {
   translationLegacyCacheKey,
   MIN_PERSIST_CACHE_CHARS,
   TRANSLATION_TARGET_LANG,
+  TARGET_LANGUAGES,
+  TARGET_LANGUAGE_IDS,
+  targetLanguageOf,
+  translationPromptFor,
+  isTargetPassThrough,
+  shouldUseSenseLanguageFallback,
   TRANSLATION_PROMPT_VERSION,
+  TRANSLATION_RETRYABLE_STATUS,
+  TRANSLATION_MAX_RETRIES,
+  retryAfterMsFromHeader,
   cleanTranslation
 }

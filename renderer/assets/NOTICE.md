@@ -1,7 +1,10 @@
 # Map data
 
-`countries.json` is derived from Natural Earth's 1:110m Admin 0 Countries data.
-Natural Earth data is in the public domain.
+`countries.json` (higher-detail 1:50m) and `countries-world.json` (overview
+1:110m) are derived from Natural Earth's Admin 0 Countries data. The renderer
+cross-fades between the overview and detailed layers when zooming the globe
+(absorbed from upstream TV Atlas commit c559a6e). Natural Earth data is in the
+public domain.
 
 Source: https://www.naturalearthdata.com/
 

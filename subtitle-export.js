@@ -2,7 +2,7 @@
 // Pure formatting so it can be unit-tested without Electron.
 'use strict'
 
-const EXPORT_FORMATS = new Set(['txt', 'csv', 'srt'])
+const EXPORT_FORMATS = new Set(['txt', 'csv', 'srt', 'vtt'])
 
 function normalizeWhitespace(value, max) {
   return String(value === undefined || value === null ? '' : value)
@@ -87,6 +87,17 @@ function buildSrt(records) {
   return blocks.join('\n\n') + (blocks.length ? '\n' : '')
 }
 
+function buildVtt(records) {
+  const blocks = records.map((record, index) => {
+    const next = records[index + 1]
+    let end = record.endMs
+    if (next && end > next.startMs) end = Math.max(record.startMs + 300, next.startMs - 1)
+    const body = srtBody(record).replace(/-->/g, '->')
+    return `${index + 1}\n${formatSrtTime(record.startMs).replace(',', '.')} --> ${formatSrtTime(end).replace(',', '.')}\n${body}`
+  })
+  return 'WEBVTT\n\n' + blocks.join('\n\n') + (blocks.length ? '\n' : '')
+}
+
 function formatSubtitleHistory(rawLines, format) {
   const records = sanitizeExportRecords(rawLines)
   if (!records.length) return ''
@@ -104,6 +115,7 @@ function formatSubtitleHistory(rawLines, format) {
     return '\ufeff' + rows.join('\r\n') + '\r\n'
   }
   if (fmt === 'srt') return buildSrt(records)
+  if (fmt === 'vtt') return buildVtt(records)
   const blocks = records.map(record => {
     const text = srtBody(record)
     const error = record.error ? `\n[翻译失败: ${record.error}]` : ''

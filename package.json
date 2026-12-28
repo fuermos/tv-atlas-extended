@@ -1,7 +1,7 @@
 {
   "name": "tv-atlas-win",
   "productName": "TV Atlas",
-  "version": "1.5.0",
+  "version": "1.9.0",
   "description": "Explore live TV and internet radio from around the world on a rotatable globe — TV Atlas Extended with low-latency Windows Chinese subtitles",
   "author": "TV Atlas port",
   "main": "main.js",
@@ -10,6 +10,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test",
+    "lint:syntax": "node --check main.js && node --check preload.js && node --check subtitle.js && node --check artwork-proxy.js && node --check updater.js && node --check tts-engine.js && node --check tts-cache-store.js && node --check stream-probe.js && node --check network-guard.js && node --check renderer/app.js && node --check renderer/globe.js && node --check renderer/tts-player.js && node --check renderer/source-health.js && node --check renderer/url-safety.js && node --check renderer/tv-utils.js && node --check renderer/library-tools.js && node --check server/core.js",
     "dist": "electron-builder --win portable --x64",
     "dist:linux": "electron-builder --linux AppImage --x64",
     "dist:mac": "electron-builder --mac zip --x64 --arm64",
@@ -42,6 +43,10 @@
       "smart-turn.js",
       "translation-cache-store.js",
       "translation-dictionary.js",
+      "tts-engine.js",
+      "tts-cache-store.js",
+      "stream-probe.js",
+      "network-guard.js",
       "dictionary/**/*",
       "subtitle-whisper-worker.js",
       "subtitle-sensevoice-worker.js",
@@ -152,6 +157,11 @@
     "@huggingface/transformers": "3.4.2",
     "ioredis": "^6.2.0",
     "onnxruntime-node": "1.20.1",
-    "sherpa-onnx-node": "^2.0.4"
+    "sherpa-onnx-node": "^2.0.4",
+    "ws": "^8.23.4"
+  },
+  "overrides": {
+    "sharp": "^0.35.6",
+    "tar": "^8.2.1"
   }
 }

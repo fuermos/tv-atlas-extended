@@ -1,11 +1,45 @@
 # TV Atlas Extended（非官方增强版）
 
-基于 [dincercelik/omarchy-tv-atlas](https://github.com/dincercelik/omarchy-tv-atlas)（MIT）的非官方移植与扩展：保留原版可旋转地球仪、全球电视频道信号点、搜索、收藏、最近观看和随机选台体验，并扩展为 **多平台桌面端 + Docker Web 版 + 收音机模式 + Windows 实时简体中文字幕 + 多主题自定义配色**。
+基于 [dincercelik/omarchy-tv-atlas](https://github.com/dincercelik/omarchy-tv-atlas)（MIT）的非官方移植与扩展：保留原版可旋转地球仪、全球电视频道信号点、搜索、收藏、最近观看和随机选台体验，并扩展为 **多平台桌面端 + Docker Web 版 + 收音机模式 + Windows 内置实时字幕（Linux/macOS 实验性外置 ASR 采集）+ 多语言字幕翻译与 Edge TTS 朗读 + 自定义 M3U/XMLTV EPG + 多主题自定义配色**。
 
 > 本项目与原作者 Dincer Celik、Radio Atlas 作者 Akshar Patel 以及 Famelack 均无关联，不代表其官方发布或背书。
 
 ## 功能特性
 
+- **网络加固、URL 凭据脱敏与主机限流（1.9.0 本地候选）**
+  - **URL 凭据脱敏**：新增共享模块 `renderer/url-safety.js`。自定义源弹窗的状态行、错误信息、EPG 状态、拨测结果、最终重定向地址、导入来源标签、调试快照与诊断信息均隐藏 URL 中的用户名/密码、整个查询参数与片段（显示为 `?…`）；主进程调试 console 日志同样脱敏。可编辑输入框与持久化的原始 M3U/EPG 地址保持不变，便于继续使用带 token 的订阅链接。
+  - **复制脱敏诊断信息**：自定义源弹窗新增「复制脱敏诊断信息」按钮，复制 JSON 快照（版本、平台、EPG 状态与脱敏地址/错误、自定义频道数量与前 5 个示例、源健康度统计）；界面另有提示行说明凭据会自动隐藏。
+  - **按主机限流与 429/503 退避**：新增 `network-guard.js`。流拨测/EPG 拉取默认每主机最多 2 并发、间隔 250ms 排队；遇到 HTTP 429/503 按 `Retry-After`（秒或 HTTP 日期，下限 150ms、上限 8s）或 400ms→800ms 指数退避最多重试 2 次，并对该主机设置冷却；`/stream` 中继每主机最多 6 并发，429/503 时设置冷却且不自动重试。
+  - **DNS pinning 收尾**：拨测/EPG 与 `/stream` 中继在请求前解析并校验全部地址，随后通过自定义 `lookup` 把实际 TCP 连接固定到已校验的公网 IP，不再在连接阶段重新解析；重定向仍逐跳重新校验，最多 4 跳；保留桌面 VPN fake-IP（198.18/19）放行逻辑。User-Agent 更新为 `TV-Atlas/1.9`。
+  - **测试与 CI**：新增 `tests/v190-features.test.js`（URL 脱敏、主机限流并发/间隔/冷却、本地 HTTP 验证 pinned lookup、429/503 重试与错误脱敏、`Retry-After` 解析）；`tools/electron-smoke.js` 检查 `TVUrlSafety` 与诊断按钮；Windows 122 条单测全通过。
+- **安全加固、源健康度、EPG 自动刷新与可访问性（1.8.0 本地候选）**
+  - **安全与资源上限**：流地址拨测、HLS 播放列表与外置 ASR 响应改为流式限长读取（外置 ASR 1MB/30 秒）；SSRF 校验补齐保留网段、IPv6/NAT64 映射与非法主机；XMLTV 拒绝 `<!DOCTYPE`/`<!ENTITY`，M3U 4MB / XMLTV 12MB 上限；HTTP 中继/静态响应加 `nosniff`、`Referrer-Policy`、`X-Frame-Options`；Edge TTS 限制 WebSocket 负载与音频总量。依赖 `sharp@0.35.6`、`tar@^8.2.1` 安全升级，生产依赖 `npm audit` 0 漏洞。
+  - **源健康度阶梯冷却**：频道连续失败 2 次进入 30 分钟冷却、3 次 24 小时、4 次及以上 7 天；成功播放自动清零；上一台/下一台跳过冷却源，列表行显示冷却剩余时间，自定义源弹窗显示冷却统计并可一键重置（最多持久化 500 条）。
+  - **EPG 状态与自动刷新**：自定义源弹窗显示加载中/成功条数/空/失败原因与更新时间，新增「立即刷新」；已保存 EPG 地址加载成功 1 小时后自动后台刷新，失败时保留上次成功节目单；XMLTV 被 DTD/ENTITY 拒绝时明确报错。
+  - **字幕/TTS 看门狗**：ASR worker 加载或识别超时后自动终止并重启（5 分钟内最多 3 次，避免卡死）；TTS 播放超时自动跳过当前句，队列不再永久卡住。
+  - **双细节地球仪与界面字号**：接入上游 `c559a6e` 双细节地图（1:50m 高细节 + 1:110m 世界概览，两国界文件各 177 features）；主题弹窗新增界面字号 100% / 115% / 130%，列表、播放器信息、EPG 与地图提示同步缩放。
+  - **可访问性与 CI**：频道列表可聚焦并维护 `aria-activedescendant`，搜索框补 `aria-label`；新增 `tools/electron-smoke.js`（CI Linux xvfb 下真实 Electron 渲染层探针）与独立生产依赖 `npm audit` job；外置 ASR 设置补充请求/响应协议与限制说明。
+- **修复外语原文/翻译丢失（1.7.2 本地候选）**
+  - **Whisper 语种误判交叉纠正**：`accurate` 模式下 Whisper base 在动漫/背景音乐等短句上易把日语误判为 `zh`，且原先首句检测后会锁定整个会话，导致后续全部按中文转写；又因 `language=zh` 且文本「像中文」被直通规则跳过翻译，悬浮窗再把原文=译文去重，最终只剩怪异中文、原始语言字幕消失。现在同一段音频已解码的 SenseVoice 若给出 `ja/ko/en/yue` 且文本非空，会以 SenseVoice 文本与语言为准（不增加额外推理请求），恢复原文小字 + 中文译文大字；非 `zh` 的 Whisper 结果（es/ca 等）不受影响；`sessionLanguage` 仅在交叉纠正后或置信度 ≥1.5 时锁定，避免首句低置信误判污染会话。
+  - 仍可手动在字幕设置把「源语言」设为实际语言作为兜底；已有误锁会话重启应用或重新开字幕即可。
+- **语音播报小开关 + 原声归零 + 系统本地 TTS + 重复词抑制（1.7.1 本地候选）**
+  - **播报小开关**：播放小窗新增「播报 开 / 播报 关」按钮（与字幕、翻译同样式）；**必须先开启字幕且开启翻译**才有资格开启，任一关闭（或停止字幕、关闭翻译）时立即自动关闭播报并停播，配置同步落盘为关闭；字幕设置里的「语音播报译文」复选框同样受此门控并显示引导提示。
+  - **翻译重复词语不重复读**：朗读前自动折叠连续重复的词语/短语（如「谢谢谢谢谢谢」→「谢谢」、「欢迎来到直播间」×2 → 一次、`hello hello` → 一次、`This is`×3 → 一次），同时保留正常中文叠词（妈妈、看看、哈哈）；相邻句归一化后相同仍只读一次。字幕显示文本不变。
+  - **原声音量调节 + 一键归零**：字幕设置 → 语音播报区域新增「原声音量（电视 / 电台原声）」滑块（0–100%，实时同步播放器音量并落盘）；旁边「原声 0」按钮及播放器控制栏新增的 `0` 小按钮可一键把原声音量调到 0；向上拖动原声音量会自动解除静音。
+  - **TTS 跟读提速**：积压队列改为 latest-wins（最多保留 1 条待播，旧句直接丢弃），正在播报时也允许对下一句 interim 译文节流预取（450ms 节流、单请求在途）；Edge 与系统语音共用重复词折叠与连续去重。
+  - **系统本地 TTS 可选**：新增「语音引擎」选择——`Edge 在线语音（更自然，需要网络）` / `系统本地语音（更快、离线，音色取决于系统）`；系统引擎走 `speechSynthesis`，无网络合成等待，自动按目标语言匹配本地音色，支持试听、语速与音量。当前这台 Windows 上中文可选 Microsoft Huihui（女）、Microsoft Kangkang（男）、Microsoft Yaoyao（女），系统 SAPI 另有 Microsoft Huihui Desktop（zh-CN 女）与 Microsoft Zira Desktop（en-US 女）。
+- **多语言翻译 + Edge TTS 朗读 + 自定义 M3U/EPG + 模块拆分（1.7.0 本地候选）**
+  - **多语言字幕目标语言**：字幕设置新增「翻译目标语言」，支持简体中文（默认）、繁體中文、English、日本語、한국어、Español、Français、Deutsch、Русский、Português 共 10 种；每种语言独立提示词、缓存键与默认音色，短语包/术语表仅在简体中文目标下启用；目标语言与检测语言一致时自动直通。
+  - **翻译重试**：翻译接口返回 HTTP 429 / 503 时按 `Retry-After` 或指数退避重试最多 2 次（单次等待上限 8 秒），流式请求重试前清空半截内容，外部取消可中断。
+  - **Edge TTS 朗读译文**：字幕设置新增「语音播报译文」开关与「播报」小开关，仅朗读最终译文（自动跳过纯音乐/标点/音乐标签），连续重复文本与重复词语只读一次；支持 Edge 在线 10 种语言音色与系统本地语音引擎、语速 -50%～+50%、音量 0～100%、试听测试。Edge TTS 客户端内置 Sec-MS-GEC v2 token，无需 Python 边车；1.7.1 起待播队列只保留最新 1 条（latest-wins），正在播报时也会对下一句 interim 译文做 450ms 节流预取，切台/停止/关闭字幕或翻译立即停播并关闭播报。TTS 语料缓存落盘 `userData/tts-cache`（默认 100 MB / 30 天 LRU），同文本同音色直接命中缓存；字幕设置可查看缓存条目/字节/命中率并清空。
+  - **字幕导出校对**：导出格式新增 WebVTT（`WEBVTT` 头 + 点号时间戳）；新增字幕历史编辑器（最近 200 条可逐条修改原文/译文或删除，导出仍用完整历史）。
+  - **自定义 M3U / XMLTV EPG / 流地址拨测**：标题栏「源」按钮打开面板——支持粘贴或从 URL 加载 M3U 播放列表（清洗 `tvg-id`/台标/分组、仅允许 http/https、最多 500 频道、按当前 TV/Radio 模式导入并持久化）；支持 XMLTV EPG（SSRF 防护拉取、仅解析当前时间前 3 小时至后 48 小时节目、按 `tvg-id` 在播放器信息区显示当前/下一节目、缓存 60 分钟、启动自动刷新）；支持流地址安全拨测（拒绝本机/内网/链路本地与凭据 URL，逐跳复验重定向，返回状态码/类型/耗时/最终地址/ICY 台名）。
+  - **渲染器模块化与大列表**：从 `renderer/app.js` 拆出 `tv-utils.js`、`tts-player.js`、`library-tools.js`；频道列表滚动改为 rAF 节流 + 窗口化复用（`computeWindow`），避免每次滚动重建整屏 DOM。
+- **Linux/macOS 实验性外置 ASR 字幕 + 自动 CI + 高对比主题（1.6.0 本地候选）**
+  - **Linux/macOS 实验性系统音频采集**：字幕设置新增「实验性：允许 Linux/macOS 采集系统音频」开关（默认关闭，仅非 Windows 显示）；开启后识别模式强制为外置 ASR（OpenAI 兼容 `/v1/audio/transcriptions`），内置本地引擎选项禁用；未开启或未填外置 ASR 地址时给出中文引导，配置完成后状态显示「外置 ASR 就绪 · 实验性系统音频采集已开启」。Linux 启用 `PulseaudioLoopbackForScreenShare`（依赖 PulseAudio / PipeWire loopback），macOS 启用 `ScreenCaptureKitAudio`（macOS 13+，需屏幕录制权限）；Linux/macOS 包仍不携带字幕模型。
+  - **GitHub Actions 自动测试**：新增 `.github/workflows/ci.yml`，push `main` 与 PR 时在 Ubuntu / Windows / macOS + Node 22 上自动运行 `npm ci`、`npm run lint:syntax`、`npm test`。
+  - **高对比主题与键盘可访问性**：新增第 7 套主题「高对比」（纯黑底、白字、`#ffe14d` 强调色、3px 黄色焦点环）；帮助页补充 `TAB / SHIFT+TAB` 与 `ENTER / SPACE` 键盘操作说明。
+  - 新增 `tests/subtitle-platform.test.js` 4 条单测；Windows 下跨平台字段保持隐藏、原有内置双引擎行为不变。
 - **安全加固、瘦身与外置 ASR 测试（1.5.0）**
   - **台标代理缓存**：电台图标不再由渲染层直连第三方，改走主进程本地 `/artwork`（Web 版同路由）代理与磁盘缓存；校验 http(s)、无内嵌凭据、主机名合法，每跳含重定向（最多 3 跳）解析并固定公网 IP，8 秒超时、1 MiB、1024×1024，仅接受 PNG/JPEG/GIF/非动画 WebP，拒绝 SVG/HTML；CSP `img-src` 收紧为 `'self' data: http://127.0.0.1:*`。
   - **Linux / macOS 包瘦身**：SenseVoice / Whisper / Smart Turn 模型改为仅 Windows 打包；Linux AppImage 128 MB（原 375 MB）、macOS zip 约 119–124 MB（原 359–363 MB），Windows 保持完整字幕功能。
@@ -14,7 +48,7 @@
 - **收音机整合与 TV / Radio 一键切换（1.3.0）**
   - 顶部新增 `TV / Radio` 切换器：电视继续使用 Famelack 目录；收音机接入免费开放的 **Radio Browser** 公共目录（`de1`/`at1`/`nl1`/`fi1`/`all` 多镜像自动回退），首次加载全球 500 个带地理坐标的热门电台，24 小时本地目录缓存，国家/地区/随机/搜索（按名称与标签合并）与收藏、最近、上次电台全部独立持久化，不与电视收藏混用。
   - 收音机播放舞台：显示 LIVE RADIO 台标（加载失败回退 FM 占位）、电台名称、国家/编码/码率/标签、动态光晕与均衡器动画；流媒体统一经本地 `/stream` 中继以支持 **M3U / PLS / M3U8** 播放列表解析（自动提取首个流 302 跳转，HLS 继续重写播放）；收音机主页按钮可在系统浏览器打开。
-  - **收音机也能用实时字幕与翻译**：Windows 下沿用系统回环音频采集正在播放的收音机声音，`字幕` 开关与电视共用识别/翻译管线（Linux/macOS 仍不启用实时字幕）。
+  - **收音机也能用实时字幕与翻译**：Windows 下沿用系统回环音频采集正在播放的收音机声音，`字幕` 开关与电视共用识别/翻译管线；1.6.0 起 Linux/macOS 可在字幕设置中开启实验性系统音频采集并配合外置 ASR 使用。
   - 已验证真实播放 `Jazz24`、`101 SMOOTH JAZZ` 等电台，搜索/收藏/模式切换隔离与持久化通过探针验证。
   - **收音机 PiP 底部独立字幕带（1.3.1）**：舞台区底部预留字幕空间（普通 124px / expanded 170px），字幕贴底全宽深色渐变、仅显示当前行且原文/译文各最多 2 行、隐藏普通 chip 与重复“翻译中…”，解决字幕遮挡台名/台标；电视模式保持原覆盖样式。
 - **字幕 / 翻译双开关（1.3.0）**
@@ -100,7 +134,7 @@ npm install
 
 ```powershell
 npx electron-builder --win portable --x64 --publish never
-# 生成 dist\TV-Atlas-1.5.0-win-x64.exe（便携单文件）
+# 生成 dist\TV-Atlas-1.6.0-win-x64.exe（便携单文件）
 ```
 
 构建配置会把 `subtitle-whisper-worker.js`、`subtitle-sensevoice-worker.js` 与 `node_modules` 解包到 `resources/app.asar.unpacked`，并把 `whisper/models`、`sensevoice/models/sense-voice`、`smart-turn/models` 分别放入 `resources/whisper/models`、`resources/sensevoice/models/sense-voice`、`resources/smart-turn/models`。`dist/`、`test-shots/`、`whisper/models/`、`sensevoice/models/` 与 `smart-turn/models/` 均不提交到仓库。
@@ -112,11 +146,23 @@ npm run dist:linux   # 生成 Linux x64 AppImage
 npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux 环境交叉构建）
 ```
 
-当前实时字幕仅在 Windows 启用（依赖 Windows 系统回环音频采集）；Linux / macOS 桌面端与 Web 版不显示字幕按钮。**1.5.0 起字幕模型仅随 Windows 包打包**（`build.win.extraResources`），Linux / macOS 包不再包含 `sensevoice` / `whisper` / `smart-turn` 模型，无需执行 `npm run model:fetch` 即可构建；如果后续在 Linux / macOS 启用实时字幕，需要重新加回模型或改为按需下载（1.3.0 起 TV/Radio 双源、字幕/翻译双开关、多主题自定义配色在所有桌面平台可用）。
+Windows 下实时字幕默认启用内置本地模型（SenseVoice / Whisper）与系统回环采集；**1.5.0 起字幕模型仅随 Windows 包打包**（`build.win.extraResources`），Linux / macOS 包不包含 `sensevoice` / `whisper` / `smart-turn` 模型，无需执行 `npm run model:fetch` 即可构建。**1.6.0 起 Linux / macOS 支持实验性实时字幕**：需在字幕设置勾选「实验性：允许 Linux/macOS 采集系统音频」并配置外置 ASR 地址（Linux 需要 PulseAudio / PipeWire loopback；macOS 13+ 需要屏幕录制权限）；默认关闭、仅外置 ASR，Web 版不启用实时字幕（1.3.0 起 TV/Radio 双源、字幕/翻译双开关、多主题自定义配色在所有桌面平台可用）。
 
-当前源码版本为 1.5.0（四平台已发布 GitHub Release [`v1.5.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.5.0)，release id `496753632`，tag 指向 `8e741fc`；四平台资产均 `state=uploaded` 且 digest 与本地一致：Windows asset id `937524290`、Linux `937533164`、macOS x64 `937535221`、macOS arm64 `937537494`；台标代理缓存与 SSRF 加固、Linux/macOS 包移除无用字幕模型瘦身、外置 ASR 连接测试、吸收 TV Atlas v1.1.0 与 Radio Atlas 上游改进；修复无效 `package-lock.json`）。1.4.1 已发布 GitHub Release [`v1.4.1`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.4.1)：外置 ASR、字幕显示二选一、检测语言标签、悬浮窗可关闭、字幕设置移到主窗口顶栏；1.3.1–1.3.5 的收音机字幕 dock、国家信息、两行放大字幕和翻译缓存预载均已包含。1.3.0 已发布 GitHub Release [`v1.3.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.3.0)，release id `493855504`，tag 指向 `6591da5`；四平台资产：`TV-Atlas-1.3.0-win-x64.exe`、`TV-Atlas-1.3.0-linux-x64.AppImage`、`TV-Atlas-1.3.0-mac-x64.zip`、`TV-Atlas-1.3.0-mac-arm64.zip`，本地保留在 `release-1.3.0/`。1.3.0 新增收音机整合（Radio Browser、TV/Radio 切换、M3U/PLS 解析、收音机复用字幕/翻译）、字幕与翻译双开关、6 套主题与自定义配色。1.2.12 已发布 GitHub Release [`v1.2.12`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.12)，release id `489849852`，tag 指向 `e092f20`；四平台资产与本地 `release-1.2.12/` 保留。1.2.11 已发布 GitHub Release [`v1.2.11`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.11)，四平台资产与本地 `release-1.2.11/` 保留。1.2.10 已发布 GitHub Release [`v1.2.10`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.10)，下载 [`TV-Atlas-1.2.10-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.10/TV-Atlas-1.2.10-win-x64.exe)，本地保留在 `release-1.2.10/TV-Atlas-1.2.10-win-x64.exe`。1.2.9 已发布 GitHub Release [`v1.2.9`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.2.9)，下载 [`TV-Atlas-1.2.9-win-x64.exe`](https://github.com/fuermos/tv-atlas-extended/releases/download/v1.2.9/TV-Atlas-1.2.9-win-x64.exe)，本地保留在 `release-1.2.9/TV-Atlas-1.2.9-win-x64.exe`。1.2.8 已发布 GitHub Release `v1.2.8`（本地保留在 `release-1.2.8/`）；1.2.7 已发布 GitHub Release `v1.2.7`（本地保留在 `release-1.2.7/`）；1.2.6 已发布 GitHub Release `v1.2.6`（本地保留在 `release-1.2.6/`）；1.2.5 本地测试构建保留在 `release-1.2.5/`，1.2.4 保留在 `release-1.2.4/`，1.2.3 保留在 `release-1.2.3/`，1.2.1 保留在 `release-1.2.1/`；1.2.2 已发布 GitHub Release `v1.2.2`（Windows 测试包，本地保留在 `release-1.2.2/`）；1.2.0 四平台发布包与 1.1.3 历史包保持不变：
+当前源码版本为 1.9.0（**本地候选版，尚未提交/推送或发布 GitHub Release，等待验收**；按 2026-12-27 巡检日报落地 URL 凭据脱敏、按主机限流与 429/503 退避、DNS pinning 收尾，详见 [releases/v1.9.0.md](docs/wiki/releases/v1.9.0.md)）。`release-1.9.0/` 候选包（未签名，四平台，旧 `release-1.2.0`–`release-1.8.0` 全部保留）：
 
-1.5.0 发布包（未签名，四平台，GitHub Release [`v1.5.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.5.0)）：
+- `TV-Atlas-1.9.0-win-x64.exe`（427,730,190 bytes，SHA-256 `8661DEC4DD5F65E056E55BDA01FD4AAA27893FBA2E7F85559014D4BE3EB01E4B`）：Windows 10/11 x64 便携单文件，含完整字幕模型与系统本地/Edge TTS；打包版 Electron 探针通过（含 `TVUrlSafety` 与脱敏诊断按钮检查）。
+- `TV-Atlas-1.9.0-linux-x64.AppImage`（145,384,042 bytes，SHA-256 `AD9CD9FFB4E3665F18C8EC9730C0C5DE2C0AEB71907B6292F28936CFFA2C6EA7`）：Linux x64 AppImage，不含字幕模型；asar 核验 817 文件、版本 1.9.0、含 `network-guard.js` 与 `renderer/url-safety.js`、无模型。
+- `TV-Atlas-1.9.0-mac-x64.zip`（139,915,181 bytes，SHA-256 `BFA65933DD9E72DC9FA246E10F9D7B72DACF46690ECAE69D0EC065BDC5DA161B`）、`TV-Atlas-1.9.0-mac-arm64.zip`（135,764,345 bytes，SHA-256 `D1EC6EC90FFAFC1079A993AEA82873E3013A2A6998E9D932EBF111CFE88FC8AC`）：macOS Intel / Apple Silicon zip，不含字幕模型，`unzip -tq` 无错误、Info.plist 版本 1.9.0。
+
+上一本地候选 1.8.0 四平台包保留在 `release-1.8.0/`（未发布，详见 [releases/v1.8.0.md](docs/wiki/releases/v1.8.0.md)）。更早本地候选 1.7.2（四平台包保留在 `release-1.7.2/`，未发布，主要修复 Whisper 日语误判为中文导致原始语言字幕丢失与翻译被跳过，详见 [releases/v1.7.2.md](docs/wiki/releases/v1.7.2.md)）：
+
+- `TV-Atlas-1.7.2-win-x64.exe`（427,164,847 bytes，SHA-256 `86399AC9F8DD792AC89D2C00479D7E3B7785D3F309C36B5A562AF724AFABA1AF`）
+- `TV-Atlas-1.7.2-linux-x64.AppImage`（128,446,585 bytes，SHA-256 `719C2EF2C0E004BFE96BC165626CB4A64530C1F75B9861C8B4F2E846ABC38501`）
+- `TV-Atlas-1.7.2-mac-x64.zip`（123,729,798 bytes，SHA-256 `1064796EF7367DB366BB71B60F5781B9AA04BF5A85DD747507433A0120FB1D00`）、`TV-Atlas-1.7.2-mac-arm64.zip`（119,578,962 bytes，SHA-256 `FC31D190505BCA4500F09BB61997B074D686BC5B9AD1106331410214FC8F0321`）
+
+> 1.8.0 起 Linux / macOS 包较 1.7.2 增加约 12–17MB，主要来自 `sharp@0.35.6` 平台原生 `libvips` 依赖（安全升级所需）；1.9.0 包体积与 1.8.0 基本持平（Windows +4.9KB、Linux +4.1KB、macOS +5.1KB）。是否裁剪留待后续评估。
+
+上一发布版本 1.5.0 发布包（未签名，四平台，GitHub Release [`v1.5.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.5.0)）：
 
 - `TV-Atlas-1.5.0-win-x64.exe`（427,085,990 bytes，SHA-256 `40F4F4D2B090908EEE18D08CE4641B7C6EEBCE70DDDF9AB752591004CCEE3F8A`）：Windows 10/11 x64 便携单文件，含完整字幕模型、台标代理缓存、外置 ASR 连接测试、TV/Radio、主题与一键升级。
 - `TV-Atlas-1.5.0-linux-x64.AppImage`（128,368,685 bytes，SHA-256 `39D85426385E2D46F8DFF54B95E1EC08B2F2E3DDB2BF8CF79071E62875102A1E`）：Linux x64 AppImage，不含字幕模型（较 1.4.1 瘦身约 66%），headless 探针通过。

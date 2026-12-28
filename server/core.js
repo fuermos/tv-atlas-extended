@@ -15,6 +15,7 @@ const dns = require('dns').promises
 const net = require('net')
 const { Readable } = require('stream')
 const { createArtworkProxy } = require('../artwork-proxy')
+const { createHostLimiter, pinnedRequest, parseRetryAfterMs } = require('../network-guard.js')
 
 let VERSION = '1.3.0'
 try {
@@ -130,7 +131,7 @@ function isPublicAddress(address) {
     if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) return false
     if (lower.startsWith('fc') || lower.startsWith('fd')) return false
     if (lower.startsWith('ff')) return false
-    if (lower.startsWith('2001:db8')) return false
+    if (lower.startsWith('64:ff9b:') || lower.startsWith('2001:db8')) return false
     const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower)
     if (mapped) return isPublicAddress(mapped[1])
     const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower)
@@ -214,13 +215,55 @@ function extractFirstPlaylistUrl(text, baseUrl) {
 }
 
 function sendText(res, status, text, contentType) {
-  res.writeHead(status, {
-    'Content-Type': contentType || 'text/plain; charset=utf-8',
+  const type = contentType || 'text/plain; charset=utf-8'
+  const headers = {
+    'Content-Type': type,
     'Content-Length': Buffer.byteLength(text),
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*'
-  })
+    'Access-Control-Allow-Origin': '*',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer'
+  }
+  if (/mpegurl|text\/plain/i.test(type)) {
+    headers['Content-Security-Policy'] = "default-src 'none'; sandbox"
+  }
+  res.writeHead(status, headers)
   res.end(text)
+}
+
+async function readStreamTextBounded(response, maxBytes) {
+  const declared = Number(response.headers && response.headers.get('content-length'))
+  const limit = Math.max(1024, Number(maxBytes) || 8 * 1024 * 1024)
+  if (Number.isFinite(declared) && declared > limit) {
+    try { if (response.body && typeof response.body.cancel === 'function') await response.body.cancel() } catch (error) { /* ignore */ }
+    throw new Error('playlist too large')
+  }
+  const body = response.body
+  if (!body || typeof body.getReader !== 'function') {
+    const buffer = Buffer.from(await response.arrayBuffer())
+    if (buffer.length > limit) throw new Error('playlist too large')
+    return buffer
+  }
+  const reader = body.getReader()
+  const chunks = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (!value) continue
+      const chunk = Buffer.from(value)
+      total += chunk.length
+      if (total > limit) {
+        try { await reader.cancel() } catch (error) { /* ignore */ }
+        throw new Error('playlist too large')
+      }
+      chunks.push(chunk)
+    }
+  } finally {
+    try { reader.releaseLock() } catch (error) { /* ignore */ }
+  }
+  return Buffer.concat(chunks, total)
 }
 
 // ---------------------------------------------------------------------------
@@ -234,7 +277,18 @@ function createCore(options = {}) {
   const RADIO_DIR = path.join(CACHE_DIR, 'radio')
   const RADIO_COUNTRY_DIR = path.join(RADIO_DIR, 'countries')
   const RENDERER_DIR = options.rendererDir || path.join(__dirname, '..', 'renderer')
+  const hasCustomFetchImpl = typeof options.fetchImpl === 'function'
   const fetchImpl = options.fetchImpl || ((url, init) => fetch(url, init))
+  // Production relay requests use the pinned HTTP client; tests may inject
+  // fetchImpl / streamFetchImpl to avoid real sockets.
+  const streamFetchImpl = typeof options.streamFetchImpl === 'function'
+    ? options.streamFetchImpl
+    : (hasCustomFetchImpl ? fetchImpl : null)
+  const streamHostLimiter = createHostLimiter({
+    maxConcurrent: Number(options.streamMaxConcurrent) || 6,
+    minIntervalMs: 0,
+    maxEntries: 300
+  })
   const writeEnabled = options.cacheWrites !== false
   // Desktop only: VPN TUN/proxy clients (Clash, Surge, sing-box) answer DNS with
   // synthetic 198.18.0.0/15 "fake-IP" addresses. Allow those only when they came
@@ -925,24 +979,40 @@ function createCore(options = {}) {
       throw new Error('Host could not be resolved')
     }
     if (!Array.isArray(rows) || rows.length === 0) throw new Error('Host could not be resolved')
+    const addresses = []
     for (const row of rows) {
-      if (isPublicAddress(row.address)) continue
-      if (!isLiteral && allowDnsFakeIp && isFakeIpAddress(row.address)) continue
-      throw new Error('Destination is not public')
+      const address = String((row && row.address) || '').split('%')[0]
+      if (!address) throw new Error('Host could not be resolved')
+      const family = net.isIP(address)
+      if (!family) throw new Error('Host could not be resolved')
+      if (!isPublicAddress(address)) {
+        if (!isLiteral && allowDnsFakeIp && isFakeIpAddress(address)) {
+          addresses.push({ address, family })
+          continue
+        }
+        throw new Error('Destination is not public')
+      }
+      addresses.push({ address, family })
     }
-    return rows
+    return addresses
   }
 
   async function parseStreamTarget(rawUrl) {
-    if (typeof rawUrl !== 'string' || rawUrl.length === 0 || rawUrl.length > 2048) {
+    if (typeof rawUrl !== 'string' || rawUrl.length === 0 || rawUrl.length > 2048 ||
+        /[\s\u0000-\u001f\u007f\\]/.test(rawUrl)) {
       throw new Error('Invalid stream url')
     }
     let parsed
     try { parsed = new URL(rawUrl) } catch (error) { throw new Error('Invalid stream url') }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('Invalid stream protocol')
     if (parsed.username || parsed.password) throw new Error('Invalid stream url')
-    await resolvePublicHost(parsed.hostname)
-    return parsed
+    const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+    if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') ||
+        host.endsWith('.internal') || host.endsWith('.home.arpa')) {
+      throw new Error('Destination is not public')
+    }
+    const addresses = await resolvePublicHost(host)
+    return { url: parsed, host, addresses }
   }
 
   async function fetchPublic(urlString, headers, redirectsLeft) {
@@ -951,23 +1021,37 @@ function createCore(options = {}) {
     const timer = setTimeout(() => controller.abort(), 20000)
     let response
     try {
-      response = await fetchImpl(target.href, {
-        method: 'GET',
-        headers,
-        redirect: 'manual',
-        signal: controller.signal
+      response = await streamHostLimiter.run(target.url.host, async () => {
+        if (streamFetchImpl) {
+          return streamFetchImpl(target.url.href, {
+            method: 'GET',
+            headers,
+            redirect: 'manual',
+            signal: controller.signal
+          })
+        }
+        return pinnedRequest(target.url, {
+          addresses: target.addresses,
+          method: 'GET',
+          headers,
+          signal: controller.signal
+        })
       })
     } finally {
       clearTimeout(timer)
     }
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
+    const status = Number(response.status) || 0
+    if (status === 429 || status === 503) {
+      streamHostLimiter.noteCooldown(target.url.host, parseRetryAfterMs(response.headers, 0))
+    }
+    if ([301, 302, 303, 307, 308].includes(status)) {
       const location = response.headers.get('location')
       if (!location || redirectsLeft <= 0) throw new Error('Too many redirects')
-      const nextUrl = new URL(location, target).href
+      const nextUrl = new URL(location, target.url).href
       try { await response.body?.cancel() } catch (error) { /* ignore */ }
       return fetchPublic(nextUrl, headers, redirectsLeft - 1)
     }
-    response.finalUrl = target.href
+    response.finalUrl = target.url.href
     return response
   }
 
@@ -1001,8 +1085,7 @@ function createCore(options = {}) {
       /\.(?:m3u8?|pls)$/i.test(rawPath) || /\.(?:m3u8?|pls)$/i.test(finalPath)
     try {
       if (looksPlaylist) {
-        const buffer = Buffer.from(await upstream.arrayBuffer())
-        if (buffer.length > MAX_STREAM_PLAYLIST_BYTES) throw new Error('playlist too large')
+        const buffer = await readStreamTextBounded(upstream, MAX_STREAM_PLAYLIST_BYTES)
         const text = buffer.toString('utf8')
         if (isHlsPlaylistText(text)) {
           if (!text.includes('#EXTM3U')) throw new Error('invalid playlist')
@@ -1015,7 +1098,9 @@ function createCore(options = {}) {
           res.writeHead(302, {
             'Location': `/stream?url=${encodeURIComponent(firstUrl)}`,
             'Cache-Control': 'no-store',
-            'Access-Control-Allow-Origin': '*'
+            'Access-Control-Allow-Origin': '*',
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'no-referrer'
           })
           res.end()
           return
@@ -1025,7 +1110,9 @@ function createCore(options = {}) {
             'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
             'Content-Length': buffer.length,
             'Cache-Control': 'no-store',
-            'Access-Control-Allow-Origin': '*'
+            'Access-Control-Allow-Origin': '*',
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'no-referrer'
           })
           if (req.method !== 'HEAD') res.end(buffer)
           else res.end()
@@ -1038,7 +1125,9 @@ function createCore(options = {}) {
       const outHeaders = {
         'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
         'Cache-Control': 'no-store',
-        'Access-Control-Allow-Origin': '*'
+        'Access-Control-Allow-Origin': '*',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer'
       }
       for (const name of ['content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) {
         const value = upstream.headers.get(name)

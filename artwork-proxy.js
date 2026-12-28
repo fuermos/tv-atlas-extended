@@ -60,7 +60,7 @@ function isPublicAddress(address) {
     if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) return false
     if (lower.startsWith('fc') || lower.startsWith('fd')) return false
     if (lower.startsWith('ff')) return false
-    if (lower.startsWith('2001:db8')) return false
+    if (lower.startsWith('64:ff9b:') || lower.startsWith('2001:db8')) return false
     const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower)
     if (mapped) return isPublicAddress(mapped[1])
     const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower)

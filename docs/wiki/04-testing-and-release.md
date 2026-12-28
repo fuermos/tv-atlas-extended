@@ -352,3 +352,85 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 - `TV-Atlas-1.5.0-mac-x64.zip` 123,649,128 bytes SHA-256 `7A5FA36616EE2FA281BEF6FDC68183E26240CDC571E64947FE8B53D713FC275C`；`TV-Atlas-1.5.0-mac-arm64.zip` 119,498,292 bytes SHA-256 `6A422A74F5F028ACEF44218365FD04ABC11A42CCD7CB39174D4A5F3D7062B1EA`（较 1.4.1 的 363/359MB 减少约 66–67%）。
 - 本地与远端 SHA-256 一致；旧 `release-1.2.0`–`release-1.4.1` 全部保留。
 - **GitHub 发布**：main 推送至提交 `8e741fc141ca26053f3720508f17ba90dc308192`（临时 deploy key 已删除，`DEPLOY_KEYS_REMAIN=0`）；创建 Release `v1.5.0`（release id `496753632`，tag 指向同一提交）；四平台资产上传均 HTTP 201 / `state=uploaded`，API digest 与本地 SHA-256 一致：Windows asset id `937524290`（427,085,990 bytes）、Linux `937533164`（128,368,685 bytes）、macOS x64 `937535221`（123,649,128 bytes）、macOS arm64 `937537494`（119,498,292 bytes）；发布页 <https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.5.0>。发布元数据已回填 HANDOFF/README/wiki 并二次提交推送。
+
+## 9. 1.6.0 测试与发布记录（2026-12-25）
+
+### 9.1 自动化与探针验证
+- Windows Node 22：`npm run lint:syntax` 通过；`npm test` **90 pass / 0 fail**（原 86 + 新增 `tests/subtitle-platform.test.js` 4 条：`crossPlatformCapture` 默认 opt-in 与配置清洗、Windows-only 本地 ASR、Win32 始终可用、Linux/Darwin 需 opt-in 且配置外置 ASR 地址）。
+- Linux（Docker `node:22-slim`）：`npm ci` 与 `npm run lint:syntax` 通过；`npm test` **89 pass / 0 fail / 1 skipped**（跳过 `Smart Turn v3.2 int8 ONNX loads and returns a probability in [0, 1]`，Linux 包/源码环境不带模型，符合预期）。
+- Windows 源码 Electron 探针：`version=1.6.0`、`platform=win32`；主题预设 7 个含 `contrast:高对比`，切换后 `body.dataset.theme=contrast`、`--accent=#ffe14d`、`--bg=#000000`、`appearance.preset=contrast`，恢复默认回 `midnight`；字幕设置弹窗中 `#subtitleCrossPlatformFields.hidden=true`（Windows 正确隐藏）、checkbox 存在、`engine=auto`、无禁用选项、外置 ASR 字段初始隐藏、测试 ASR 按钮存在；帮助页 22 行包含 `TAB / SHIFT+TAB` 与 `CTRL+SHIFT+C`；`consoleErrors=[]`。
+- Linux AppImage：`--appimage-extract` 后 `resources/` 仅 `app.asar`（约 1.7 MB）与 `app.asar.unpacked`（仅字幕 worker JS），未发现 `sensevoice` / `whisper` / `smart-turn` 模型文件；headless 探针：`version=1.6.0`、`platform=linux`；初始 `available=false`、`engine=external`、`externalOnly=true`、`captureExperimental=true`，错误提示引导勾选开关并配置外置 ASR，内置引擎错误为「仅 Windows 内置本地识别模型」；主题预设 7 个含 `contrast`，切换后 `--accent=#ffe14d`、`--bg=#000000`；字幕设置弹窗中跨平台字段可见、复选框默认未勾选、识别模式 `external`、`auto/realtime/accurate` 禁用、外置 ASR 区域可见、测试按钮存在；勾选开关并填写 `externalAsrUrl` 保存后 `available=true`、`ready=true`、`error=""`，重新打开设置复选框已勾选、状态显示「外置 ASR 就绪 · 实验性系统音频采集已开启」。
+- macOS x64/arm64 zip：`Info.plist` 版本均为 `1.6.0`；zip 内无字幕模型条目；`app.asar`（1,722,511 bytes）检查通过：包含 `crossPlatformCapture`、`getSubtitleCaptureAvailability`、`isLocalAsrSupported`、`contrast` 主题 HTML/CSS、`PulseaudioLoopbackForScreenShare`、`ScreenCaptureKitAudio`。
+- 未在真实 macOS 设备或带 PulseAudio/PipeWire loopback 的 Linux 桌面上实测采集，仅验证配置/状态/UI 与打包内容；系统音频采集链路保持“实验性”。
+
+### 9.2 四平台候选包（2026-12-25 构建，未提交/未发布）
+- `TV-Atlas-1.6.0-win-x64.exe` 427,088,250 bytes SHA-256 `010FB5A6DD645BFC98044273ACCD65FC6E0C5F5F73AD4DF923BFE447FB0238ED`（本机 electron-builder 26.18.0 / Electron 45.8.0，未签名）。
+- `TV-Atlas-1.6.0-linux-x64.AppImage` 128,368,633 bytes SHA-256 `4CD83066A851550300DC9958442030E074709FA1B54AC0C61820A212E517C03D`（远端 192.168.0.50 Docker `node:22-slim` 构建，未签名）。
+- `TV-Atlas-1.6.0-mac-x64.zip` 123,651,129 bytes SHA-256 `ACCBA79286B3D196625DFC64FE0A9A8F1D21027F48E169A02F9D48ADE9F1F369`；`TV-Atlas-1.6.0-mac-arm64.zip` 119,500,293 bytes SHA-256 `A520EFA7A69070E625E5FAABD6B5C0B08B06B7D3A9A898373FE538A30B8BCF13`（远端 Docker `node:22-slim` 构建，未签名）。
+- 本地保留在 `release-1.6.0/`；旧 `release-1.2.0`–`release-1.5.0` 与旧 GitHub Release 全部保留。
+- 状态：本地候选版等待用户验收；未 `git commit`、未推送 `main`、未创建 GitHub Release。
+
+### 9.3 v1.7.0 验证与四平台候选包（2026-12-25，未提交/未发布）
+- 单元测试：Windows Node 22 `npm test` **103 pass / 0 fail**（新增 `tests/v170-features.test.js` 13 条）；`npm run lint:syntax` 覆盖 6 个新增模块并通过。
+- Linux（Docker `node:22-slim`）：`npm test` **102 pass / 0 fail / 1 skipped**；AppImage 构建通过。
+- Windows 源码与 `dist/win-unpacked` 打包版 Electron 探针：`version=1.7.0`；自定义源弹窗可开、粘贴 M3U 导入 1 个 `tvgId=demo1` 频道并渲染到列表；EPG 显示「当前 10:26–11:06 午间新闻 · 下一 11:06 下一档节目」；`https://example.com/` 拨测 HTTP 206（约 1s），`http://127.0.0.1:8080/private` 被拒绝（「不允许探测本机或内网地址」）；字幕设置 10 个目标语言、切到日本語并保存/重开一致、TTS 开关与音色（ja-JP-NanamiNeural）生效；历史编辑器可开合；`tts:voices('ja')` 返回 2 个音色；真实 Edge TTS 试听成功 22,032 bytes 并写入缓存（第一次试听曾遇一次瞬时 1006，第二次成功）；页面 `exceptions=[]`。
+- Linux AppImage：`app.asar` 含 `tts-engine.js`、`tts-cache-store.js`、`stream-probe.js`、`renderer/library-tools.js`、`renderer/tts-player.js`、`renderer/tv-utils.js`；无 `sensevoice`/`whisper`/`smart-turn` 模型目录（仅 2 个字幕 worker JS）；headless 探针 `version=1.7.0`、`platform=linux`、自定义 M3U 导入 1 频道、EPG 行显示当前节目、本机拨测被拒绝、10 个目标语言、TTS 字段可见、跨平台实验采集字段可见。
+- macOS：两个 zip 内 `Info.plist` 均为 `1.7.0`；`app.asar` 版本 1.7.0、文件数 772，包含两个 renderer 新模块与 6 个新增文件、`ws` 依赖；无字幕模型条目。
+- 四平台产物（本地 `release-1.7.0/`，旧 `release-1.2.0`–`release-1.6.0` 全部保留）：
+  - `TV-Atlas-1.7.0-win-x64.exe` 427,158,785 bytes SHA-256 `CF02F72FE8DE64ACE0D7A3A02A4279B29D4E7A52567D9531F2BF7E38DBEC3253`
+  - `TV-Atlas-1.7.0-linux-x64.AppImage` 128,442,463 bytes SHA-256 `237182C45E07C1DA369E920D235825DC10334688813B024EF2EE1CD44BC4E11C`
+  - `TV-Atlas-1.7.0-mac-x64.zip` 123,724,095 bytes SHA-256 `C40BD715FA6AD889F90B89CB52E1FE3420AC4413A713760A66CF64887D72BE01`
+  - `TV-Atlas-1.7.0-mac-arm64.zip` 119,573,259 bytes SHA-256 `D0841FF7E2233493E0673B7775AEF984633097EFD917F264F48DA90509F0F72E`
+- 状态：本地候选版，等待验收；未 `git commit`、未推送、未创建 GitHub Release。
+
+### 9.4 v1.7.1 验证与四平台候选包（2026-12-25，未提交/未发布）
+- 单测：Windows Node 22 `npm test` **107 pass / 0 fail**（新增 `tests/v171-features.test.js` 4 条）；`npm run lint:syntax` 通过。
+- Linux（Docker `node:22-slim`，构建前已按约定 `docker image prune -f` / `docker builder prune -f`，回收 0B）：`npm test` **106 pass / 0 fail / 1 skipped**；AppImage 构建通过；`app.asar` 1.7.1 / 772 文件，含 1.7.1 新字段（pipTtsBtn、volumeZeroBtn、subtitleOriginalZeroBtn、collapseRepeatedSpeech、subtitleTtsGateOpen、subtitleTtsProvider）与 `ws`，无模型。
+- Windows 源码与打包版 Electron 探针：`version=1.7.1`；播报按钮在字幕关/翻译关时 disabled，二者同时开启后可点且切换 `播报 开/关`、`ttsState.enabled` 随动；关闭翻译或字幕自动关闭播报并落盘 `ttsEnabled=false`；设置弹窗引擎选项 edge/system、系统语音 3 个中文音色（Huihui/Kangkang/Yaoyao）、试听成功（Huihui，4.8s 播完示例句）、原声滑块 35%→0%（state.volume=0、标题栏 0 按钮高亮）→65%、保存后 provider=system/ttsEnabled=true，`exceptions=[]`。截图 `verify-1.7.1-tts-settings.png`、`verify-1.7.1-pip-tts-on.png` 目视正常。
+- macOS：两个 zip 的 `Info.plist` 均为 `1.7.1`；`app.asar` 版本 1.7.1 / 772 文件，含上述字段与模块，无字幕模型。
+- 四平台产物（`release-1.7.1/`，旧 `release-1.2.0`–`release-1.7.0` 保留）：
+  - `TV-Atlas-1.7.1-win-x64.exe` 427,164,264 bytes `0654898EFE473934EBF46A5078EBBC1357616F5CD3AFE7A40EA37BCE161FD25B`
+  - `TV-Atlas-1.7.1-linux-x64.AppImage` 128,446,601 bytes `859A421EF0E00BAE5978609959F6C0460D1173503F20DE8809E8A9D5A5F76E66`
+  - `TV-Atlas-1.7.1-mac-x64.zip` 123,729,234 bytes `EB2BAAEA37F62BAAF0ACA0172CA99BC078DAE5C8B5E9DE369D168CDB2F97D059`
+  - `TV-Atlas-1.7.1-mac-arm64.zip` 119,578,398 bytes `E1B33B2D3CB433C10CF6F12CA5BC45BF8718D4591F8F6E125A6021BDACC58CC9`
+- 状态：本地候选，未 `git commit` / 未推送 / 未创建 GitHub Release。
+
+### 9.5 v1.7.2 验证与四平台候选包（2026-12-25，未提交/未发布）
+- 单测：Windows Node 22 `npm test` **108 pass / 0 fail**（`tests/v171-features.test.js` 新增 1 条 Whisper zh 误判交叉回退测试）；`npm run lint:syntax` 通过。
+- 真实音频：Electron 中启动 SenseVoice worker 解码 `test_wavs_ja.wav` 返回 `language=ja`、文本「うちの中学は弁当制で…」；Whisper 对同一清晰样本返回 `ja`（confidence 6.98）。用户现场日志 12:52:33/12:52:38 两条 `lang=zh`（6/12 字）与截图两行完全对应，翻译缓存无新增，确认根因为 Whisper 日语误判 + 会话语言锁定 + 直通 + 去重。
+- Linux（Docker `node:22-slim`，构建前已执行 `docker image prune -f` / `docker builder prune -f`，无新增悬空镜像）：`npm test` **107 pass / 0 fail / 1 skipped**；AppImage 构建通过；`app.asar` 含 `shouldUseSenseLanguageFallback`、无模型目录。
+- Windows 源码与打包版 Electron 探针：`version=1.7.2`、`failures=[]`、`exceptions=[]`，1.7.1 门控/原声归零/系统 TTS 全部回归通过。
+- macOS：x64/arm64 zip `Info.plist=1.7.2`，`app.asar` 含 `shouldUseSenseLanguageFallback`、无模型目录。
+- 四平台产物（`release-1.7.2/`，旧 `release-1.2.0`–`release-1.7.1` 保留）：
+  - `TV-Atlas-1.7.2-win-x64.exe` 427,164,847 bytes `86399AC9F8DD792AC89D2C00479D7E3B7785D3F309C36B5A562AF724AFABA1AF`
+  - `TV-Atlas-1.7.2-linux-x64.AppImage` 128,446,585 bytes `719C2EF2C0E004BFE96BC165626CB4A64530C1F75B9861C8B4F2E846ABC38501`
+  - `TV-Atlas-1.7.2-mac-x64.zip` 123,729,798 bytes `1064796EF7367DB366BB71B60F5781B9AA04BF5A85DD747507433A0120FB1D00`
+  - `TV-Atlas-1.7.2-mac-arm64.zip` 119,578,962 bytes `FC31D190505BCA4500F09BB61997B074D686BC5B9AD1106331410214FC8F0321`
+- 状态：本地候选，未 `git commit` / 未推送 / 未创建 GitHub Release。
+
+### 9.6 v1.8.0 验证与四平台候选包（2026-12-26，未提交/未发布）
+- 单测：Windows Node 22 `npm run lint:syntax` 通过，`npm test` **116 pass / 0 fail**（新增 `tests/v180-features.test.js` 8 条）；`npm audit --omit=dev --registry=https://registry.npmjs.org` 为 0 vulnerabilities（此前 3 high）。
+- Electron 探针：`node tools/electron-smoke.js` 对源码与 `dist/win-unpacked/TV Atlas.exe`（`SMOKE_EXE`）均返回 `ok:true`、`failures:[]`、`exceptions:[]`，`countries=177`、`worldCountries=177`、`sourceHealthModule=object`、`uiScale=1`、EPG 刷新/健康重置/搜索 aria-label/列表 `tabindex="0"` 均通过。
+- UI 探针：自定义源弹窗健康/EPG 状态、1 条冷却源模拟、重置归零、立即刷新提示、主题界面字号 130% 生效并落盘（`--ui-scale=1.3`、地图提示 `11px→14.3px`）；`exceptions=[]`；截图 `verify-1.8.0-custom-source.png`、`verify-1.8.0-theme-scale.png` 目视正常（主题弹窗横向滚动条已修复）。
+- Linux Docker（`node:22-slim`，新建 `/tmp/tv120-build/proj-1.8.0`，`npm ci --ignore-scripts`）：`lint:syntax` 通过；`npm test` **115 pass / 0 fail / 1 skipped**；AppImage 与 macOS x64/arm64 zip 构建成功。
+- Linux/macOS 产物核验：三份 `app.asar` 均 815 files，含 `source-health.js`、`countries-world.json`，无字幕模型、无 `tools/electron-smoke.js`；macOS 两 zip `unzip -tq` 无错误、`Info.plist` 版本均为 `1.8.0`；SHA-256 与远端构建一致。
+- 构建镜像说明：远端 `/tmp/tv120-build` 已不存在，无 TV Atlas 旧 Docker 镜像；发现既有 `gitea/gitea`、`pgvector/pgvector` 悬空镜像，不属于本项目，未执行全局 prune（待用户决定）。
+- 四平台产物（`release-1.8.0/`，旧 `release-1.2.0`–`release-1.7.2` 保留）：
+  - `TV-Atlas-1.8.0-win-x64.exe` 427,725,316 bytes `106B8C0436FF4242B504E8A96D1BDA824B7CFA6644836C5A8DBFDBD3385D88FC`
+  - `TV-Atlas-1.8.0-linux-x64.AppImage` 145,379,945 bytes `39ACA8F6E71BBD6006AE5EBBCDB6B61264C82277358CA1D3AA3EB22148905071`
+  - `TV-Atlas-1.8.0-mac-x64.zip` 139,910,123 bytes `0FD1C2FC4678D1F80A215EB6FFD2D6E2D101BE451892C9AD4224896FE9EFCDBC`
+  - `TV-Atlas-1.8.0-mac-arm64.zip` 135,759,287 bytes `366FCF1B688FBFF5D2847CC540446C06D219F1C05CC804443A718FB6EDD450B2`
+- 状态：本地候选，未 `git commit` / 未推送 / 未创建 GitHub Release；Linux/macOS 真实桌面音频采集与 TTS 未在本轮真机验收。
+### 9.7 v1.9.0 验证与四平台候选包（2026-12-27，未提交/未发布）
+- 单测：Windows Node 22 `npm run lint:syntax` 通过，`npm test` **122 pass / 0 fail**（新增 `tests/v190-features.test.js` 6 条）；`npm audit --omit=dev --registry=https://registry.npmjs.org` 为 0 vulnerabilities。
+- Electron 探针：`node tools/electron-smoke.js` 对源码与 `dist/win-unpacked/TV Atlas.exe`（`SMOKE_EXE`）均返回 `ok:true`、`failures:[]`、`exceptions:[]`，`copyDiagBtn=true`、`urlSafetyModule=object`、`urlSafetyApi=function`；1.8.0 的 177/177 地图、源健康度、字号、EPG 刷新、健康重置、搜索与列表可访问性回归均通过。
+- UI 探针（`probe-1.9.0-ui.js`）：自定义源弹窗显示脱敏提示与诊断按钮；导入带 `user:pass` 来源标签与 `?token=secret` 的频道后，状态行显示 `已导入 1 个电视频道 · https://example.com/list.m3u?…`，`customState()` 中频道 URL/台标均为 `?…`，诊断 JSON 与状态文本均无 `secret` / `user:pass`；`version=1.9.0`、`exceptions=[]`、`leak=false`；截图 `verify-1.9.0-custom-source.png` 目视确认布局正常。
+- Linux Docker（复用既有 `node:22-slim` 镜像，新建 `/tmp/tv120-build/proj-1.9.0`，`npm ci --ignore-scripts`）：`lint:syntax` 通过；`npm test` **121 pass / 0 fail / 1 skipped**；AppImage 与 macOS x64/arm64 zip 构建成功。
+- Linux/macOS 产物核验：三份 `app.asar` 均 **817 files**、`package.json` 版本 `1.9.0`，含 `network-guard.js`、`renderer/url-safety.js`、`renderer/source-health.js`、`countries-world.json`，无字幕模型、无 `tools/electron-smoke.js`；macOS 两 zip `unzip -tq` 无错误、`Info.plist` 版本均为 `1.9.0`；SHA-256 与远端构建一致。
+- 构建环境说明：复用远端既有 `node:22-slim` 镜像，未删除旧镜像/目录、未新增悬空镜像、未执行全局 prune；`/tmp/tv120-build/proj-1.8.0`、`proj-1.9.0`、v1.9 源码包/脚本及既有 `gitea`/`pgvector` 悬空镜像保留，清理待用户确认。
+- 四平台产物（`release-1.9.0/`，旧 `release-1.2.0`–`release-1.8.0` 保留）：
+  - `TV-Atlas-1.9.0-win-x64.exe` 427,730,190 bytes `8661DEC4DD5F65E056E55BDA01FD4AAA27893FBA2E7F85559014D4BE3EB01E4B`
+  - `TV-Atlas-1.9.0-linux-x64.AppImage` 145,384,042 bytes `AD9CD9FFB4E3665F18C8EC9730C0C5DE2C0AEB71907B6292F28936CFFA2C6EA7`
+  - `TV-Atlas-1.9.0-mac-x64.zip` 139,915,181 bytes `BFA65933DD9E72DC9FA246E10F9D7B72DACF46690ECAE69D0EC065BDC5DA161B`
+  - `TV-Atlas-1.9.0-mac-arm64.zip` 135,764,345 bytes `D1EC6EC90FFAFC1079A993AEA82873E3013A2A6998E9D932EBF111CFE88FC8AC`
+- 状态：本地候选，未 `git commit` / 未推送 / 未创建 GitHub Release；Linux/macOS 真实桌面音频采集、TTS 流式与延迟基准未在本轮真机验收。

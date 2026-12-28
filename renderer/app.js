@@ -8,6 +8,15 @@
   const M = window.TVModel
   const I = window.TVIcons
   const TA = window.tvAtlas
+  const U = window.TVUtils
+  const LT = window.TVLibraryTools
+  const SH = window.TVSourceHealth
+  const US = window.TVUrlSafety
+  const {
+    THEME_PRESETS, THEME_VARS, artworkSrc, escapeHtml,
+    parseHexColor, toHexColor, mixHexColor, shadeHexColor, hexToRgba, colorLuminance,
+    sanitizeAppearance, subtitleLanguageBadge, formatSubtitleSeconds, formatUiBytes
+  } = U
 
   const $ = id => document.getElementById(id)
   const ROW_HEIGHT = 64
@@ -21,11 +30,22 @@
     sourceSwitch: $('sourceSwitch'),
     updateBtn: $('updateBtn'), helpBtn: $('helpBtn'), closeBtn: $('closeBtn'),
     themeBtn: $('themeBtn'), themeModal: $('themeModal'), themeModalCloseBtn: $('themeModalCloseBtn'),
+    customSourceBtn: $('customSourceBtn'), customSourceModal: $('customSourceModal'),
+    customSourceCloseBtn: $('customSourceCloseBtn'), customSourceDoneBtn: $('customSourceDoneBtn'),
+    customM3uUrl: $('customM3uUrl'), customM3uUrlLoadBtn: $('customM3uUrlLoadBtn'),
+    customM3uText: $('customM3uText'), customM3uImportBtn: $('customM3uImportBtn'),
+    customM3uClearBtn: $('customM3uClearBtn'), customM3uStatus: $('customM3uStatus'),
+    customEpgUrl: $('customEpgUrl'), customEpgLoadBtn: $('customEpgLoadBtn'), customEpgRefreshBtn: $('customEpgRefreshBtn'), customEpgStatus: $('customEpgStatus'),
+    customHealthStatus: $('customHealthStatus'), customHealthResetBtn: $('customHealthResetBtn'),
+    customCopyDiagBtn: $('customCopyDiagBtn'), customDiagStatus: $('customDiagStatus'),
+    customProbeUrl: $('customProbeUrl'), customProbeCurrentBtn: $('customProbeCurrentBtn'),
+    customProbeBtn: $('customProbeBtn'), customProbeResult: $('customProbeResult'),
+    epgLine: $('epgLine'),
     themeDoneBtn: $('themeDoneBtn'), themeResetBtn: $('themeResetBtn'),
     themePresets: $('themePresets'), themeAccentInput: $('themeAccentInput'),
     themeBackgroundInput: $('themeBackgroundInput'), themeAccentValue: $('themeAccentValue'),
     themeBackgroundValue: $('themeBackgroundValue'), themeAccentReset: $('themeAccentReset'),
-    themeBackgroundReset: $('themeBackgroundReset'),
+    themeBackgroundReset: $('themeBackgroundReset'), themeUiScale: $('themeUiScale'),
     updateModal: $('updateModal'), updateModalCloseBtn: $('updateModalCloseBtn'),
     updateCurrentVersion: $('updateCurrentVersion'), updatePlatformBadge: $('updatePlatformBadge'),
     updateStatusText: $('updateStatusText'), updateProgress: $('updateProgress'),
@@ -40,7 +60,7 @@
     zoomInBtn: $('zoomInBtn'), zoomOutBtn: $('zoomOutBtn'),
     mapHint: $('mapHint'), signalCount: $('signalCount'),
     videoPip: $('videoPip'), pipBar: $('pipBar'), pipTitle: $('pipTitle'),
-    pipCcBtn: $('pipCcBtn'), pipTranslateBtn: $('pipTranslateBtn'), pipSubSettingsBtn: $('pipSubSettingsBtn'),
+    pipCcBtn: $('pipCcBtn'), pipTranslateBtn: $('pipTranslateBtn'), pipTtsBtn: $('pipTtsBtn'), pipSubSettingsBtn: $('pipSubSettingsBtn'),
     pipSignInBtn: $('pipSignInBtn'), pipOpenBtn: $('pipOpenBtn'),
     pipExpandBtn: $('pipExpandBtn'), pipCloseBtn: $('pipCloseBtn'),
     pipStage: $('pipStage'), pipMessage: $('pipMessage'),
@@ -50,6 +70,8 @@
     radioStageName: $('radioStageName'), radioStageMeta: $('radioStageMeta'), radioStageTip: $('radioStageTip'),
     subtitleOverlay: $('subtitleOverlay'), subtitleChip: $('subtitleChip'), subtitleLang: $('subtitleLang'),
     subtitleLines: $('subtitleLines'), subtitleEngine: $('subtitleEngine'),
+    subtitleCrossPlatformFields: $('subtitleCrossPlatformFields'),
+    subtitleCrossPlatformCapture: $('subtitleCrossPlatformCapture'),
     subtitleExternalAsrFields: $('subtitleExternalAsrFields'),
     subtitleExternalAsrUrl: $('subtitleExternalAsrUrl'),
     subtitleExternalAsrModel: $('subtitleExternalAsrModel'),
@@ -57,6 +79,20 @@
     subtitleModal: $('subtitleModal'), subtitleModalCloseBtn: $('subtitleModalCloseBtn'),
     subtitleBaseUrl: $('subtitleBaseUrl'), subtitleModel: $('subtitleModel'),
     subtitleApiKey: $('subtitleApiKey'), subtitleLanguage: $('subtitleLanguage'),
+    subtitleTargetLanguage: $('subtitleTargetLanguage'),
+    subtitleTtsBlock: $('subtitleTtsBlock'), subtitleTtsEnabled: $('subtitleTtsEnabled'),
+    subtitleTtsGateHint: $('subtitleTtsGateHint'), subtitleTtsProvider: $('subtitleTtsProvider'),
+    subtitleTtsFields: $('subtitleTtsFields'), subtitleTtsVoice: $('subtitleTtsVoice'),
+    subtitleTtsRate: $('subtitleTtsRate'), subtitleTtsRateValue: $('subtitleTtsRateValue'),
+    subtitleTtsVolume: $('subtitleTtsVolume'), subtitleTtsVolumeValue: $('subtitleTtsVolumeValue'),
+    subtitleOriginalVolume: $('subtitleOriginalVolume'), subtitleOriginalVolumeValue: $('subtitleOriginalVolumeValue'),
+    subtitleOriginalZeroBtn: $('subtitleOriginalZeroBtn'),
+    subtitleTtsTestBtn: $('subtitleTtsTestBtn'), subtitleTtsTestResult: $('subtitleTtsTestResult'),
+    subtitleTtsCacheState: $('subtitleTtsCacheState'), subtitleTtsClearCacheBtn: $('subtitleTtsClearCacheBtn'),
+    subtitleHistoryEditBtn: $('subtitleHistoryEditBtn'),
+    historyModal: $('historyModal'), historyModalCloseBtn: $('historyModalCloseBtn'),
+    historyEditorList: $('historyEditorList'), historyEditorCount: $('historyEditorCount'),
+    historyEditorClearBtn: $('historyEditorClearBtn'), historyEditorDoneBtn: $('historyEditorDoneBtn'),
     subtitleShowOriginal: $('subtitleShowOriginal'), subtitleEngineState: $('subtitleEngineState'),
     subtitleDisplayMode: $('subtitleDisplayMode'),
     subtitleOverlayOptions: $('subtitleOverlayOptions'),
@@ -81,16 +117,25 @@
     nowPlaying: $('nowPlaying'), trackLine: $('trackLine'), playerStatus: $('playerStatus'),
     playingFavBtn: $('playingFavBtn'),
     prevBtn: $('prevBtn'), playBtn: $('playBtn'), nextBtn: $('nextBtn'), stopBtn: $('stopBtn'),
-    muteBtn: $('muteBtn'), volumeWrap: $('volumeWrap'), volumePct: $('volumePct'),
+    muteBtn: $('muteBtn'), volumeZeroBtn: $('volumeZeroBtn'), volumeWrap: $('volumeWrap'), volumePct: $('volumePct'),
     volumeSlider: $('volumeSlider'), volumeFill: $('volumeFill'), volumeKnob: $('volumeKnob'),
     helpPane: $('helpPane'), helpGrid: $('helpGrid')
   }
 
   const S = {
     contentMode: 'tv',
-    appearance: { preset: '', accent: '', background: '' },
+    appearance: { preset: '', accent: '', background: '', uiScale: 1 },
     systemDark: true,
     libraries: { tv: null, radio: null },
+    customStations: [],
+    sourceHealth: {},
+    epgUrl: '',
+    epg: { channels: [], channelNames: {}, programmes: [], byChannel: {} },
+    epgLoadedAt: 0,
+    epgState: 'idle',
+    epgError: '',
+    epgChannels: 0,
+    epgLastAttemptAt: 0,
     countries: [],
     worldCountries: [],
     countryNames: {},
@@ -136,19 +181,6 @@
   }
 
   // ------------------------------------------------------------------ helpers
-  function artworkSrc(raw) {
-    const value = typeof raw === 'string' ? raw.trim() : ''
-    if (!/^https?:\/\//i.test(value)) return ''
-    if (TA && typeof TA.artworkUrl === 'function') return TA.artworkUrl(value)
-    return value
-  }
-
-  function escapeHtml(value) {
-    return String(value === undefined || value === null ? '' : value)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;').replace(/'/g, '&#39;')
-  }
-
   function remoteMode() {
     return S.mode !== 'favorites' && S.mode !== 'recent'
   }
@@ -186,6 +218,42 @@
     return TA.stateSet(activePatch(patch)).catch(() => false)
   }
 
+  let sourceHealthSaveTimer = null
+  function persistSourceHealthSoon() {
+    clearTimeout(sourceHealthSaveTimer)
+    sourceHealthSaveTimer = setTimeout(() => {
+      if (TA && typeof TA.stateSet === 'function') {
+        TA.stateSet({ sourceHealth: S.sourceHealth }).catch(() => {})
+      }
+    }, 250)
+  }
+
+  function recordStationHealthy(station, token) {
+    if (!station || !station.uuid) return
+    if (token !== undefined && token !== playToken) return
+    const currentToken = token === undefined ? playToken : token
+    if (healthOutcomeToken === currentToken) return
+    healthOutcomeToken = currentToken
+    const previous = S.sourceHealth && S.sourceHealth[station.uuid]
+    if (!previous) return
+    S.sourceHealth = SH.recordSuccess(S.sourceHealth, station.uuid, Date.now())
+    persistSourceHealthSoon()
+    renderList(true)
+    updateCustomSourceSummary()
+  }
+
+  function recordStationFailed(station, token, reason) {
+    if (!station || !station.uuid) return
+    if (token !== undefined && token !== playToken) return
+    const currentToken = token === undefined ? playToken : token
+    if (healthOutcomeToken === currentToken) return
+    healthOutcomeToken = currentToken
+    S.sourceHealth = SH.recordFailure(S.sourceHealth, station.uuid, Date.now(), reason).health
+    persistSourceHealthSoon()
+    renderList(true)
+    updateCustomSourceSummary()
+  }
+
   function captureLibrary() {
     if (!S.libraries || typeof S.libraries !== 'object') S.libraries = { tv: null, radio: null }
     S.libraries[S.contentMode] = {
@@ -196,12 +264,22 @@
     }
   }
 
+  function injectCustomStations() {
+    const kind = isRadioMode() ? 'radio' : 'tv'
+    const custom = S.customStations.filter(station => station && (station.kind || 'tv') === kind)
+    if (!custom.length) return
+    const ids = new Set(custom.map(station => station.uuid))
+    const rest = S.worldStations.filter(station => station && !ids.has(station.uuid))
+    S.worldStations = custom.concat(rest)
+  }
+
   function loadLibraryData(mode) {
     const library = (S.libraries && S.libraries[mode]) || { worldStations: [], favorites: [], recent: [], lastStation: null }
     S.worldStations = Array.isArray(library.worldStations) ? library.worldStations : []
     S.favorites = Array.isArray(library.favorites) ? library.favorites : []
     S.recent = Array.isArray(library.recent) ? library.recent : []
     S.lastStation = library.lastStation || null
+    injectCustomStations()
   }
 
   function resetBrowseView() {
@@ -287,74 +365,7 @@
     })
   }
 
-  const THEME_PRESETS = {
-    midnight: { label: '午夜', dark: true, accent: '#7c7ca8', background: '#13131d' },
-    ocean: { label: '海洋', dark: true, accent: '#4aa8d8', background: '#0b1420' },
-    aurora: { label: '极光', dark: true, accent: '#8e7cf0', background: '#141020' },
-    forest: { label: '森林', dark: true, accent: '#5cc89a', background: '#0e1713' },
-    ember: { label: '琥珀', dark: true, accent: '#f08a5d', background: '#1a1210' },
-    dawn: { label: '晨光', dark: false, accent: '#b0663c', background: '#f3ede2' }
-  }
-  const THEME_VARS = [
-    '--bg', '--fg', '--faint', '--dim', '--accent',
-    '--map-bg', '--map-sphere', '--map-land', '--map-grid', '--map-outline', '--map-signal', '--map-tooltip',
-    '--control-fill', '--hover-fill', '--selected-fill', '--panel-fill', '--panel-border'
-  ]
   let appearanceSaveTimer = null
-
-  function parseHexColor(value) {
-    const match = /^#?([0-9a-f]{6})$/i.exec(String(value || '').trim())
-    if (!match) return null
-    const n = parseInt(match[1], 16)
-    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 }
-  }
-
-  function toHexColor(rgb) {
-    const channel = value => Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0')
-    return '#' + channel(rgb.r) + channel(rgb.g) + channel(rgb.b)
-  }
-
-  function mixHexColor(a, b, ratio) {
-    const A = parseHexColor(a) || { r: 0, g: 0, b: 0 }
-    const B = parseHexColor(b) || { r: 0, g: 0, b: 0 }
-    const t = Math.max(0, Math.min(1, ratio))
-    return toHexColor({ r: A.r + (B.r - A.r) * t, g: A.g + (B.g - A.g) * t, b: A.b + (B.b - A.b) * t })
-  }
-
-  function shadeHexColor(hex, amount) {
-    const color = parseHexColor(hex) || { r: 0, g: 0, b: 0 }
-    const target = amount < 0 ? 0 : 255
-    const t = Math.max(0, Math.min(1, Math.abs(amount)))
-    return toHexColor({
-      r: color.r + (target - color.r) * t,
-      g: color.g + (target - color.g) * t,
-      b: color.b + (target - color.b) * t
-    })
-  }
-
-  function hexToRgba(hex, alpha) {
-    const color = parseHexColor(hex) || { r: 0, g: 0, b: 0 }
-    return `rgba(${color.r}, ${color.g}, ${color.b}, ${alpha})`
-  }
-
-  function colorLuminance(hex) {
-    const color = parseHexColor(hex)
-    if (!color) return 0
-    const linear = value => {
-      const v = value / 255
-      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
-    }
-    return 0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
-  }
-
-  function sanitizeAppearance(input) {
-    const source = input && typeof input === 'object' ? input : {}
-    return {
-      preset: typeof source.preset === 'string' && THEME_PRESETS[source.preset] ? source.preset : '',
-      accent: parseHexColor(source.accent) ? String(source.accent).toLowerCase() : '',
-      background: parseHexColor(source.background) ? String(source.background).toLowerCase() : ''
-    }
-  }
 
   function applyAppearance() {
     const appearance = sanitizeAppearance(S.appearance)
@@ -371,6 +382,7 @@
     body.dataset.theme = presetId
     body.classList.toggle('light', light)
     body.classList.toggle('dark', !light)
+    body.style.setProperty('--ui-scale', String(appearance.uiScale || 1))
     const accent = accentOverride || preset.accent
     if (accentOverride) style.setProperty('--accent', accentOverride)
     if (backgroundOverride) {
@@ -433,6 +445,7 @@
     if (el.themeBackgroundValue) el.themeBackgroundValue.textContent = background
     if (el.themeAccentReset) el.themeAccentReset.hidden = !appearance.accent
     if (el.themeBackgroundReset) el.themeBackgroundReset.hidden = !appearance.background
+    if (el.themeUiScale) el.themeUiScale.value = String(appearance.uiScale || 1)
   }
 
   function persistAppearanceSoon() {
@@ -458,6 +471,355 @@
 
   function closeThemeModal() {
     if (el.themeModal) el.themeModal.hidden = true
+  }
+
+  // -------------------------------------------------- custom M3U / EPG / probe
+  function setCustomStatus(node, text, error) {
+    if (!node) return
+    node.textContent = text
+    node.classList.toggle('error', Boolean(error))
+  }
+
+  function updateCustomSourceSummary() {
+    if (el.customM3uStatus && !el.customM3uStatus.dataset.busy) {
+      const count = S.customStations.length
+      setCustomStatus(el.customM3uStatus, count
+        ? `已保存 ${count} 个自定义频道`
+        : '尚未导入自定义 M3U', false)
+    }
+    if (el.customEpgStatus && !el.customEpgStatus.dataset.busy) {
+      const stamp = S.epgLoadedAt ? new Date(S.epgLoadedAt).toLocaleString() : ''
+      const attempt = S.epgLastAttemptAt ? new Date(S.epgLastAttemptAt).toLocaleString() : ''
+      const safeEpgUrl = US.redactUrl(S.epgUrl)
+      const safeEpgError = US.redactText(S.epgError || '')
+      if (S.epgState === 'loading') {
+        setCustomStatus(el.customEpgStatus, '正在刷新 XMLTV EPG 节目单…' + (safeEpgUrl ? ' · ' + safeEpgUrl : ''), false)
+      } else if (S.epgState === 'error') {
+        setCustomStatus(el.customEpgStatus, `EPG 加载失败：${safeEpgError || '网络错误'}` +
+          (attempt ? ` · 尝试于 ${attempt}` : '') +
+          (stamp ? ` · 上次成功 ${stamp}` : '') +
+          (safeEpgUrl ? ' · ' + safeEpgUrl : ''), true)
+      } else if (S.epgState === 'empty') {
+        setCustomStatus(el.customEpgStatus, `EPG 已下载但当前时间窗内没有可用节目` +
+          (attempt ? ` · 尝试于 ${attempt}` : '') + (safeEpgUrl ? ' · ' + safeEpgUrl : ''), true)
+      } else if (S.epg && S.epg.programmes && S.epg.programmes.length) {
+        const channelCount = S.epgChannels || (S.epg.channels ? S.epg.channels.length : 0)
+        setCustomStatus(el.customEpgStatus, `已加载 ${channelCount ? channelCount + ' 个频道 / ' : ''}${S.epg.programmes.length} 条节目` +
+          (stamp ? ' · 更新于 ' + stamp : '') + (safeEpgUrl ? ' · ' + safeEpgUrl : ''), false)
+      } else if (S.epgUrl) {
+        setCustomStatus(el.customEpgStatus, '已保存 EPG 地址，尚未加载节目' + (stamp ? ' · ' + stamp : '') + ' · ' + safeEpgUrl, false)
+      } else {
+        setCustomStatus(el.customEpgStatus, '尚未加载 EPG', false)
+      }
+    }
+    if (el.customHealthStatus) {
+      const now = Date.now()
+      const total = Object.keys(S.sourceHealth || {}).length
+      const cooling = SH.countCooling(S.sourceHealth, null, now)
+      setCustomStatus(el.customHealthStatus, cooling > 0
+        ? `源健康度：${cooling} 个源冷却中（共记录 ${total} 条）· 失败的源会按 30 分钟 → 24 小时 → 7 天阶梯冷却`
+        : `源健康度：正常${total ? '（共记录 ' + total + ' 条，暂无冷却）' : '（暂无失败记录）'}`, false)
+    }
+  }
+
+  async function collectDiagnostics() {
+    let version = ''
+    try { version = await TA.appVersion() } catch (error) { version = '' }
+    const health = S.sourceHealth || {}
+    return {
+      generatedAt: new Date().toISOString(),
+      version,
+      platform: (TA && TA.platform) || '',
+      epg: {
+        state: S.epgState || 'idle',
+        url: US.redactUrl(S.epgUrl || ''),
+        error: US.redactText(S.epgError || ''),
+        channels: S.epgChannels || 0,
+        programmes: S.epg && Array.isArray(S.epg.programmes) ? S.epg.programmes.length : 0,
+        loadedAt: S.epgLoadedAt || 0,
+        lastAttemptAt: S.epgLastAttemptAt || 0
+      },
+      customStations: {
+        count: S.customStations.length,
+        sample: S.customStations.slice(0, 5).map(station => ({
+          name: station.name || '',
+          kind: station.kind || 'tv',
+          url: US.redactUrl(station.url || ''),
+          favicon: US.redactUrl(station.favicon || '')
+        }))
+      },
+      sourceHealth: {
+        total: Object.keys(health).length,
+        cooling: SH.countCooling(health, null, Date.now())
+      }
+    }
+  }
+
+  async function copyCustomDiagnostics() {
+    try {
+      const diagnostics = await collectDiagnostics()
+      await TA.clipboardWrite(JSON.stringify(diagnostics, null, 2))
+      setCustomStatus(el.customDiagStatus, '已复制脱敏诊断信息（URL 凭据与查询参数已隐藏）', false)
+      return diagnostics
+    } catch (error) {
+      setCustomStatus(el.customDiagStatus, '复制诊断信息失败：' + US.redactText(String((error && error.message) || error)), true)
+      return null
+    }
+  }
+
+  function openCustomSourceModal() {
+    if (!el.customSourceModal) return
+    el.customSourceModal.hidden = false
+    if (el.customM3uUrl) el.customM3uUrl.value = ''
+    if (el.customEpgUrl) el.customEpgUrl.value = S.epgUrl || ''
+    const current = S.playingStation || S.selectedStation
+    if (el.customProbeUrl) el.customProbeUrl.value = current && current.url ? current.url : ''
+    updateCustomSourceSummary()
+  }
+
+  function closeCustomSourceModal() {
+    if (el.customSourceModal) el.customSourceModal.hidden = true
+  }
+
+  function mergeCustomIntoWorld(stations) {
+    const customIds = new Set(stations.map(station => station.uuid))
+    const base = S.worldStations.filter(station => station && !customIds.has(station.uuid) && station.custom !== true && !String(station.uuid).startsWith('m3u-'))
+    S.worldStations = stations.concat(base)
+    if (S.mode !== 'favorites' && S.mode !== 'recent') {
+      S.mode = 'world'
+      S.results = S.worldStations
+      el.stationList.scrollTop = 0
+      updateTabs()
+      renderList()
+      refreshGlobeStations()
+      updateListOverlay()
+      updateEpgLine()
+    }
+  }
+
+  async function saveCustomStations(nextList, statusText) {
+    S.customStations = Array.isArray(nextList) ? nextList.slice(0, LT.MAX_STATIONS) : []
+    mergeCustomIntoWorld(S.customStations.filter(station => (station.kind || 'tv') === (isRadioMode() ? 'radio' : 'tv')))
+    if (statusText) setCustomStatus(el.customM3uStatus, statusText, false)
+    updateCustomSourceSummary()
+    try { await TA.stateSet({ customStations: S.customStations }) } catch (error) { /* ignore */ }
+  }
+
+  async function importCustomM3uText(text, sourceLabel) {
+    const stations = LT.parseM3u(text, { kind: isRadioMode() ? 'radio' : 'tv' })
+    if (!stations.length) {
+      setCustomStatus(el.customM3uStatus, '未解析到有效频道：请确认是标准 M3U（#EXTINF + http/https 地址）', true)
+      return false
+    }
+    const kind = isRadioMode() ? 'radio' : 'tv'
+    const others = S.customStations.filter(station => (station.kind || 'tv') !== kind)
+    const nextList = stations.concat(others).slice(0, LT.MAX_STATIONS)
+    await saveCustomStations(nextList)
+    const safeLabel = sourceLabel ? US.redactText(String(sourceLabel)) : ''
+    setCustomStatus(el.customM3uStatus, `已导入 ${stations.length} 个${kind === 'radio' ? '电台' : '电视频道'}` + (safeLabel ? ' · ' + safeLabel : ''), false)
+    return true
+  }
+
+  async function loadM3uFromUrl() {
+    const url = el.customM3uUrl ? el.customM3uUrl.value.trim() : ''
+    if (!/^https?:\/\//i.test(url)) {
+      setCustomStatus(el.customM3uStatus, '请输入 http/https 开头的 M3U 地址', true)
+      return
+    }
+    el.customM3uStatus.dataset.busy = '1'
+    setCustomStatus(el.customM3uStatus, '正在拉取 M3U…', false)
+    try {
+      const result = await TA.epgFetch(url)
+      if (!result || !result.ok) {
+        setCustomStatus(el.customM3uStatus, '拉取失败：' + US.redactText((result && result.error) || '网络错误'), true)
+        return
+      }
+      if (el.customM3uText) el.customM3uText.value = result.text
+      await importCustomM3uText(result.text, US.redactUrl(result.finalUrl || url))
+    } catch (error) {
+      setCustomStatus(el.customM3uStatus, '拉取失败：' + US.redactText(String((error && error.message) || error)), true)
+    } finally {
+      delete el.customM3uStatus.dataset.busy
+      updateCustomSourceSummary()
+    }
+  }
+
+  async function clearCustomStations() {
+    if (!S.customStations.length) {
+      setCustomStatus(el.customM3uStatus, '当前没有已保存的自定义频道', false)
+      return
+    }
+    const names = S.customStations.slice(0, 8).map(station => station.name).join('、')
+    if (!window.confirm(`确认清除 ${S.customStations.length} 个自定义频道？\n${names}${S.customStations.length > 8 ? ' 等' : ''}\n（仅移除应用内自定义列表，不影响收藏与历史）`)) return
+    await saveCustomStations([], '已清除自定义频道')
+    updateCustomSourceSummary()
+  }
+
+  let epgRefreshInFlight = false
+
+  async function refreshEpgFromCache() {
+    try {
+      const cached = await TA.cacheRead('epg')
+      if (cached && Array.isArray(cached.data) && cached.data.length) {
+        S.epg = LT.rebuildEpgState(cached.data)
+        S.epgLoadedAt = Number(cached.mtimeMs) || Date.now()
+        S.epgState = 'ok'
+        S.epgError = ''
+      }
+    } catch (error) { /* ignore */ }
+    updateEpgLine()
+    updateCustomSourceSummary()
+  }
+
+  async function loadEpgFromUrl(url, options) {
+    const opts = options || {}
+    const target = String(url || '').trim()
+    if (!/^https?:\/\//i.test(target)) {
+      if (!opts.silent) setCustomStatus(el.customEpgStatus, '请输入 http/https 开头的 XMLTV 地址', true)
+      return false
+    }
+    if (epgRefreshInFlight) {
+      if (!opts.silent) setCustomStatus(el.customEpgStatus, 'EPG 正在刷新中，请稍候…', false)
+      return false
+    }
+    epgRefreshInFlight = true
+    S.epgState = 'loading'
+    S.epgError = ''
+    S.epgLastAttemptAt = Date.now()
+    if (el.customEpgStatus) el.customEpgStatus.dataset.busy = '1'
+    if (!opts.silent) setCustomStatus(el.customEpgStatus, '正在拉取 XMLTV 节目单…', false)
+    else updateCustomSourceSummary()
+    try {
+      const result = await TA.epgFetch(target)
+      if (!result || !result.ok) {
+        const reason = US.redactText((result && result.error) || '网络错误')
+        S.epgState = 'error'
+        S.epgError = String(reason)
+        if (!opts.silent) setCustomStatus(el.customEpgStatus, 'EPG 加载失败：' + reason, true)
+        return false
+      }
+      const parsed = LT.parseXmltv(result.text)
+      if (parsed.rejected) {
+        S.epgState = 'error'
+        S.epgError = 'XMLTV 包含不安全的 DOCTYPE / ENTITY 声明，已拒绝解析'
+        if (!opts.silent) setCustomStatus(el.customEpgStatus, 'EPG 加载失败：' + S.epgError, true)
+        return false
+      }
+      if (!parsed.programmes.length) {
+        S.epgState = 'empty'
+        S.epgError = '当前时间窗内没有可用节目单'
+        if (!opts.silent) setCustomStatus(el.customEpgStatus, 'EPG 已下载，但当前时间窗内没有可用节目单', true)
+        return false
+      }
+      S.epg = parsed
+      S.epgLoadedAt = Date.now()
+      S.epgUrl = target
+      S.epgState = 'ok'
+      S.epgError = ''
+      S.epgChannels = parsed.channels.length
+      try { await TA.cacheWrite('epg', parsed.programmes) } catch (error) { /* ignore */ }
+      try { await TA.stateSet({ epgUrl: target }) } catch (error) { /* ignore */ }
+      setCustomStatus(el.customEpgStatus, `已加载 EPG：${parsed.channels.length} 个频道 / ${parsed.programmes.length} 条节目 · ${US.redactUrl(result.finalUrl || target)}`, false)
+      updateEpgLine()
+      return true
+    } catch (error) {
+      const reason = US.redactText(String((error && error.message) || error))
+      S.epgState = 'error'
+      S.epgError = reason
+      if (!opts.silent) setCustomStatus(el.customEpgStatus, 'EPG 加载失败：' + reason, true)
+      return false
+    } finally {
+      epgRefreshInFlight = false
+      if (el.customEpgStatus) delete el.customEpgStatus.dataset.busy
+      updateCustomSourceSummary()
+    }
+  }
+
+  function maybeAutoRefreshEpg() {
+    if (!S.epgUrl || epgRefreshInFlight || S.epgState === 'loading') return
+    const age = Date.now() - (Number(S.epgLoadedAt) || 0)
+    if (age >= 60 * 60 * 1000) loadEpgFromUrl(S.epgUrl, { silent: true })
+  }
+
+  async function refreshSavedEpg() {
+    const target = String((el.customEpgUrl && el.customEpgUrl.value.trim()) || S.epgUrl || '').trim()
+    if (!/^https?:\/\//i.test(target)) {
+      setCustomStatus(el.customEpgStatus, '请先填写并加载一个 XMLTV EPG 地址', true)
+      return
+    }
+    const ok = await loadEpgFromUrl(target, { silent: false })
+    if (ok && el.customEpgUrl) el.customEpgUrl.value = target
+  }
+
+  function resolveStationEpgId(station) {
+    if (!station) return ''
+    if (station.tvgId) return station.tvgId
+    const names = (S.epg && S.epg.channelNames) || {}
+    const wanted = String(station.name || '').trim().toLowerCase()
+    if (!wanted) return ''
+    if (station.uuid && names[station.uuid]) return station.uuid
+    for (const id of Object.keys(names)) {
+      if (String(names[id] || '').trim().toLowerCase() === wanted) return id
+    }
+    return ''
+  }
+
+  function updateEpgLine() {
+    if (!el.epgLine) return
+    const station = S.playingStation || S.selectedStation
+    const epg = S.epg
+    if (!station || !epg || !epg.programmes || !epg.programmes.length) {
+      el.epgLine.hidden = true
+      el.epgLine.textContent = ''
+      return
+    }
+    const channelId = resolveStationEpgId(station)
+    if (!channelId) {
+      el.epgLine.hidden = true
+      el.epgLine.textContent = ''
+      return
+    }
+    const { current, next } = LT.lookupCurrentNext(epg, channelId, Date.now())
+    if (!current && !next) {
+      el.epgLine.hidden = true
+      el.epgLine.textContent = ''
+      return
+    }
+    const parts = []
+    if (current) parts.push(`当前 ${LT.formatProgrammeTime(current.startMs)}–${LT.formatProgrammeTime(current.endMs)} ${current.title}`)
+    if (next) parts.push(`下一 ${LT.formatProgrammeTime(next.startMs)} ${next.title}`)
+    el.epgLine.hidden = false
+    el.epgLine.textContent = 'EPG · ' + parts.join(' · ')
+    el.epgLine.title = [current && current.desc, next && next.desc].filter(Boolean).join('\n')
+  }
+
+  async function probeCustomUrl(url) {
+    const target = String(url || '').trim()
+    if (!/^https?:\/\//i.test(target)) {
+      setCustomStatus(el.customProbeResult, '请输入 http/https 开头的流地址', true)
+      return
+    }
+    if (el.customProbeBtn) el.customProbeBtn.disabled = true
+    setCustomStatus(el.customProbeResult, '正在拨测（最多 8 秒）…', false)
+    try {
+      const result = await TA.radioProbe(target)
+      if (result && result.ok) {
+        const meta = [
+          `HTTP ${result.status}`,
+          result.contentType || '',
+          `耗时 ${result.elapsedMs}ms`,
+          result.redirects ? `重定向 ${result.redirects} 次` : '',
+          result.icyName ? `台名 ${result.icyName}` : ''
+        ].filter(Boolean).join(' · ')
+        setCustomStatus(el.customProbeResult, `可访问：${US.redactText(meta)}` + (result.finalUrl && result.finalUrl !== target ? ` · 最终地址 ${US.redactUrl(result.finalUrl)}` : ''), false)
+      } else {
+        setCustomStatus(el.customProbeResult, '不可访问：' + US.redactText((result && result.error) || '未知错误'), true)
+      }
+    } catch (error) {
+      setCustomStatus(el.customProbeResult, '拨测失败：' + US.redactText(String((error && error.message) || error)), true)
+    } finally {
+      if (el.customProbeBtn) el.customProbeBtn.disabled = false
+    }
   }
 
   function setTheme(dark) {
@@ -572,30 +934,63 @@
     const selected = S.selectedIndex === index
     const keyboard = selected && S.keyboardSelectionVisible
     const fav = isFavorite(station.uuid)
+    const cooling = SH.cooldownInfo(S.sourceHealth, station.uuid, Date.now())
     const classes = ['station-row']
     if (playing) classes.push('playing')
     if (selected) classes.push('selected')
     if (keyboard) classes.push('keyboard')
-    return `<div class="${classes.join(' ')}" data-index="${index}" data-uuid="${escapeHtml(station.uuid)}" role="option" aria-selected="${selected}">` +
+    if (cooling.active) classes.push('cooling')
+    const details = M.stationDetails(station, 2)
+    const meta = details + (cooling.active
+      ? ' · 冷却中（' + SH.formatRemaining(cooling.remainingMs) + '）'
+      : '')
+    return `<div class="${classes.join(' ')}" id="station-row-${escapeHtml(station.uuid)}" data-index="${index}" data-uuid="${escapeHtml(station.uuid)}" role="option" aria-selected="${selected}"${cooling.active ? ' title="该源连续失败，已进入阶梯冷却；仍可手动播放重试"' : ''}>` +
       `<div class="row-bar"></div>` +
       `<div class="row-main"><div class="row-name">${escapeHtml(M.cleanText(station.name))}</div>` +
-      `<div class="row-meta">${escapeHtml(M.stationDetails(station, 2))}</div></div>` +
+      `<div class="row-meta">${escapeHtml(meta)}</div></div>` +
       `<button class="icon-btn row-fav${fav ? ' fav' : ''}" type="button" data-fav="${escapeHtml(station.uuid)}" title="${fav ? 'Remove favorite' : 'Add favorite'}">${I.svg(fav ? 'starFull' : 'star', 15)}</button>` +
       `</div>`
   }
 
-  function renderList() {
+  let listRenderWindowKey = ''
+
+  function renderList(force) {
     const rows = displayStations()
-    el.listContent.style.height = (rows.length * ROW_HEIGHT) + 'px'
+    const totalHeight = rows.length * ROW_HEIGHT
+    if (el.listContent.style.height !== totalHeight + 'px') el.listContent.style.height = totalHeight + 'px'
     const scrollTop = el.stationList.scrollTop
     const viewHeight = el.stationList.clientHeight || 400
-    const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - 6)
-    const end = Math.min(rows.length, Math.ceil((scrollTop + viewHeight) / ROW_HEIGHT) + 6)
+    const win = LT.computeWindow(rows.length, scrollTop, ROW_HEIGHT, viewHeight, 6)
+    const start = win.start
+    const end = win.end
+    const first = rows[start] ? rows[start].uuid : ''
+    const last = rows[end - 1] ? rows[end - 1].uuid : ''
+    const key = `${rows.length}|${start}|${end}|${first}|${last}|${Object.keys(S.sourceHealth || {}).length}|${SH.countCooling(S.sourceHealth, null, Date.now())}`
+    if (force === false && key === listRenderWindowKey) { syncListActiveDescendant(); updateListOverlay(); return }
+    listRenderWindowKey = key
     let html = ''
     for (let i = start; i < end; i++) html += rowHtml(rows[i], i)
-    el.listRows.style.transform = `translateY(${start * ROW_HEIGHT}px)`
+    el.listRows.style.transform = `translateY(${win.offsetY}px)`
     el.listRows.innerHTML = html
+    syncListActiveDescendant()
     updateListOverlay()
+  }
+
+  function syncListActiveDescendant() {
+    if (!el.stationList) return
+    const uuid = S.selectedStation && S.selectedStation.uuid
+    const row = uuid && el.listRows.querySelector(`[data-uuid="${uuid}"]`)
+    if (row && row.id) el.stationList.setAttribute('aria-activedescendant', row.id)
+    else el.stationList.removeAttribute('aria-activedescendant')
+  }
+
+  let listScrollFrame = 0
+  function scheduleListRender() {
+    if (listScrollFrame) return
+    listScrollFrame = requestAnimationFrame(() => {
+      listScrollFrame = 0
+      renderList(false)
+    })
   }
 
   function syncRowClasses() {
@@ -611,6 +1006,7 @@
       row.classList.toggle('keyboard', selected && S.keyboardSelectionVisible)
       row.setAttribute('aria-selected', selected ? 'true' : 'false')
     }
+    syncListActiveDescendant()
   }
 
   function emptyStateText() {
@@ -662,6 +1058,7 @@
     scrollSelectionIntoView()
     syncRowClasses()
     updateGlobeSelected()
+    updateEpgLine()
   }
 
   function moveSelection(delta) {
@@ -1086,6 +1483,7 @@
   let hls = null
   let internalMediaChange = false
   let playToken = 0
+  let healthOutcomeToken = 0
   let connectTimer = null
   let youtubeLoadTimer = null
   let youtubeLoaded = false
@@ -1203,6 +1601,8 @@
     destroyMedia(true)
     S.playingStation = station
     S.playingStationUuid = station.uuid
+    if (ttsPlayer) ttsPlayer.stop(true)
+    subtitleTtsFirstSpokenAt = 0
     if (subtitleActive || subtitleStarting) {
       // Channel switch: keep the system capture/subtitle session alive and clear
       // stale lines so the dock resumes automatically on the new channel.
@@ -1252,6 +1652,7 @@
         updatePlayer()
         reportStatus()
         recordPlayed(station)
+        recordStationHealthy(station, token)
       }
       el.youtubeFrame.onload = onYouTubeReady
       if (typeof TA.onYouTubeFrameReady === 'function') {
@@ -1365,6 +1766,7 @@
     clearConnectTimers()
     S.streamError = message || (isRadioMode() ? 'Could not play this station' : 'Could not play this channel')
     S.playerPaused = true
+    recordStationFailed(S.playingStation, playToken, S.streamError)
     updatePlayer()
     reportStatus()
   }
@@ -1391,6 +1793,7 @@
     S.streamError = ''
     S.playerPaused = false
     if (S.playingStation) recordPlayed(S.playingStation)
+    recordStationHealthy(S.playingStation, playToken)
     updatePlayer()
     syncRowClasses()
     reportStatus()
@@ -1472,6 +1875,8 @@
     S.randomEpoch += 1
     clearConnectTimers()
     playToken += 1
+    if (ttsPlayer) ttsPlayer.stop(true)
+    subtitleTtsFirstSpokenAt = 0
     if (!S.playerRunning) return
     destroyMedia()
     S.playerStopped = true
@@ -1508,8 +1913,9 @@
 
   function stepPlaylist(delta) {
     if (!S.playerRunning || S.playlist.length === 0) return
-    const length = S.playlist.length
-    S.playlistIndex = (S.playlistIndex + delta + length) % length
+    const nextIndex = SH.pickNextPlayable(S.playlist, S.playlistIndex, delta, S.sourceHealth, Date.now())
+    if (nextIndex < 0) return
+    S.playlistIndex = nextIndex
     startPlayback(S.playlist[S.playlistIndex])
   }
 
@@ -1530,10 +1936,54 @@
   let subtitleTranslationSeq = 0
   let subtitleHistory = []
   let subtitleOverlayTimer = null
-  let subtitleEngine = { available: false, loading: true, ready: false, error: '', active: false, engine: '', model: '' }
-  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', showOriginal: true, engine: 'auto', externalAsrUrl: '', externalAsrModel: 'Qwen3-ASR-0.6B', externalAsrApiKey: '', previewMode: 'early', dictionaryEnabled: true, translateEnabled: false, displayMode: 'inline', overlayEnabled: false, overlayFontSize: 24, overlayOpacity: 0.85 }
+  let subtitleEngine = { available: false, loading: true, ready: false, error: '', active: false, engine: '', model: '', externalOnly: false }
+  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', targetLanguage: 'zh-Hans', showOriginal: true, engine: 'auto', externalAsrUrl: '', externalAsrModel: 'Qwen3-ASR-0.6B', externalAsrApiKey: '', previewMode: 'early', dictionaryEnabled: true, translateEnabled: false, displayMode: 'inline', overlayEnabled: false, overlayFontSize: 24, overlayOpacity: 0.85, crossPlatformCapture: false, ttsEnabled: false, ttsProvider: 'edge', ttsVoice: '', ttsRate: 0, ttsVolume: 80 }
   let subtitleCachePollTimer = null
   let subtitleSession = createSubtitleSession()
+  let subtitleTtsFirstSpokenAt = 0
+  let ttsPlayer = null
+  let ttsPreviewAudio = null
+  let ttsStateSnapshot = null
+  let ttsVoiceOptionsCache = { lang: '', voices: [] }
+
+  function ensureTtsPlayer() {
+    if (ttsPlayer || !window.TVTtsPlayer || typeof window.TVTtsPlayer.createTtsPlayer !== 'function') return ttsPlayer
+    ttsPlayer = window.TVTtsPlayer.createTtsPlayer({
+      synthesize: request => {
+        if (typeof TA.ttsSynthesize !== 'function') return Promise.resolve({ ok: false, error: '当前版本不支持 TTS' })
+        return TA.ttsSynthesize(request)
+      },
+      onState: state => {
+        ttsStateSnapshot = state
+        if (state && state.speaking && !subtitleTtsFirstSpokenAt && subtitleSession.startedAt) {
+          subtitleTtsFirstSpokenAt = subtitleElapsedMs()
+        }
+        updateSubtitleLatencyUI()
+      },
+      log: message => {
+        if (window.__tvAtlasDebug) console.log('[tts] ' + message)
+      }
+    })
+    return ttsPlayer
+  }
+
+  function subtitleTtsGateOpen() {
+    return Boolean(subtitleActive === true && subtitleTranslationEnabled === true && canUseSubtitles())
+  }
+
+  function syncTtsConfig() {
+    const player = ensureTtsPlayer()
+    if (!player) return
+    player.setConfig({
+      // TTS can only be active while live subtitles and translation are both on.
+      ttsEnabled: subtitleConfig.ttsEnabled === true && subtitleTtsGateOpen(),
+      provider: subtitleConfig.ttsProvider === 'system' ? 'system' : 'edge',
+      targetLanguage: subtitleConfig.targetLanguage || 'zh-Hans',
+      voice: subtitleConfig.ttsVoice || '',
+      rate: subtitleConfig.ttsRate || 0,
+      volume: subtitleConfig.ttsVolume === undefined ? 80 : subtitleConfig.ttsVolume
+    })
+  }
 
   function createSubtitleSession() {
     return { startedAt: 0, firstOriginalAt: 0, firstTranslationAt: 0, finals: 0 }
@@ -1541,10 +1991,6 @@
 
   function subtitleElapsedMs() {
     return subtitleSession.startedAt ? Math.max(0, Math.round(performance.now() - subtitleSession.startedAt)) : 0
-  }
-
-  function formatSubtitleSeconds(ms) {
-    return (Math.max(0, ms) / 1000).toFixed(1) + 's'
   }
 
   function markFirstSubtitleOriginal() {
@@ -1570,6 +2016,13 @@
       '首译文 ' + (subtitleSession.firstTranslationAt ? formatSubtitleSeconds(subtitleSession.firstTranslationAt) : '等待中'),
       '已记录 ' + subtitleHistory.length + ' 句'
     ]
+    if (subtitleConfig.ttsEnabled === true) {
+      const stats = (ttsStateSnapshot && ttsStateSnapshot.stats) || {}
+      parts.push('首语音 ' + (subtitleTtsFirstSpokenAt ? formatSubtitleSeconds(subtitleTtsFirstSpokenAt) : '等待中'))
+      if (stats.spoken || stats.failed || stats.deduped) {
+        parts.push(`语音 ${stats.spoken || 0} 句 · 缓存命中 ${stats.cacheHits || 0} · 去重 ${stats.deduped || 0} · 丢弃 ${stats.dropped || 0}`)
+      }
+    }
     el.subtitleLatencyState.textContent = parts.join(' · ')
   }
 
@@ -1640,8 +2093,17 @@
 
   function subtitleErrorText(error) {
     const name = error && error.name
-    if (name === 'NotAllowedError') return '系统音频捕获被拒绝'
-    if (name === 'NotFoundError') return '没有可用的系统音频输出设备'
+    const nonWindows = TA.platform && TA.platform !== 'win32'
+    if (name === 'NotAllowedError') {
+      return nonWindows
+        ? '系统音频捕获未授权或不受支持（Linux 请确认 PulseAudio/PipeWire loopback；macOS 13+ 请授予屏幕录制权限）'
+        : '系统音频捕获被拒绝'
+    }
+    if (name === 'NotFoundError') {
+      return nonWindows
+        ? '没有可用的系统音频输出设备（Linux 请确认 PulseAudio/PipeWire loopback；macOS 13+ 请检查屏幕录制权限）'
+        : '没有可用的系统音频输出设备'
+    }
     if (name === 'NotReadableError') return '系统音频正被其他程序占用'
     return String((error && error.message) || error || '开启实时字幕失败')
   }
@@ -1728,20 +2190,6 @@
     line.error = ''
     line.pending = true
     line.final = false
-  }
-
-  function subtitleLanguageBadge(code) {
-    const raw = String(code || '').trim().toLowerCase()
-    if (!raw || raw === 'auto' || raw === 'unknown') return ''
-    const base = raw.split(/[-_]/)[0]
-    const labels = {
-      zh: '中文', cmn: '中文', yue: '粤语', en: 'EN', ja: '日本語', ko: '한국어',
-      fr: 'FR', de: 'DE', es: 'ES', ru: 'RU', pt: 'PT', it: 'IT', ar: 'AR',
-      th: 'TH', vi: 'VI', id: 'ID', ms: 'MS', tr: 'TR', hi: 'HI', nl: 'NL',
-      pl: 'PL', uk: 'UK', sv: 'SV', cs: 'CS', da: 'DA', fi: 'FI', el: 'EL',
-      he: 'HE', hu: 'HU', ro: 'RO', no: 'NO', fa: 'FA', ur: 'UR', bn: 'BN'
-    }
-    return labels[base] || base.slice(0, 3).toUpperCase()
   }
 
   function renderSubtitleLines() {
@@ -1846,7 +2294,27 @@
         ? '翻译已开启：点击关闭，仅显示识别原文'
         : '翻译已关闭：仅显示识别原文，点击开启翻译'
     }
+    const ttsGate = subtitleTtsGateOpen()
+    const ttsOn = ttsGate && subtitleConfig.ttsEnabled === true
+    if (el.pipTtsBtn) {
+      el.pipTtsBtn.hidden = !supported
+      el.pipTtsBtn.disabled = !ttsGate
+      el.pipTtsBtn.classList.toggle('selected', ttsOn)
+      el.pipTtsBtn.classList.toggle('toggle-on', ttsOn)
+      el.pipTtsBtn.classList.toggle('toggle-off', !ttsOn)
+      el.pipTtsBtn.textContent = ttsOn ? '播报 开' : '播报 关'
+      el.pipTtsBtn.title = !ttsGate
+        ? '需先开启「字幕」和「翻译」后才能开启语音播报'
+        : (ttsOn ? '语音播报已开启：点击关闭' : '开启译文语音播报（朗读翻译后的字幕）')
+    }
+    if (el.subtitleTtsEnabled) {
+      el.subtitleTtsEnabled.disabled = !ttsGate
+      if (!ttsGate) el.subtitleTtsEnabled.checked = false
+      if (el.subtitleTtsGateHint) el.subtitleTtsGateHint.hidden = ttsGate
+      updateTtsFields()
+    }
     if (el.pipSubSettingsBtn) el.pipSubSettingsBtn.hidden = !supported
+    syncTtsConfig()
     if (!supported) {
       if (el.pipStage) el.pipStage.classList.remove('captions-active')
       return
@@ -1859,7 +2327,9 @@
         stateText = '加载中…'
         stateClass = 'loading'
       } else if (subtitleEngine.ready) {
-        stateText = '已随应用启动 · ' + (subtitleEngine.model || '实时识别引擎') + ' · 就绪'
+        stateText = subtitleEngine.externalOnly
+          ? '外置 ASR 就绪 · 实验性系统音频采集已开启'
+          : '已随应用启动 · ' + (subtitleEngine.model || '实时识别引擎') + ' · 就绪'
         stateClass = 'ok'
       } else if (subtitleEngine.error) {
         stateText = subtitleEngine.error
@@ -1893,7 +2363,7 @@
       } else if (subtitleEngine.loading && !subtitleEngine.ready) {
         chip = '识别引擎正在加载模型…'
       } else if (subtitleEngine.ready) {
-        chip = '实时字幕 · ' + (subtitleEngine.model || 'SenseVoice') + (subtitleTranslationEnabled ? '' : ' · 原文')
+        chip = '实时字幕 · ' + (subtitleEngine.model || 'SenseVoice') + (subtitleTranslationEnabled ? '' : ' · 原文') + (ttsOn ? ' · 语音' : '')
       }
       if (subtitleTranslationEnabled) {
         if (line && line.error) {
@@ -1918,7 +2388,9 @@
       error: String(status.error || ''),
       active: status.active === true,
       engine: status.engine || subtitleEngine.engine || '',
-      model: status.model || subtitleEngine.model || ''
+      model: status.model || subtitleEngine.model || '',
+      externalOnly: status.externalOnly === true,
+      platform: status.platform || subtitleEngine.platform || ''
     }
     if (status.config && typeof status.config === 'object') {
       subtitleConfig = Object.assign({}, subtitleConfig, status.config)
@@ -1928,6 +2400,10 @@
     }
     if (status.config && status.config.translateEnabled !== undefined) {
       subtitleTranslationEnabled = status.config.translateEnabled === true
+    }
+    syncTtsConfig()
+    if (subtitleConfig.ttsEnabled === true && !subtitleTtsGateOpen()) {
+      forceDisableSubtitleTts(true)
     }
     updateSubtitleUI()
   }
@@ -1947,7 +2423,14 @@
     }
     subtitleStream = stream
 
-    const ctx = new AudioContext({ sampleRate: 16000 })
+    let ctx
+    try {
+      ctx = new AudioContext({ sampleRate: 16000 })
+    } catch (error) {
+      // Some Linux/macOS audio backends reject a forced 16 kHz context; fall
+      // back to the device rate and resample in the capture callback.
+      ctx = new AudioContext()
+    }
     subtitleAudioCtx = ctx
     if (ctx.state === 'suspended') {
       try { await ctx.resume() } catch (error) { /* ignore */ }
@@ -2016,6 +2499,8 @@
     clearSubtitleLines()
     subtitleHistory = []
     subtitleSession = createSubtitleSession()
+    subtitleTtsFirstSpokenAt = 0
+    if (ttsPlayer) ttsPlayer.stop(true)
     updateSubtitleUI()
     try {
       const started = await TA.subtitleStartCapture()
@@ -2054,6 +2539,9 @@
     subtitleActive = false
     subtitleStarting = false
     subtitleError = ''
+    subtitleTtsFirstSpokenAt = 0
+    forceDisableSubtitleTts(true)
+    if (ttsPlayer) ttsPlayer.stop(true)
     clearSubtitleLines()
     cleanupSubtitleCapture()
     if (wasOn && canUseSubtitles()) {
@@ -2075,6 +2563,10 @@
     const seq = ++subtitleTranslationSeq
     subtitleTranslationEnabled = next
     subtitleConfig.translateEnabled = next
+    if (!next) {
+      forceDisableSubtitleTts(true)
+      if (ttsPlayer) ttsPlayer.stop(true)
+    }
     for (const line of subtitleLines) {
       if (!line.translation) {
         line.pending = false
@@ -2102,6 +2594,45 @@
     setSubtitleTranslationEnabled(!subtitleTranslationEnabled)
   }
 
+  function forceDisableSubtitleTts(persist) {
+    if (subtitleConfig.ttsEnabled !== true) return
+    subtitleConfig.ttsEnabled = false
+    if (ttsPlayer) ttsPlayer.stop(true)
+    if (persist !== false && typeof TA.subtitleSetConfig === 'function') {
+      TA.subtitleSetConfig({ ttsEnabled: false }).then(saved => {
+        if (saved && typeof saved === 'object') subtitleConfig = Object.assign({}, subtitleConfig, saved)
+        updateSubtitleUI()
+      }).catch(() => {})
+    }
+  }
+
+  function setSubtitleTtsEnabled(enabled) {
+    const next = enabled === true
+    if (next && !subtitleTtsGateOpen()) {
+      updateSubtitleUI()
+      return false
+    }
+    subtitleConfig.ttsEnabled = next
+    if (!next && ttsPlayer) ttsPlayer.stop(true)
+    updateSubtitleUI()
+    if (typeof TA.subtitleSetConfig === 'function') {
+      TA.subtitleSetConfig({ ttsEnabled: next }).then(saved => {
+        if (saved && typeof saved === 'object') subtitleConfig = Object.assign({}, subtitleConfig, saved)
+        syncTtsConfig()
+        updateSubtitleUI()
+      }).catch(() => {})
+    }
+    return true
+  }
+
+  function toggleSubtitleTts() {
+    if (!canUseSubtitles() || !subtitleTtsGateOpen()) {
+      updateSubtitleUI()
+      return
+    }
+    setSubtitleTtsEnabled(subtitleConfig.ttsEnabled !== true)
+  }
+
   function initSubtitles() {
     if (!canUseSubtitles()) { updateSubtitleUI(); return }
     TA.onSubtitleStatus(status => applySubtitleStatus(status))
@@ -2109,6 +2640,7 @@
       TA.onSubtitleConfigChanged(config => {
         if (!config || typeof config !== 'object') return
         subtitleConfig = Object.assign({}, subtitleConfig, config)
+        syncTtsConfig()
         if (el.subtitleDisplayMode) {
           el.subtitleDisplayMode.value = subtitleConfig.displayMode === 'overlay' || subtitleConfig.overlayEnabled === true ? 'overlay' : 'inline'
           updateSubtitleDisplayFields()
@@ -2170,6 +2702,15 @@
           line.final = true
           line.endMs = subtitleElapsedMs()
           recordSubtitleHistory(line, line.endMs)
+        } else if (text && subtitleActive && subtitleTranslationEnabled && payload && payload.translated === true) {
+          const player = ensureTtsPlayer()
+          if (player) {
+            player.prefetchTranslation({
+              translation: text,
+              targetLanguage: payload.targetLanguage || subtitleConfig.targetLanguage,
+              music: line.music === true || payload.music === true
+            })
+          }
         }
         if (!line.final && subtitleLines[subtitleLines.length - 1] === line) subtitleActiveLineId = line.id
         updateSubtitleUI()
@@ -2220,11 +2761,24 @@
         line.language = String((payload && payload.language) || line.language || '')
         if (line.translation && subtitleTranslationEnabled) markFirstSubtitleTranslation()
         recordSubtitleHistory(line, line.endMs)
+        if (subtitleActive && subtitleTranslationEnabled) {
+          const player = ensureTtsPlayer()
+          if (player) {
+            player.handleResult({
+              id: payload && payload.id,
+              translation: line.translation,
+              translated: payload && payload.translated === true,
+              targetLanguage: (payload && payload.targetLanguage) || subtitleConfig.targetLanguage,
+              music: line.music === true || Boolean(payload && payload.music)
+            })
+          }
+        }
         if (!subtitleActiveLineId || subtitleLines[subtitleLines.length - 1] === line) subtitleActiveLineId = line.id
         updateSubtitleUI()
       })
     }
     TA.subtitleState().then(status => applySubtitleStatus(status)).catch(() => { updateSubtitleUI() })
+    syncTtsConfig()
     updateSubtitleUI()
   }
 
@@ -2292,8 +2846,334 @@
     if (el.subtitleOverlayOptions) el.subtitleOverlayOptions.hidden = !isOverlay
   }
 
+  function updateTtsFields() {
+    const enabled = Boolean(el.subtitleTtsEnabled && el.subtitleTtsEnabled.checked && subtitleTtsGateOpen())
+    if (el.subtitleTtsFields) el.subtitleTtsFields.hidden = !enabled
+  }
+
+  function updateTtsControlLabels() {
+    if (el.subtitleTtsRate && el.subtitleTtsRateValue) {
+      const rate = Math.round(Number(el.subtitleTtsRate.value) || 0)
+      el.subtitleTtsRateValue.textContent = (rate > 0 ? '+' : '') + rate + '%'
+    }
+    if (el.subtitleTtsVolume && el.subtitleTtsVolumeValue) {
+      const volume = Math.max(0, Math.min(100, Math.round(Number(el.subtitleTtsVolume.value) || 0)))
+      el.subtitleTtsVolumeValue.textContent = volume + '%'
+    }
+  }
+
+  async function refreshTtsVoiceOptions(targetLanguage, selectedVoice, provider) {
+    if (!el.subtitleTtsVoice) return
+    const lang = targetLanguage || 'zh-Hans'
+    const prov = provider || (el.subtitleTtsProvider ? el.subtitleTtsProvider.value : 'edge')
+    let voices = []
+    if (prov === 'system') {
+      try {
+        if (window.TVTtsPlayer && typeof window.TVTtsPlayer.listSystemVoices === 'function') {
+          voices = window.TVTtsPlayer.listSystemVoices(lang)
+        }
+      } catch (error) {
+        voices = []
+      }
+    } else {
+      try {
+        if (typeof TA.ttsVoices === 'function') {
+          voices = await TA.ttsVoices(lang)
+        } else if (window.TVTtsVoiceFallback && Array.isArray(window.TVTtsVoiceFallback[lang])) {
+          voices = window.TVTtsVoiceFallback[lang]
+        }
+      } catch (error) {
+        voices = []
+      }
+    }
+    if (!Array.isArray(voices)) voices = []
+    ttsVoiceOptionsCache = { lang, provider: prov, voices }
+    el.subtitleTtsVoice.innerHTML = ''
+    for (const voice of voices) {
+      const option = document.createElement('option')
+      option.value = String(voice.id || '')
+      option.textContent = String(voice.label || voice.id || '')
+      el.subtitleTtsVoice.appendChild(option)
+    }
+    if (!voices.length && prov === 'system') {
+      const option = document.createElement('option')
+      option.value = ''
+      option.textContent = '系统暂无可用本地音色'
+      el.subtitleTtsVoice.appendChild(option)
+    }
+    const wanted = String(selectedVoice || '')
+    if (wanted && voices.some(voice => voice.id === wanted)) {
+      el.subtitleTtsVoice.value = wanted
+    } else if (voices.length) {
+      el.subtitleTtsVoice.value = voices[0].id
+    }
+  }
+
+  function formatTtsCacheStats(stats) {
+    if (!stats || typeof stats !== 'object') return '语音缓存状态不可用'
+    const entries = Number(stats.entries || 0)
+    const mb = Math.max(0, Number(stats.bytes || 0)) / 1024 / 1024
+    const maxMb = Math.max(0, Number(stats.maxBytes || 0)) / 1024 / 1024
+    const hits = Number(stats.hits || 0)
+    const misses = Number(stats.misses || 0)
+    const total = hits + misses
+    const rate = total > 0 ? Math.round((Number(stats.hitRate || 0)) * 100) : 0
+    const parts = [
+      `缓存 ${entries} 句 · ${mb.toFixed(2)}${maxMb ? '/' + maxMb.toFixed(0) : ''} MB`,
+      `命中 ${hits}${total ? `（${rate}%）` : ''} · 未命中 ${misses}`
+    ]
+    if (stats.evictions) parts.push(`淘汰 ${stats.evictions}`)
+    return parts.join(' · ')
+  }
+
+  async function refreshTtsCacheState(silent) {
+    if (!el.subtitleTtsCacheState) return
+    if (typeof TA.ttsStats !== 'function') {
+      el.subtitleTtsCacheState.textContent = '当前版本不支持语音缓存'
+      return
+    }
+    if (silent !== true) {
+      el.subtitleTtsCacheState.textContent = '读取中…'
+      el.subtitleTtsCacheState.className = 'sub-engine-state'
+    }
+    try {
+      const stats = await TA.ttsStats()
+      el.subtitleTtsCacheState.textContent = formatTtsCacheStats(stats)
+      el.subtitleTtsCacheState.className = 'sub-engine-state'
+    } catch (error) {
+      if (silent === true) return
+      el.subtitleTtsCacheState.textContent = '语音缓存状态读取失败：' + subtitleErrorText(error)
+      el.subtitleTtsCacheState.className = 'sub-engine-state error'
+    }
+  }
+
+  async function clearTtsCache() {
+    if (typeof TA.ttsClearCache !== 'function') return
+    const button = el.subtitleTtsClearCacheBtn
+    if (button) button.disabled = true
+    try {
+      const result = await TA.ttsClearCache()
+      if (el.subtitleTtsTestResult) {
+        el.subtitleTtsTestResult.textContent = `已清空语音缓存（${(result && result.removed) || 0} 句）`
+        el.subtitleTtsTestResult.className = 'sub-engine-state ok'
+      }
+      await refreshTtsCacheState()
+    } catch (error) {
+      if (el.subtitleTtsTestResult) {
+        el.subtitleTtsTestResult.textContent = '清空语音缓存失败：' + subtitleErrorText(error)
+        el.subtitleTtsTestResult.className = 'sub-engine-state error'
+      }
+    } finally {
+      if (button) button.disabled = false
+    }
+  }
+
+  function systemTtsSampleText(targetLanguage) {
+    const samples = {
+      'zh-Hans': '你好，这是电视字幕语音播报试听。',
+      'zh-Hant': '你好，這是電視字幕語音播報試聽。',
+      en: 'Hello, this is a preview of the subtitle voice narration.',
+      ja: 'こんにちは、字幕の音声読み上げのプレビューです。',
+      ko: '안녕하세요, 자막 음성 읽기 미리듣기입니다.',
+      es: 'Hola, esta es una vista previa de la narración de subtítulos.',
+      fr: 'Bonjour, ceci est un aperçu de la lecture des sous-titres.',
+      de: 'Hallo, dies ist eine Vorschau der Untertitel-Sprachausgabe.',
+      ru: 'Здравствуйте, это пример озвучивания субтитров.',
+      pt: 'Olá, esta é uma prévia da narração de legendas.'
+    }
+    return samples[targetLanguage] || samples['zh-Hans']
+  }
+
+  function testSystemTtsVoice(targetLanguage, voiceId, rate, volume) {
+    return new Promise((resolve, reject) => {
+      const synth = window.speechSynthesis
+      const Utterance = window.SpeechSynthesisUtterance
+      if (!synth || typeof synth.speak !== 'function' || typeof Utterance !== 'function') {
+        reject(new Error('当前系统不支持本地语音合成'))
+        return
+      }
+      try { synth.cancel() } catch (error) { /* ignore */ }
+      const startedAt = Date.now()
+      const text = systemTtsSampleText(targetLanguage)
+      const utterance = new Utterance(text)
+      utterance.lang = window.TVTtsPlayer && typeof window.TVTtsPlayer.systemLangTag === 'function'
+        ? window.TVTtsPlayer.systemLangTag(targetLanguage)
+        : 'zh-CN'
+      const voices = typeof synth.getVoices === 'function' ? Array.from(synth.getVoices() || []) : []
+      const wanted = String(voiceId || '')
+      const voice = voices.find(item => item.voiceURI === wanted || item.name === wanted)
+      if (voice) utterance.voice = voice
+      utterance.rate = Math.max(0.5, Math.min(2, 1 + Number(rate || 0) / 100))
+      utterance.volume = Math.max(0, Math.min(1, Number(volume === undefined ? 80 : volume) / 100))
+      let settled = false
+      const timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        try { synth.cancel() } catch (error) { /* ignore */ }
+        reject(new Error('本地语音试听超时'))
+      }, 8000)
+      const done = (error) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        if (error) reject(error)
+        else resolve({ ok: true, elapsedMs: Date.now() - startedAt, voice: voice ? voice.name : '', text })
+      }
+      utterance.onend = () => done(null)
+      utterance.onerror = event => {
+        const reason = event && event.error ? String(event.error) : '未知错误'
+        if (reason === 'canceled' || reason === 'interrupted') return
+        done(new Error('系统语音失败: ' + reason))
+      }
+      try {
+        synth.speak(utterance)
+      } catch (error) {
+        done(error)
+      }
+    })
+  }
+
+  async function testTtsVoice() {
+    if (!el.subtitleTtsTestBtn) return
+    const provider = el.subtitleTtsProvider ? el.subtitleTtsProvider.value : 'edge'
+    const targetLanguage = el.subtitleTargetLanguage ? el.subtitleTargetLanguage.value : 'zh-Hans'
+    const voice = el.subtitleTtsVoice ? el.subtitleTtsVoice.value : ''
+    const rate = el.subtitleTtsRate ? Number(el.subtitleTtsRate.value) || 0 : 0
+    const volume = el.subtitleTtsVolume ? Number(el.subtitleTtsVolume.value) || 0 : 80
+    if (provider !== 'system' && typeof TA.ttsTest !== 'function') return
+    const button = el.subtitleTtsTestBtn
+    const originalLabel = button.textContent
+    button.disabled = true
+    if (el.subtitleTtsTestResult) {
+      el.subtitleTtsTestResult.textContent = provider === 'system' ? '正在调用系统本地语音…' : '正在请求 Edge TTS…'
+      el.subtitleTtsTestResult.className = 'sub-engine-state'
+    }
+    try {
+      if (provider === 'system') {
+        button.textContent = '播报中…'
+        const result = await testSystemTtsVoice(targetLanguage, voice, rate, volume)
+        if (el.subtitleTtsTestResult) {
+          el.subtitleTtsTestResult.textContent = `试听成功 · 系统本地语音${result.voice ? ' · ' + result.voice : ''} · ${result.elapsedMs || 0}ms`
+          el.subtitleTtsTestResult.className = 'sub-engine-state ok'
+        }
+        return
+      }
+      button.textContent = '合成中…'
+      const result = await TA.ttsTest({ targetLanguage, voice, rate })
+      if (result && result.ok) {
+        if (el.subtitleTtsTestResult) {
+          el.subtitleTtsTestResult.textContent = `试听成功 · ${result.elapsedMs || 0}ms · ${result.cached ? '语料缓存命中' : '已新合成'}`
+          el.subtitleTtsTestResult.className = 'sub-engine-state ok'
+        }
+        try {
+          if (window.TVTtsPlayer && typeof window.TVTtsPlayer.buildAudioUrl === 'function') {
+            const url = window.TVTtsPlayer.buildAudioUrl(result)
+            if (url) {
+              if (ttsPreviewAudio) {
+                try { ttsPreviewAudio.pause() } catch (error) { /* ignore */ }
+              }
+              ttsPreviewAudio = new Audio(url)
+              ttsPreviewAudio.volume = Math.max(0, Math.min(1, volume / 100))
+              ttsPreviewAudio.play().catch(() => {})
+            }
+          }
+        } catch (error) { /* preview playback failure does not invalidate synthesis */ }
+      } else if (el.subtitleTtsTestResult) {
+        el.subtitleTtsTestResult.textContent = '试听失败：' + ((result && result.error) || '未知错误')
+        el.subtitleTtsTestResult.className = 'sub-engine-state error'
+      }
+    } catch (error) {
+      if (el.subtitleTtsTestResult) {
+        el.subtitleTtsTestResult.textContent = '试听失败：' + subtitleErrorText(error)
+        el.subtitleTtsTestResult.className = 'sub-engine-state error'
+      }
+    } finally {
+      button.disabled = false
+      button.textContent = originalLabel
+    }
+  }
+
+  function openHistoryEditor() {
+    if (!el.historyModal) return
+    el.historyModal.hidden = false
+    renderHistoryEditor()
+  }
+
+  function closeHistoryEditor() {
+    if (el.historyModal) el.historyModal.hidden = true
+    if (ttsPreviewAudio) {
+      try { ttsPreviewAudio.pause() } catch (error) { /* ignore */ }
+    }
+  }
+
+  function renderHistoryEditor() {
+    if (!el.historyEditorList) return
+    const total = subtitleHistory.length
+    if (el.historyEditorCount) el.historyEditorCount.textContent = total ? `${total} 条记录` : '0 条'
+    el.historyEditorList.innerHTML = ''
+    if (!total) {
+      const empty = document.createElement('div')
+      empty.className = 'sub-hint'
+      empty.textContent = '暂时没有字幕记录：播放并开启字幕后，再回来校对或导出。'
+      el.historyEditorList.appendChild(empty)
+      return
+    }
+    const startIndex = Math.max(0, total - 200)
+    const shown = subtitleHistory.slice(startIndex)
+    const fragment = document.createDocumentFragment()
+    shown.forEach((record, offset) => {
+      const index = startIndex + offset
+      const row = document.createElement('div')
+      row.className = 'history-row'
+      row.dataset.index = String(index)
+      const meta = document.createElement('div')
+      meta.className = 'history-meta'
+      const time = document.createElement('span')
+      time.textContent = `#${index + 1} · ${formatSubtitleSeconds(record.startMs)} · ${record.language || 'auto'}`
+      const del = document.createElement('button')
+      del.type = 'button'
+      del.className = 'sub-btn history-delete-btn'
+      del.textContent = '删除'
+      del.addEventListener('click', () => {
+        const realIndex = subtitleHistory.findIndex(item => item.id === record.id)
+        if (realIndex >= 0) subtitleHistory.splice(realIndex, 1)
+        if (subtitleSession) subtitleSession.finals = subtitleHistory.length
+        updateSubtitleLatencyUI()
+        renderHistoryEditor()
+      })
+      meta.appendChild(time)
+      meta.appendChild(del)
+      const originalField = document.createElement('textarea')
+      originalField.className = 'sub-input history-textarea'
+      originalField.rows = 1
+      originalField.placeholder = '原文'
+      originalField.value = record.original || ''
+      originalField.addEventListener('input', () => {
+        const target = subtitleHistory.find(item => item.id === record.id)
+        if (target) target.original = originalField.value
+      })
+      const translationField = document.createElement('textarea')
+      translationField.className = 'sub-input history-textarea'
+      translationField.rows = 1
+      translationField.placeholder = '译文（导出内容以译文为准）'
+      translationField.value = record.translation || ''
+      translationField.addEventListener('input', () => {
+        const target = subtitleHistory.find(item => item.id === record.id)
+        if (target) target.translation = translationField.value
+      })
+      row.appendChild(meta)
+      row.appendChild(originalField)
+      row.appendChild(translationField)
+      fragment.appendChild(row)
+    })
+    el.historyEditorList.appendChild(fragment)
+  }
+
   function updateSubtitleEngineFields() {
     if (!el.subtitleExternalAsrFields || !el.subtitleEngine) return
+    const nonWindows = Boolean(TA.platform && TA.platform !== 'win32')
+    if (el.subtitleCrossPlatformFields) el.subtitleCrossPlatformFields.hidden = !nonWindows
+    if (nonWindows) el.subtitleEngine.value = 'external'
     el.subtitleExternalAsrFields.hidden = el.subtitleEngine.value !== 'external'
   }
 
@@ -2318,9 +3198,20 @@
     }
     el.subtitleLanguage.value = language
     if (el.subtitleEngine) {
-      const engine = subtitleConfig.engine || 'auto'
-      const hasEngine = Array.from(el.subtitleEngine.options).some(option => option.value === engine)
-      el.subtitleEngine.value = hasEngine ? engine : 'auto'
+      const nonWindows = Boolean(TA.platform && TA.platform !== 'win32')
+      if (nonWindows) {
+        for (const option of el.subtitleEngine.options) {
+          if (option.value !== 'external') option.disabled = true
+        }
+        el.subtitleEngine.value = 'external'
+      } else {
+        const engine = subtitleConfig.engine || 'auto'
+        const hasEngine = Array.from(el.subtitleEngine.options).some(option => option.value === engine)
+        el.subtitleEngine.value = hasEngine ? engine : 'auto'
+      }
+    }
+    if (el.subtitleCrossPlatformCapture) {
+      el.subtitleCrossPlatformCapture.checked = subtitleConfig.crossPlatformCapture === true
     }
     updateSubtitleEngineFields()
     if (el.subtitlePreviewMode) {
@@ -2329,6 +3220,36 @@
       el.subtitlePreviewMode.value = hasMode ? previewMode : 'early'
     }
     if (el.subtitleDictionaryEnabled) el.subtitleDictionaryEnabled.checked = subtitleConfig.dictionaryEnabled !== false
+    const targetLanguage = subtitleConfig.targetLanguage || 'zh-Hans'
+    if (el.subtitleTargetLanguage) {
+      const hasTarget = Array.from(el.subtitleTargetLanguage.options).some(option => option.value === targetLanguage)
+      el.subtitleTargetLanguage.value = hasTarget ? targetLanguage : 'zh-Hans'
+    }
+    if (el.subtitleTtsEnabled) {
+      const gate = subtitleTtsGateOpen()
+      const provider = subtitleConfig.ttsProvider === 'system' ? 'system' : 'edge'
+      if (el.subtitleTtsProvider) el.subtitleTtsProvider.value = provider
+      el.subtitleTtsEnabled.disabled = !gate
+      el.subtitleTtsEnabled.checked = gate && subtitleConfig.ttsEnabled === true
+      if (el.subtitleTtsGateHint) el.subtitleTtsGateHint.hidden = gate
+      updateTtsFields()
+      if (el.subtitleTtsRate) {
+        const rate = Number(subtitleConfig.ttsRate)
+        el.subtitleTtsRate.value = String(Number.isFinite(rate) ? Math.max(-50, Math.min(50, Math.round(rate))) : 0)
+      }
+      if (el.subtitleTtsVolume) {
+        const volume = Number(subtitleConfig.ttsVolume)
+        el.subtitleTtsVolume.value = String(Number.isFinite(volume) ? Math.max(0, Math.min(100, Math.round(volume))) : 80)
+      }
+      updateTtsControlLabels()
+      updateVolumeUI()
+      void refreshTtsVoiceOptions(targetLanguage, subtitleConfig.ttsVoice || '', provider)
+      void refreshTtsCacheState(true)
+      if (el.subtitleTtsTestResult) {
+        el.subtitleTtsTestResult.textContent = '—'
+        el.subtitleTtsTestResult.className = 'sub-engine-state'
+      }
+    }
     el.subtitleShowOriginal.checked = subtitleConfig.showOriginal !== false
     if (el.subtitleDisplayMode) {
       const mode = subtitleConfig.displayMode === 'overlay' || subtitleConfig.overlayEnabled === true ? 'overlay' : 'inline'
@@ -2412,6 +3333,7 @@
       el.subtitleCacheState.textContent = '读取中…'
       el.subtitleCacheState.className = 'sub-engine-state'
     }
+    void refreshTtsCacheState(true)
     try {
       const stats = await TA.subtitleCacheStats()
       el.subtitleCacheState.textContent = formatSubtitleCacheStats(stats)
@@ -2487,7 +3409,14 @@
       model: el.subtitleModel.value.trim(),
       apiKey: el.subtitleApiKey.value.trim(),
       sourceLanguage: el.subtitleLanguage.value,
+      targetLanguage: el.subtitleTargetLanguage ? el.subtitleTargetLanguage.value : 'zh-Hans',
+      ttsEnabled: subtitleTtsGateOpen() && Boolean(el.subtitleTtsEnabled && el.subtitleTtsEnabled.checked),
+      ttsProvider: el.subtitleTtsProvider && el.subtitleTtsProvider.value === 'system' ? 'system' : 'edge',
+      ttsVoice: el.subtitleTtsVoice ? el.subtitleTtsVoice.value : '',
+      ttsRate: el.subtitleTtsRate ? Number(el.subtitleTtsRate.value) || 0 : 0,
+      ttsVolume: el.subtitleTtsVolume ? Number(el.subtitleTtsVolume.value) || 0 : 80,
       engine: el.subtitleEngine ? el.subtitleEngine.value : 'auto',
+      crossPlatformCapture: Boolean(el.subtitleCrossPlatformCapture && el.subtitleCrossPlatformCapture.checked),
       externalAsrUrl: el.subtitleExternalAsrUrl ? el.subtitleExternalAsrUrl.value.trim() : '',
       externalAsrModel: el.subtitleExternalAsrModel ? el.subtitleExternalAsrModel.value.trim() : '',
       externalAsrApiKey: el.subtitleExternalAsrApiKey ? el.subtitleExternalAsrApiKey.value.trim() : '',
@@ -2504,6 +3433,7 @@
     try {
       const saved = await TA.subtitleSetConfig(patch)
       if (saved && typeof saved === 'object') subtitleConfig = Object.assign({}, subtitleConfig, saved)
+      syncTtsConfig()
       closeSubtitleSettings()
       updateSubtitleUI()
     } catch (error) {
@@ -2693,6 +3623,8 @@
 
   function setPlayerVolume(value) {
     S.playerVolume = Math.max(0, Math.min(100, Math.round(Number(value) || 0)))
+    // Dragging the original-audio slider up should audibly restore sound.
+    if (S.playerVolume > 0 && S.playerMuted === true) S.playerMuted = false
     applyVolumeToMedia()
     updateVolumeUI()
     clearTimeout(volumeSaveTimer)
@@ -2923,6 +3855,7 @@
         el.pipMessage.hidden = true
       }
     }
+    updateEpgLine()
     updateYouTubeButtons()
   }
 
@@ -2940,6 +3873,16 @@
     el.muteBtn.innerHTML = I.svg(mutedLook ? 'mute' : 'volume', 16)
     el.muteBtn.title = S.playerMuted ? 'Unmute' : 'Mute (M)'
     el.volumeSlider.classList.toggle('disabled', !S.playerRunning)
+    if (el.volumeZeroBtn) {
+      const isZero = volume === 0
+      el.volumeZeroBtn.disabled = !S.playerRunning
+      el.volumeZeroBtn.classList.toggle('active', isZero)
+      el.volumeZeroBtn.title = isZero ? '原声音量已为 0' : '原声音量直接调到 0'
+    }
+    if (el.subtitleOriginalVolume) {
+      if (document.activeElement !== el.subtitleOriginalVolume) el.subtitleOriginalVolume.value = String(volume)
+      if (el.subtitleOriginalVolumeValue) el.subtitleOriginalVolumeValue.textContent = percent
+    }
   }
 
   function reportStatus() {
@@ -2970,6 +3913,8 @@
         { input: 'F', action: 'Favorite selected channel' },
         { input: 'M', action: 'Mute or unmute' },
         { input: '+ / -', action: 'Change volume' },
+        { input: 'TAB / SHIFT+TAB', action: 'Move focus between controls' },
+        { input: 'ENTER / SPACE', action: 'Activate focused control' },
         { input: 'ESC', action: 'Back, clear, or restore video' },
         { input: '?', action: 'Show or hide controls' }
       ]
@@ -3074,14 +4019,6 @@
   }
   let updateModalVisible = false
   let updateAutoCheckTimer = null
-
-  function formatUiBytes(bytes) {
-    const value = Number(bytes) || 0
-    if (value >= 1024 * 1024 * 1024) return (value / 1024 / 1024 / 1024).toFixed(2) + ' GB'
-    if (value >= 1024 * 1024) return (value / 1024 / 1024).toFixed(1) + ' MB'
-    if (value >= 1024) return (value / 1024).toFixed(1) + ' KB'
-    return value + ' B'
-  }
 
   function updatePlatformName() {
     const platform = updateUi.platform || TA.platform || ''
@@ -3244,6 +4181,7 @@
     // Header
     el.randomBtn.addEventListener('click', event => { tuneRandom(); event.currentTarget.blur() })
     if (el.themeBtn) el.themeBtn.addEventListener('click', event => { openThemeModal(); event.currentTarget.blur() })
+    if (el.customSourceBtn) el.customSourceBtn.addEventListener('click', event => { openCustomSourceModal(); event.currentTarget.blur() })
     if (el.updateBtn) el.updateBtn.addEventListener('click', event => { openUpdateModal(true); event.currentTarget.blur() })
     el.helpBtn.addEventListener('click', event => { toggleControls(); event.currentTarget.blur() })
     el.closeBtn.addEventListener('click', event => { event.currentTarget.blur(); TA.windowClose() })
@@ -3294,7 +4232,7 @@
     })
 
     // Channel list
-    el.stationList.addEventListener('scroll', () => renderList())
+    el.stationList.addEventListener('scroll', scheduleListRender, { passive: true })
     el.listRows.addEventListener('click', event => {
       const favButton = event.target.closest('.row-fav')
       const row = event.target.closest('.station-row')
@@ -3358,7 +4296,12 @@
       toggleSubtitleTranslation()
       event.currentTarget.blur()
     })
-    el.pipSubSettingsBtn.addEventListener('click', event => {
+    if (el.pipTtsBtn) el.pipTtsBtn.addEventListener('click', event => {
+      event.stopPropagation()
+      toggleSubtitleTts()
+      event.currentTarget.blur()
+    })
+    if (el.pipSubSettingsBtn) el.pipSubSettingsBtn.addEventListener('click', event => {
       event.stopPropagation()
       openSubtitleSettings()
       event.currentTarget.blur()
@@ -3382,6 +4325,76 @@
     if (el.subtitleOverlayOpacity) el.subtitleOverlayOpacity.addEventListener('input', updateOverlayControlLabels)
     if (el.subtitleExportBtn) el.subtitleExportBtn.addEventListener('click', exportSubtitleHistory)
     if (el.subtitleCacheClearBtn) el.subtitleCacheClearBtn.addEventListener('click', clearSubtitleCache)
+    if (el.subtitleTtsEnabled) el.subtitleTtsEnabled.addEventListener('change', updateTtsFields)
+    if (el.subtitleTtsProvider) {
+      el.subtitleTtsProvider.addEventListener('change', () => {
+        const lang = el.subtitleTargetLanguage ? el.subtitleTargetLanguage.value : 'zh-Hans'
+        void refreshTtsVoiceOptions(lang, '', el.subtitleTtsProvider.value)
+        if (el.subtitleTtsTestResult) {
+          el.subtitleTtsTestResult.textContent = '—'
+          el.subtitleTtsTestResult.className = 'sub-engine-state'
+        }
+      })
+    }
+    if (window.speechSynthesis && typeof window.speechSynthesis.addEventListener === 'function') {
+      window.speechSynthesis.addEventListener('voiceschanged', () => {
+        if (!el.subtitleModal || el.subtitleModal.hidden) return
+        if (el.subtitleTtsProvider && el.subtitleTtsProvider.value === 'system') {
+          const lang = el.subtitleTargetLanguage ? el.subtitleTargetLanguage.value : 'zh-Hans'
+          const selected = el.subtitleTtsVoice ? el.subtitleTtsVoice.value : ''
+          void refreshTtsVoiceOptions(lang, selected, 'system')
+        }
+      })
+    }
+    if (el.subtitleOriginalVolume) {
+      el.subtitleOriginalVolume.addEventListener('input', () => {
+        const value = Math.max(0, Math.min(100, Math.round(Number(el.subtitleOriginalVolume.value) || 0)))
+        setPlayerVolume(value)
+      })
+    }
+    if (el.subtitleOriginalZeroBtn) {
+      el.subtitleOriginalZeroBtn.addEventListener('click', () => {
+        setPlayerVolume(0)
+      })
+    }
+    if (el.volumeZeroBtn) {
+      el.volumeZeroBtn.addEventListener('click', () => {
+        if (!S.playerRunning) return
+        setPlayerVolume(0)
+      })
+    }
+    if (el.subtitleTargetLanguage) {
+      el.subtitleTargetLanguage.addEventListener('change', () => {
+        const provider = el.subtitleTtsProvider ? el.subtitleTtsProvider.value : 'edge'
+        void refreshTtsVoiceOptions(el.subtitleTargetLanguage.value, '', provider)
+        if (el.subtitleTtsTestResult) {
+          el.subtitleTtsTestResult.textContent = '—'
+          el.subtitleTtsTestResult.className = 'sub-engine-state'
+        }
+      })
+    }
+    if (el.subtitleTtsRate) el.subtitleTtsRate.addEventListener('input', updateTtsControlLabels)
+    if (el.subtitleTtsVolume) el.subtitleTtsVolume.addEventListener('input', updateTtsControlLabels)
+    if (el.subtitleTtsTestBtn) el.subtitleTtsTestBtn.addEventListener('click', testTtsVoice)
+    if (el.subtitleTtsClearCacheBtn) el.subtitleTtsClearCacheBtn.addEventListener('click', clearTtsCache)
+    if (el.subtitleHistoryEditBtn) el.subtitleHistoryEditBtn.addEventListener('click', openHistoryEditor)
+    if (el.historyModalCloseBtn) el.historyModalCloseBtn.addEventListener('click', closeHistoryEditor)
+    if (el.historyEditorDoneBtn) el.historyEditorDoneBtn.addEventListener('click', closeHistoryEditor)
+    if (el.historyEditorClearBtn) {
+      el.historyEditorClearBtn.addEventListener('click', () => {
+        if (!subtitleHistory.length) return
+        if (typeof window.confirm === 'function' && !window.confirm('确定清空本次字幕记录吗？清空后无法恢复（不影响已导出的文件）。')) return
+        subtitleHistory = []
+        subtitleSession.finals = 0
+        updateSubtitleLatencyUI()
+        renderHistoryEditor()
+      })
+    }
+    if (el.historyModal) {
+      el.historyModal.addEventListener('mousedown', event => {
+        if (event.target === el.historyModal) closeHistoryEditor()
+      })
+    }
     el.subtitleModal.addEventListener('mousedown', event => {
       if (event.target === el.subtitleModal) closeSubtitleSettings()
     })
@@ -3399,7 +4412,10 @@
     if (el.themeModal) {
       if (el.themeModalCloseBtn) el.themeModalCloseBtn.addEventListener('click', closeThemeModal)
       if (el.themeDoneBtn) el.themeDoneBtn.addEventListener('click', closeThemeModal)
-      if (el.themeResetBtn) el.themeResetBtn.addEventListener('click', () => updateAppearance({ preset: '', accent: '', background: '' }))
+      if (el.themeResetBtn) el.themeResetBtn.addEventListener('click', () => updateAppearance({ preset: '', accent: '', background: '', uiScale: 1 }))
+      if (el.themeUiScale) el.themeUiScale.addEventListener('change', () => {
+        updateAppearance({ uiScale: Number(el.themeUiScale.value) || 1 })
+      })
       if (el.themePresets) el.themePresets.addEventListener('click', event => {
         const button = event.target.closest('.theme-preset')
         if (!button) return
@@ -3416,6 +4432,42 @@
       if (el.themeBackgroundReset) el.themeBackgroundReset.addEventListener('click', () => updateAppearance({ background: '' }))
       el.themeModal.addEventListener('mousedown', event => {
         if (event.target === el.themeModal) closeThemeModal()
+      })
+    }
+    if (el.customSourceModal) {
+      if (el.customSourceCloseBtn) el.customSourceCloseBtn.addEventListener('click', closeCustomSourceModal)
+      if (el.customSourceDoneBtn) el.customSourceDoneBtn.addEventListener('click', closeCustomSourceModal)
+      el.customSourceModal.addEventListener('mousedown', event => {
+        if (event.target === el.customSourceModal) closeCustomSourceModal()
+      })
+      if (el.customM3uImportBtn) el.customM3uImportBtn.addEventListener('click', () => {
+        const text = el.customM3uText ? el.customM3uText.value : ''
+        if (!text.trim()) { setCustomStatus(el.customM3uStatus, '请先粘贴 M3U 内容，或填写地址后点「从 URL 加载」', true); return }
+        importCustomM3uText(text, '粘贴内容')
+      })
+      if (el.customM3uUrlLoadBtn) el.customM3uUrlLoadBtn.addEventListener('click', () => { loadM3uFromUrl() })
+      if (el.customM3uClearBtn) el.customM3uClearBtn.addEventListener('click', () => { clearCustomStations() })
+      if (el.customEpgLoadBtn) el.customEpgLoadBtn.addEventListener('click', () => {
+        loadEpgFromUrl(el.customEpgUrl ? el.customEpgUrl.value : '')
+      })
+      if (el.customEpgRefreshBtn) el.customEpgRefreshBtn.addEventListener('click', () => { refreshSavedEpg() })
+      if (el.customHealthResetBtn) el.customHealthResetBtn.addEventListener('click', () => {
+        const total = Object.keys(S.sourceHealth || {}).length
+        if (!total) { setCustomStatus(el.customHealthStatus, '当前没有源健康度记录', false); return }
+        if (typeof window.confirm === 'function' && !window.confirm(`确认重置全部 ${total} 条源健康度记录？\n重置后冷却中的源会立即恢复可播放（不删除收藏或自定义频道）。`)) return
+        S.sourceHealth = SH.resetAll()
+        persistSourceHealthSoon()
+        renderList(true)
+        updateCustomSourceSummary()
+      })
+      if (el.customCopyDiagBtn) el.customCopyDiagBtn.addEventListener('click', () => { copyCustomDiagnostics() })
+      if (el.customProbeCurrentBtn) el.customProbeCurrentBtn.addEventListener('click', () => {
+        const current = S.playingStation || S.selectedStation
+        if (!current || !current.url) { setCustomStatus(el.customProbeResult, '当前没有选中的频道', true); return }
+        el.customProbeUrl.value = current.url
+      })
+      if (el.customProbeBtn) el.customProbeBtn.addEventListener('click', () => {
+        probeCustomUrl(el.customProbeUrl ? el.customProbeUrl.value : '')
       })
     }
     bindPipDrag()
@@ -3462,6 +4514,13 @@
         if (event.key === 'Escape') {
           event.preventDefault()
           closeSubtitleSettings()
+        }
+        return
+      }
+      if (el.customSourceModal && !el.customSourceModal.hidden) {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          closeCustomSourceModal()
         }
         return
       }
@@ -3534,6 +4593,7 @@
     el.randomBtn.innerHTML = I.svg('shuffle', 14)
     if (el.themeBtn) el.themeBtn.innerHTML = I.svg('palette', 15)
     if (el.themeModalCloseBtn) el.themeModalCloseBtn.innerHTML = I.svg('close', 13)
+    if (el.customSourceCloseBtn) el.customSourceCloseBtn.innerHTML = I.svg('close', 13)
     el.closeBtn.innerHTML = I.svg('close', 14)
     el.zoomInBtn.innerHTML = I.svg('plus', 14)
     el.zoomOutBtn.innerHTML = I.svg('minus', 14)
@@ -3563,14 +4623,15 @@
   }
 
   async function loadMapData() {
-    let detailed = null, names = {}
+    let detailed = null, world = null, names = {}
     try { detailed = await fetch('assets/countries.json').then(r => r.json()) } catch (error) { detailed = null }
+    try { world = await fetch('assets/countries-world.json').then(r => r.json()) } catch (error) { world = null }
     try { names = await fetch('assets/country-search.json').then(r => r.json()) } catch (error) { names = {} }
     S.countryNames = names && typeof names === 'object' ? names : {}
     if (detailed && Array.isArray(detailed.features)) S.countries = detailed.features
     else S.fetchError = 'Map data could not be loaded'
-    S.worldCountries = []
-    globe.setCountries(S.countries, [])
+    S.worldCountries = world && Array.isArray(world.features) ? world.features : []
+    globe.setCountries(S.countries, S.worldCountries)
   }
 
   function applyInitialState(state) {
@@ -3591,6 +4652,9 @@
       }
     }
     S.contentMode = state.contentMode === 'radio' ? 'radio' : 'tv'
+    S.customStations = cleanList(state.customStations).map(station => Object.assign({}, station, { custom: true }))
+    S.sourceHealth = SH.sanitizeHealthMap(state.sourceHealth)
+    S.epgUrl = typeof state.epgUrl === 'string' ? state.epgUrl : ''
     S.appearance = sanitizeAppearance(state.appearance)
     applyAppearance()
     loadLibraryData(S.contentMode)
@@ -3672,6 +4736,15 @@
       applyInitialState(state)
     } catch (error) { /* defaults */ }
 
+    refreshEpgFromCache().then(async () => {
+      if (!S.epgUrl) return
+      let stale = true
+      try { stale = await TA.cacheStale('epg') } catch (error) { stale = true }
+      const count = S.epg && Array.isArray(S.epg.programmes) ? S.epg.programmes.length : 0
+      if (!count || stale) loadEpgFromUrl(S.epgUrl, { silent: true })
+    })
+    setInterval(() => { updateEpgLine(); maybeAutoRefreshEpg() }, 60000)
+
     updateTabs()
     updatePlayer()
     updateZoomButtons()
@@ -3703,10 +4776,64 @@
         toggleSubtitles,
         toggleSubtitleTranslation,
         setSubtitleTranslationEnabled,
+        toggleSubtitleTts,
+        setSubtitleTtsEnabled,
+        debugSetSubtitleRuntime: async (runtime) => {
+          const r = runtime || {}
+          if (typeof r.translationEnabled === 'boolean') {
+            subtitleTranslationEnabled = r.translationEnabled
+            subtitleConfig.translateEnabled = r.translationEnabled
+            try {
+              const saved = await TA.subtitleSetConfig({ translateEnabled: r.translationEnabled })
+              if (saved && typeof saved === 'object') subtitleConfig = Object.assign({}, subtitleConfig, saved)
+            } catch (error) { /* debug helper */ }
+          }
+          if (typeof r.active === 'boolean') subtitleActive = r.active
+          if (!subtitleTtsGateOpen()) forceDisableSubtitleTts(false)
+          updateSubtitleUI()
+          return { active: subtitleActive, translationEnabled: subtitleTranslationEnabled, ttsEnabled: subtitleConfig.ttsEnabled === true, gate: subtitleTtsGateOpen() }
+        },
+        ttsState: () => (ttsPlayer ? ttsPlayer.getState() : null),
         appearance: () => Object.assign({}, S.appearance),
         setAppearance: updateAppearance,
         openThemeModal,
         closeThemeModal,
+        openCustomSourceModal,
+        closeCustomSourceModal,
+        importCustomM3uText,
+        loadEpgFromUrl,
+        probeCustomUrl,
+        refreshSavedEpg,
+        resetSourceHealth: () => {
+          S.sourceHealth = SH.resetAll()
+          persistSourceHealthSoon()
+          renderList(true)
+          updateCustomSourceSummary()
+          return S.sourceHealth
+        },
+        sourceHealth: () => Object.assign({}, S.sourceHealth),
+        stepPlaylist,
+        customState: () => ({
+          stations: S.customStations.map(station => Object.assign({}, station, {
+            url: US.redactUrl(station.url),
+            favicon: US.redactUrl(station.favicon)
+          })),
+          epgUrl: US.redactUrl(S.epgUrl),
+          epgState: S.epgState,
+          epgError: US.redactText(S.epgError || ''),
+          epgChannels: S.epgChannels,
+          epgCount: S.epg && Array.isArray(S.epg.programmes) ? S.epg.programmes.length : 0,
+          epgLoadedAt: S.epgLoadedAt,
+          epgLastAttemptAt: S.epgLastAttemptAt,
+          coolingSources: SH.countCooling(S.sourceHealth, null, Date.now())
+        }),
+        diagnostics: collectDiagnostics,
+        copyDiagnostics: copyCustomDiagnostics,
+        setEpgProgrammes: programmes => {
+          S.epg = LT.rebuildEpgState(programmes)
+          S.epgLoadedAt = Date.now()
+          updateEpgLine()
+        },
         subtitleState: () => ({
           active: subtitleActive,
           starting: subtitleStarting,

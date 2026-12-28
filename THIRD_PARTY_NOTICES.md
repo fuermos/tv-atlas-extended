@@ -17,7 +17,7 @@
 
 - **频道目录**：[Famelack TV Dataset](https://github.com/famelack/famelack-data)（MIT）。
   - 该许可**不覆盖**数据集所指向的第三方直播流。本项目只链接公开的直播源，不托管、不再分发、不声称拥有任何直播流内容；直播流的可用性与版权归各自提供方所有。
-- **地图数据**：`renderer/assets/countries.json` 衍生自 Natural Earth 1:110m Admin 0 Countries 数据（公共领域，https://www.naturalearthdata.com/）。详见 [`renderer/assets/NOTICE.md`](renderer/assets/NOTICE.md)。
+- **地图数据**：`renderer/assets/countries.json`（1:50m 细节图层）与 `renderer/assets/countries-world.json`（1:110m 世界概览图层）衍生自 Natural Earth Admin 0 Countries 数据（公共领域，https://www.naturalearthdata.com/），双细节图层参考上游 TV Atlas 提交 `c559a6e`。详见 [`renderer/assets/NOTICE.md`](renderer/assets/NOTICE.md)。
 - **国家搜索名称**：`renderer/assets/country-search.json` 的说明见 [`renderer/assets/NOTICE.md`](renderer/assets/NOTICE.md)（来源：Radio Browser 国家目录快照，并补充了 `countries.json` 标签及常用别名）。
 
 ## 3. 运行时与打包组件

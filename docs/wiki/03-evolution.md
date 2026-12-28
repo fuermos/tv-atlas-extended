@@ -249,3 +249,56 @@
   - `describeMediaError`/收音机舞台错误提示、Radio Browser 镜像每镜像 3 次重试、空 `url_resolved` 回退原 URL、焦点/减少动画/ARIA 改善；`core.js` 版本动态读取；修复 `package-lock.json`。
 - **验证**：Node `node --test` 86 pass / 0 fail（新增 `tests/artwork-proxy.test.js` 5 条）；源码/`win-unpacked` Electron 探针代理台标 200/26259 bytes、Image 288×288、SSRF 403、ASR 测试按钮存在；Linux AppImage headless 探针 `version=1.5.0`、`radioCount=500`、代理台标加载、SSRF 403、无模型目录；macOS 两 zip 完整性与结构检查通过。
 - **遗留/下一步**：Linux/macOS 实时字幕需 WebAudio 采集架构；自定义 M3U/EPG、睡眠定时、安装包签名、CI 自动化仍待后续排期；`vendor-src/` 1.3.x 测试遗留未删除。
+
+## 阶段二十：1.6.0 — Linux/macOS 实验性外置 ASR 采集、自动 CI 与高对比主题（2026-12-25）
+
+- **背景**：2026-12-25 上游巡检日报给出 P0–P2 改进建议，用户确认“改进建议可以执行”；本轮按推荐的 P1 范围实施：跨平台字幕最小组件、CI 自动测试、高对比主题/可访问性，不扩展到 P2。
+- **实现**：
+  - `subtitle.js` 新增 `crossPlatformCapture` 配置项（默认关闭）、`isLocalAsrSupported()` 与 `getSubtitleCaptureAvailability()`；非 Windows 强制外置 ASR，不启动本地模型，未开启/未配置时返回中文引导错误，配置后状态就绪。
+  - `main.js` 为 Linux 添加 `PulseaudioLoopbackForScreenShare`、为 macOS 添加 `ScreenCaptureKitAudio,ScreenCaptureKitStreamPickerSonoma` 特性；`configureDisplayMedia` 仅在 Windows 或实验开关开启时允许系统音频 loopback；`preload.js` 全平台暴露字幕设置；`renderer/app.js`/`index.html` 增加实验开关 UI、禁用内置引擎选项、失败提示与 AudioContext 采样率回退。
+  - 新增 `.github/workflows/ci.yml`（三系统 Node 22：`npm ci` + `lint:syntax` + `test`）；`package.json` 增加 `lint:syntax` 并升至 1.6.0；新增 `tests/subtitle-platform.test.js`。
+  - 新增第 7 套主题 `contrast`（黑底白字 `#ffe14d` 强调、3px 黄色焦点环）；帮助页补充 Tab/Shift+Tab 与 Enter/Space 说明。
+- **验证**：Windows Node 22 90 pass / 0 fail；Linux Docker `node:22-slim` 89 pass / 0 fail / 1 skipped；Windows 源码探针与 Linux AppImage headless 探针通过（详见 `04-testing-and-release.md` 第 9 节）；macOS 两 zip 含 1.6.0 代码且无模型；截图 `linux-1.6.0-headless.png` 目视确认跨平台开关/状态正常。
+- **遗留/下一步**：Linux/macOS 采集仍需真实 PulseAudio/PipeWire loopback 与 macOS 13+ 设备实测；P2 项（`app.js` 拆分、EPG/自定义 M3U、翻译 429 重试/导出校对、电台检测原因/拨测、多列表/多画面、代码签名）待后续排期；本版为本地候选，等待验收后再提交/推送/发布。
+
+## 阶段二十一：1.7.0 — 多语言翻译、Edge TTS 朗读、自定义 M3U/EPG/拨测与模块化（2026-12-25）
+
+- **背景**：用户确认 1.7.0 方案“按你的建议来，1 没问题理解正确，暂时不实现的写 TODO，动手前先 handoff 收尾”；在 1.6.0 候选基础上实施全部 P2 与新增翻译/TTS 需求，同时把 3B 延迟同步、多画面、签名公证、真实系统采集实测与临时文件清理登记为 TODO。
+- **实现**：`renderer/app.js` 拆出 `tv-utils.js`、`tts-player.js`、`library-tools.js`；`subtitle.js` 增加 10 种目标语言与 429/503 重试；新增 `tts-engine.js`（Edge TTS + Sec-MS-GEC v2 token）、`tts-cache-store.js`、`renderer/tts-player.js` 以及主进程/预加载 TTS IPC、试听、语料缓存、字幕历史编辑器与 WebVTT；新增 `stream-probe.js`（SSRF 安全拨测与 M3U/EPG 拉取）、`epg:fetch`、M3U/XMLTV 解析、自定义频道/EPG 状态持久化、标题栏「源」面板与播放器 EPG 行；列表滚动改为 rAF 节流 + 窗口复用；`package.json` 升至 1.7.0 并补全 `build.files`/`lint:syntax`。
+- **验证**：Windows `npm test` 103 pass / 0 fail、`lint:syntax` 通过；Linux Docker `node:22-slim` 102 pass / 0 fail / 1 skipped；源码与打包版 Windows Electron 探针通过（version=1.7.0、M3U/EPG/拨测/10 语言/TTS 试听 22032 bytes/历史编辑器/无异常）；Linux AppImage `app.asar` 含 6 个新增模块、无模型目录、headless 探针通过；macOS x64/arm64 zip Info.plist=1.7.0、app.asar 含新模块与 `ws` 依赖。截图 `verify-1.7.0-custom-source.png`、`verify-1.7.0-subtitle-tts.png` 目视正常。
+- **产物**：`release-1.7.0/` 四平台包（Windows 427,158,785 `CF02F72F…EC3253`；Linux 128,442,463 `237182C4…4BC4E11C`；macOS x64 123,724,095 `C40BD715…D72BE01`；macOS arm64 119,573,259 `D0841FF7…09F0F72E`），详见 `releases/v1.7.0.md`。
+- **状态/下一步**：本地候选版，尚未提交 git、未推送、未发 GitHub Release；TODO 保持：3B 延迟播出同步、2×2 多画面、代码签名/公证、真实 Linux/macOS 系统音频采集实测、经授权的临时文件清理。
+
+## 阶段二十二：1.7.1 — 播报小开关门控、重复词不重复读、原声归零、系统本地 TTS 与跟读提速（2026-12-25）
+
+- **背景**：用户反馈 TTS 跟不上、重复词语被重复朗读、希望调节并一键归零原声音量、播报需与字幕/翻译一致做成小开关且必须字幕+翻译开启后才可开启，并询问系统本地 TTS 音色与速度。
+- **实现**：PIP 新增 `播报 开/关` 门控小开关；`collapseRepeatedSpeech` 折叠重复词/短语（保留中文叠词）；字幕设置新增原声音量滑块与「原声 0」、播放器控制栏新增 `0` 按钮；TTS 队列改 latest-wins 1 条并允许播报中节流预取；新增系统本地 `speechSynthesis` 引擎与音色列表/试听；`subtitle.js` 强制翻译关闭时 `ttsEnabled=false`。
+- **验证**：Windows `npm test` 107 pass / 0 fail，Linux Docker 106 pass / 0 fail / 1 skipped；源码与打包版 Windows 探针 `version=1.7.1`、门控切换/断开自动停播/原声 35%→0%→65%/系统本地音色 3 个（Huihui/Kangkang/Yaoyao）与试听成功/保存持久化全部通过，`exceptions=[]`；Linux AppImage 与 macOS x64/arm64 asar 版本 1.7.1、含新字段、无模型，macOS Info.plist=1.7.1。
+- **产物**：`release-1.7.1/` 四平台包（Windows 427,164,264 `0654898E…61FD25B`；Linux 128,446,601 `859A421E…5F76E66`；macOS x64 123,729,234 `EB2BAAEA…F97D059`；macOS arm64 119,578,398 `E1B33B2D…CC58CC9`）。
+- **状态/下一步**：本地候选版，未提交/未推送/未发布；流式首包边合成边播列为后续 TTS 延迟 TODO，其余 TODO 保持。
+
+## 阶段二十三：1.7.2 — 修复 Whisper 误判语种导致原始语言字幕消失（2026-12-25）
+
+- **背景**：用户截图显示悬浮字幕窗只出现「小冬點的第伍」「我們知成熊子俗的太陽無下」两行不通顺中文，反馈「原始语言字幕丢了」。查 `subtitle.log` 与 `translation-cache.sqlite`：12:52:33/12:52:38 两条 Whisper 输出 `lang=zh`（6/12 字），翻译缓存无新增，确认为 Whisper base 将日语误判为 zh，首句锁定 `sessionLanguage=zh` 后持续误转写，再被 `isTargetPassThrough` 当作中文直通，悬浮窗去重隐藏原文。
+- **实现**：`subtitle.js` 新增 `shouldUseSenseLanguageFallback`；Whisper 自动语种检测为 zh 且同段 PCM 的 SenseVoice 得到 `ja/ko/en/yue` 有效文本时改用 SenseVoice 文本与语言，正常进入翻译；`sessionLanguage` 只在交叉纠正后或 `confidence >= 1.5` 时锁定；日志补充纠偏信息；新增 1 条单测。
+- **验证**：Windows `npm test` 108 pass / 0 fail，Linux Docker 107 pass / 0 fail / 1 skipped；`test_wavs_ja.wav` 在 Electron 中实测 SenseVoice 返回 `language=ja`；Windows 源码与打包版探针 `version=1.7.2`、`failures=[]`、`exceptions=[]`；Linux/macOS asar 含 `shouldUseSenseLanguageFallback`、无模型；macOS Info.plist=1.7.2。
+- **产物**：`release-1.7.2/` 四平台包（Windows 427,164,847 `86399AC9…AFABA1AF`；Linux 128,446,585 `719C2EF2…ABC38501`；macOS x64 123,729,798 `1064796E…0FB1D00`；macOS arm64 119,578,962 `FC31D190…4FC8F0321`）。
+- **状态/下一步**：本地候选版，未提交/未推送/未发布；后续 TODO 保持（流式 TTS、3B 延迟同步、2×2 多画面、签名/公证、真实 Linux/macOS 采集实测等）。
+
+## 阶段二十四：1.8.0 — 安全加固、源健康度、EPG 自动刷新、看门狗、双细节地图与可访问性（2026-12-26）
+- **背景**：2026-12-26「TV Atlas 每日上游与同类项目巡检」日报提出 P0 安全加固、P1 可靠性/字幕闭环、P2 地图/可访问性/CI；用户回复「按建议优化」。本轮落地其中不依赖真机验收的部分。
+- **安全（P0）**：流式限长读取播放列表/拨测文本/外置 ASR 响应；补保留网段与 IPv6/NAT64 拒绝；XMLTV 拒绝 DTD/ENTITY、M3U/XMLTV 输入上限；安全响应头；Edge TTS WS/音频上限；`overrides` 修复 sharp/tar 3 个 high 漏洞（生产依赖 audit 0）。
+- **可靠性（P1）**：新增源健康度模块（2 次失败进 30 分钟→24 小时→7 天阶梯冷却、成功恢复、最多 500 条、持久化、上一台/下一台跳过冷却、列表冷却标记、弹窗重置）；EPG 状态机 + 立即刷新 + 1 小时自动刷新；ASR worker 超时强制重启（5 分钟最多 3 次）；TTS 播放超时自动跳过。
+- **体验/可访问性（P2）**：吸收上游 `c559a6e` 双细节地图（各 177 features）；界面字号 100/115/130%；列表可聚焦与 `aria-activedescendant`、搜索 `aria-label`；外置 ASR 协议说明。
+- **CI/测试**：新增 `tools/electron-smoke.js` 与 `audit` job；新增 `tests/v180-features.test.js` 8 条。Windows 116 pass / 0 fail；Linux Docker 115 pass / 0 fail / 1 skipped；Windows 源码/打包版探针与 UI 探针通过；Linux/macOS asar 815 文件无模型、macOS Info.plist=1.8.0。
+- **产物**：`release-1.8.0/` 四平台包（Windows 427,725,316 `106B8C04…385D88FC`；Linux 145,379,945 `39ACA8F6…148905071`；macOS x64 139,910,123 `0FD1C2FC…F9EFCDBC`；macOS arm64 135,759,287 `366FCF1B…DD450B2`）。
+- **状态/下一步**：本地候选版，未提交/未推送/未发布。Linux/macOS 包因 sharp 0.35.6 原生 libvips 增大约 12–17MB，记 TODO 评估裁剪；DNS pinning TOCTOU、Linux/macOS 按需模型下载与真机采集验收、TTS 流式首包与延迟基准、2×2 多画面、打包冒烟、签名/公证与临时文件清理均保留 TODO。
+
+## 阶段二十五：1.9.0 — URL 凭据脱敏、按主机限流/退避与 DNS pinning 收尾（2026-12-27）
+- **背景**：2026-12-27「TV Atlas 每日上游与同类项目巡检」日报建议 P1 优先做 URL 凭据脱敏与按主机限流，并把 DNS pinning 收尾单独补兼容性用例；用户回复「按你的建议更新」。
+- **URL 凭据脱敏**：新增共享模块 `renderer/url-safety.js`（`redactUrl`/`redactText`），状态行、错误、EPG 状态、拨测结果、最终重定向地址、导入来源标签、调试快照与诊断 JSON 全部隐藏 userinfo、查询参数与 hash；主进程调试 console 日志接入脱敏；可编辑输入框与持久化地址保留原值。自定义源弹窗新增「复制脱敏诊断信息」按钮与提示行。
+- **按主机限流/退避**：新增 `network-guard.js`（每主机并发/间隔/冷却队列、`Retry-After` 解析、`pinnedRequest`）。流拨测/EPG 每主机 2 并发、250ms 间隔，429/503 最多重试 2 次并冷却；`/stream` 中继每主机 6 并发，429/503 仅冷却不重试；UA 更新为 `TV-Atlas/1.9`。
+- **DNS pinning**：`assertPublicHost` 与 `resolvePublicHost` 返回规范化地址列表，`pinnedRequest` 用自定义 `lookup` 固定 TCP 连接地址；重定向逐跳重新校验（最多 4 跳）；保留桌面 VPN fake-IP 放行；固定请求使用 HTTP/1.1 独立连接与 identity 编码。
+- **测试/验证**：新增 `tests/v190-features.test.js` 6 条；修复 v180 XMLTV 单测日期硬编码。Windows 122 pass / 0 fail、lint 通过、生产依赖 audit 0；Linux Docker 121 pass / 0 fail / 1 skipped；Windows 源码/打包版 Electron 探针与 `probe-1.9.0-ui.js` 通过（leak=false）；三份 Linux/macOS `app.asar` 817 文件、版本 1.9.0、含新模块、无字幕模型，macOS `Info.plist=1.9.0` 且 zip 完整。
+- **产物**：`release-1.9.0/` 四平台包（Windows 427,730,190 `8661DEC4…EB01E4B`；Linux 145,384,042 `AD9CD9FF…FA2C6EA7`；macOS x64 139,915,181 `BFA65933…C5DA161B`；macOS arm64 135,764,345 `D1EC6EC9…E88FC8AC`），详见 `releases/v1.9.0.md`。
+- **状态/下一步**：本地候选版，未提交/未推送/未发布；远端旧构建目录与 `node:22-slim` 镜像清理待用户确认；Linux/macOS 按需模型下载、TTS 流式首包/延迟基准、2×2 多画面、字幕样式预览、打包冒烟、签名/公证与体积裁剪保留 TODO。
