@@ -42,6 +42,56 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run -a node tools/electron-smoke.js
 
+      - name: Electron renderer smoke probe (Windows)
+        if: runner.os == 'Windows'
+        run: node tools/electron-smoke.js
+
+      - name: Electron renderer smoke probe (macOS)
+        if: runner.os == 'macOS'
+        run: node tools/electron-smoke.js
+
+  package-windows:
+    name: Package + asar smoke (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+          npm_config_onnxruntime_node_install_cuda: skip
+
+      - name: Prepare model directory placeholders
+        shell: pwsh
+        run: |
+          $dirs = @('sensevoice/models/sense-voice', 'whisper/models', 'smart-turn/models')
+          foreach ($dir in $dirs) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            if (-not (Get-ChildItem -LiteralPath $dir -Force)) {
+              New-Item -ItemType File -Force -Path (Join-Path $dir '.gitkeep') | Out-Null
+            }
+          }
+
+      - name: Build unpacked Windows app
+        run: npx electron-builder --win --dir --x64
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Verify packaged asar contents
+        run: node tools/verify-package.js
+
+      - name: Packaged app smoke probe
+        run: node tools/electron-smoke.js
+        env:
+          SMOKE_EXE: dist\win-unpacked\TV Atlas.exe
+
   audit:
     name: Dependency audit (production)
     runs-on: ubuntu-latest

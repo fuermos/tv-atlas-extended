@@ -94,6 +94,7 @@
   window.tvAtlas = {
     api: (action, payload) => postApi(action, payload),
     streamUrl: url => 'stream?url=' + encodeURIComponent(String(url || '')),
+    artworkUrl: url => 'artwork?url=' + encodeURIComponent(String(url || '')),
     cacheRead: name => {
       const entry = readCacheEntry(name)
       return Promise.resolve(entry ? { data: entry.data, mtimeMs: Number(entry.mtimeMs) || 0 } : null)

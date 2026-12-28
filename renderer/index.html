@@ -199,9 +199,11 @@
             <div class="sub-hint">支持 OpenAI 兼容的 <code>POST /v1/audio/transcriptions</code>（multipart：<code>file</code>=16k WAV，<code>model</code>=模型名；可选 Bearer API Key）。响应 JSON 约定至少包含 <code>text</code>（兼容 <code>transcription</code>/<code>result</code>），可选 <code>language</code>/<code>lang</code>；响应体上限 1MB、识别请求默认超时 30 秒。Linux/macOS 可先在带 NVIDIA 显卡的机器部署 Qwen3-ASR / faster-whisper 等兼容服务，再填写地址并点「测试外置 ASR 连接」验证（测试会发送一段 0.5 秒 440Hz 提示音 WAV，12 秒超时）。</div>
             <div class="sub-external-test-row">
               <button id="subtitleTestAsrBtn" class="sub-btn" type="button">测试外置 ASR 连接</button>
-              <span class="sub-hint">发送 0.5 秒测试音频，验证接口、模型名与密钥。</span>
+              <button id="subtitleCopyAsrDiagBtn" class="sub-btn" type="button">复制 ASR 诊断</button>
+              <span class="sub-hint">发送 0.5 秒测试音频，验证接口、模型名与密钥；诊断只含脱敏地址、状态码、耗时与错误分类，不含 API Key。</span>
             </div>
             <div class="sub-test-result" id="subtitleAsrTestResult" hidden></div>
+            <div class="sub-hint" id="subtitleAsrDiagStatus"></div>
           </div>
           <label class="sub-field">
             <span class="sub-label">翻译接口地址（OpenAI 兼容）</span>

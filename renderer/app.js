@@ -13,7 +13,7 @@
   const SH = window.TVSourceHealth
   const US = window.TVUrlSafety
   const {
-    THEME_PRESETS, THEME_VARS, artworkSrc, escapeHtml,
+    THEME_PRESETS, THEME_VARS, artworkSrc, stationSources, escapeHtml,
     parseHexColor, toHexColor, mixHexColor, shadeHexColor, hexToRgba, colorLuminance,
     sanitizeAppearance, subtitleLanguageBadge, formatSubtitleSeconds, formatUiBytes
   } = U
@@ -108,6 +108,7 @@
     subtitleCacheState: $('subtitleCacheState'), subtitleCacheClearBtn: $('subtitleCacheClearBtn'),
     subtitleTestResult: $('subtitleTestResult'), subtitleTestBtn: $('subtitleTestBtn'),
     subtitleAsrTestResult: $('subtitleAsrTestResult'), subtitleTestAsrBtn: $('subtitleTestAsrBtn'),
+    subtitleCopyAsrDiagBtn: $('subtitleCopyAsrDiagBtn'), subtitleAsrDiagStatus: $('subtitleAsrDiagStatus'),
     subtitleCancelBtn: $('subtitleCancelBtn'), subtitleSaveBtn: $('subtitleSaveBtn'),
     videoPlayer: $('videoPlayer'), youtubeFrame: $('youtubeFrame'),
     sidebar: $('sidebar'), tabs: $('tabs'), tabMarker: $('tabMarker'),
@@ -242,13 +243,13 @@
     updateCustomSourceSummary()
   }
 
-  function recordStationFailed(station, token, reason) {
+  function recordStationFailed(station, token, reason, flags) {
     if (!station || !station.uuid) return
     if (token !== undefined && token !== playToken) return
     const currentToken = token === undefined ? playToken : token
     if (healthOutcomeToken === currentToken) return
     healthOutcomeToken = currentToken
-    S.sourceHealth = SH.recordFailure(S.sourceHealth, station.uuid, Date.now(), reason).health
+    S.sourceHealth = SH.recordFailure(S.sourceHealth, station.uuid, Date.now(), reason, flags || {}).health
     persistSourceHealthSoon()
     renderList(true)
     updateCustomSourceSummary()
@@ -516,9 +517,11 @@
       const now = Date.now()
       const total = Object.keys(S.sourceHealth || {}).length
       const cooling = SH.countCooling(S.sourceHealth, null, now)
+      const regional = SH.countRegional(S.sourceHealth)
+      const regionalNote = regional > 0 ? `，${regional} 个地区受限` : ''
       setCustomStatus(el.customHealthStatus, cooling > 0
-        ? `源健康度：${cooling} 个源冷却中（共记录 ${total} 条）· 失败的源会按 30 分钟 → 24 小时 → 7 天阶梯冷却`
-        : `源健康度：正常${total ? '（共记录 ' + total + ' 条，暂无冷却）' : '（暂无失败记录）'}`, false)
+        ? `源健康度：${cooling} 个源冷却中${regionalNote}（共记录 ${total} 条）· 失败的源会按 30 分钟 → 24 小时 → 7 天阶梯冷却`
+        : `源健康度：正常${total ? '（共记录 ' + total + ' 条，暂无冷却' + regionalNote + '）' : '（暂无失败记录）'}`, regional > 0)
     }
   }
 
@@ -545,12 +548,14 @@
           name: station.name || '',
           kind: station.kind || 'tv',
           url: US.redactUrl(station.url || ''),
-          favicon: US.redactUrl(station.favicon || '')
+          favicon: US.redactUrl(station.favicon || ''),
+          mirrorCount: Math.max(0, stationSources(station).length - 1)
         }))
       },
       sourceHealth: {
         total: Object.keys(health).length,
-        cooling: SH.countCooling(health, null, Date.now())
+        cooling: SH.countCooling(health, null, Date.now()),
+        regional: SH.countRegional(health)
       }
     }
   }
@@ -813,7 +818,8 @@
         ].filter(Boolean).join(' · ')
         setCustomStatus(el.customProbeResult, `可访问：${US.redactText(meta)}` + (result.finalUrl && result.finalUrl !== target ? ` · 最终地址 ${US.redactUrl(result.finalUrl)}` : ''), false)
       } else {
-        setCustomStatus(el.customProbeResult, '不可访问：' + US.redactText((result && result.error) || '未知错误'), true)
+        const region = result && result.regionRestricted ? `可能受地区限制（Regional · HTTP ${result.status}）：` : ''
+        setCustomStatus(el.customProbeResult, '不可访问：' + US.redactText(region + ((result && result.error) || '未知错误')), true)
       }
     } catch (error) {
       setCustomStatus(el.customProbeResult, '拨测失败：' + US.redactText(String((error && error.message) || error)), true)
@@ -935,17 +941,30 @@
     const keyboard = selected && S.keyboardSelectionVisible
     const fav = isFavorite(station.uuid)
     const cooling = SH.cooldownInfo(S.sourceHealth, station.uuid, Date.now())
+    const healthEntry = S.sourceHealth && S.sourceHealth[station.uuid]
+    const regional = Boolean(healthEntry && healthEntry.regional)
+    const sourceCount = stationSources(station).length
     const classes = ['station-row']
     if (playing) classes.push('playing')
     if (selected) classes.push('selected')
     if (keyboard) classes.push('keyboard')
     if (cooling.active) classes.push('cooling')
+    if (regional) classes.push('regional')
     const details = M.stationDetails(station, 2)
-    const meta = details + (cooling.active
-      ? ' · 冷却中（' + SH.formatRemaining(cooling.remainingMs) + '）'
-      : '')
-    return `<div class="${classes.join(' ')}" id="station-row-${escapeHtml(station.uuid)}" data-index="${index}" data-uuid="${escapeHtml(station.uuid)}" role="option" aria-selected="${selected}"${cooling.active ? ' title="该源连续失败，已进入阶梯冷却；仍可手动播放重试"' : ''}>` +
+    const meta = details +
+      (sourceCount > 1 ? ' · ' + sourceCount + ' 线路' : '') +
+      (regional ? ' · 地区受限（Regional）' : '') +
+      (cooling.active ? ' · 冷却中（' + SH.formatRemaining(cooling.remainingMs) + '）' : '')
+    const logoSrc = artworkSrc(station.favicon)
+    const logoHtml = logoSrc
+      ? `<span class="row-logo"><img class="row-logo-img" src="${escapeHtml(logoSrc)}" alt="" loading="lazy" decoding="async" draggable="false"></span>`
+      : ''
+    const title = regional
+      ? '该源可能受地区限制（Regional）；仍可手动播放或使用其他线路'
+      : (cooling.active ? '该源连续失败，已进入阶梯冷却；仍可手动播放重试' : '')
+    return `<div class="${classes.join(' ')}" id="station-row-${escapeHtml(station.uuid)}" data-index="${index}" data-uuid="${escapeHtml(station.uuid)}" role="option" aria-selected="${selected}"${title ? ` title="${escapeHtml(title)}"` : ''}>` +
       `<div class="row-bar"></div>` +
+      logoHtml +
       `<div class="row-main"><div class="row-name">${escapeHtml(M.cleanText(station.name))}</div>` +
       `<div class="row-meta">${escapeHtml(meta)}</div></div>` +
       `<button class="icon-btn row-fav${fav ? ' fav' : ''}" type="button" data-fav="${escapeHtml(station.uuid)}" title="${fav ? 'Remove favorite' : 'Add favorite'}">${I.svg(fav ? 'starFull' : 'star', 15)}</button>` +
@@ -965,7 +984,7 @@
     const end = win.end
     const first = rows[start] ? rows[start].uuid : ''
     const last = rows[end - 1] ? rows[end - 1].uuid : ''
-    const key = `${rows.length}|${start}|${end}|${first}|${last}|${Object.keys(S.sourceHealth || {}).length}|${SH.countCooling(S.sourceHealth, null, Date.now())}`
+    const key = `${rows.length}|${start}|${end}|${first}|${last}|${Object.keys(S.sourceHealth || {}).length}|${SH.countCooling(S.sourceHealth, null, Date.now())}|${SH.countRegional(S.sourceHealth)}`
     if (force === false && key === listRenderWindowKey) { syncListActiveDescendant(); updateListOverlay(); return }
     listRenderWindowKey = key
     let html = ''
@@ -1484,6 +1503,10 @@
   let internalMediaChange = false
   let playToken = 0
   let healthOutcomeToken = 0
+  let currentSourceIndex = 0
+  let currentSourceCount = 0
+  let currentSourceUrl = ''
+  let currentSourceRegional = false
   let connectTimer = null
   let youtubeLoadTimer = null
   let youtubeLoaded = false
@@ -1594,8 +1617,17 @@
     startPlayback(station)
   }
 
-  function startPlayback(station) {
+  function startPlayback(station, options) {
     if (!station) return
+    const opts = options && typeof options === 'object' ? options : {}
+    const sources = stationSources(station)
+    const sourceIndex = Math.max(0, Math.min(sources.length ? sources.length - 1 : 0, Math.floor(Number(opts.sourceIndex) || 0)))
+    const failover = opts.failover === true
+    currentSourceIndex = sourceIndex
+    currentSourceCount = sources.length
+    if (!failover) currentSourceRegional = false
+    const activeUrl = sources[sourceIndex] || String(station.url || '')
+    currentSourceUrl = activeUrl
     const token = ++playToken
     clearConnectTimers()
     destroyMedia(true)
@@ -1682,7 +1714,7 @@
     // keeps the activation that allows unmuted autoplay once data arrives.
     attemptPlay(token)
 
-    const url = String(station.url || '')
+    const url = activeUrl
     const radioStation = station.kind === 'radio' || isRadioMode()
     let pathname = ''
     try { pathname = new URL(url).pathname } catch (error) { pathname = '' }
@@ -1707,7 +1739,12 @@
           fragLoadingMaxRetry: 3
         })
         hls.on(HlsCtor.Events.ERROR, (event, data) => {
-          if (data && data.fatal) handleStreamError(token, data.details ? 'HLS 流加载失败：' + data.details : '')
+          if (!data || !data.fatal) return
+          const status = Number(data.response && data.response.code) || 0
+          const regional = status === 403 || status === 451
+          const detail = data.details ? 'HLS 流加载失败：' + data.details : ''
+          const prefix = regional ? `HTTP ${status}，可能受地区限制（Regional）· ` : ''
+          handleStreamError(token, prefix + detail, { regional, httpStatus: status })
         })
         hls.loadSource(source)
         hls.attachMedia(video)
@@ -1760,13 +1797,51 @@
     return reason
   }
 
-  function handleStreamError(token, message) {
+  function handleStreamError(token, message, meta) {
     if (token !== undefined && token !== playToken) return
     if (!S.playerRunning || S.playerStopped) return
+    const info = meta && typeof meta === 'object' ? meta : {}
+    if (info.regional) currentSourceRegional = true
+    // Same-channel multi-line failover: try the next mirror before marking the
+    // channel failed or entering cooldown.
+    if (S.playingStation && S.playerType !== 'youtube' && currentSourceIndex + 1 < currentSourceCount) {
+      const nextIndex = currentSourceIndex + 1
+      clearConnectTimers()
+      startPlayback(S.playingStation, { sourceIndex: nextIndex, failover: true })
+      return
+    }
     clearConnectTimers()
-    S.streamError = message || (isRadioMode() ? 'Could not play this station' : 'Could not play this channel')
+    let finalMessage = message || (isRadioMode() ? 'Could not play this station' : 'Could not play this channel')
+    if (currentSourceCount > 1) finalMessage = `所有 ${currentSourceCount} 条线路均失败：${finalMessage}`
+    if (currentSourceRegional && !/地区|Regional/i.test(finalMessage)) {
+      finalMessage = '受地区限制（Regional）：' + finalMessage
+    }
+    S.streamError = finalMessage
     S.playerPaused = true
-    recordStationFailed(S.playingStation, playToken, S.streamError)
+    recordStationFailed(S.playingStation, playToken, S.streamError, { regional: currentSourceRegional })
+    updatePlayer()
+    reportStatus()
+    if (currentSourceUrl && !currentSourceRegional && typeof TA.radioProbe === 'function') {
+      diagnoseStationRegion(S.playingStation, playToken, currentSourceUrl)
+    }
+  }
+
+  async function diagnoseStationRegion(station, token, url) {
+    if (!station || !url || typeof TA.radioProbe !== 'function') return
+    let result = null
+    try { result = await TA.radioProbe(url) } catch (error) { result = null }
+    if (!result || token !== playToken) return
+    if (!S.playingStation || S.playingStation.uuid !== station.uuid) return
+    if (!result.regionRestricted) return
+    if (!S.streamError) return
+    if (!/地区|Regional/i.test(S.streamError)) {
+      currentSourceRegional = true
+      S.streamError = `受地区限制（Regional · HTTP ${result.status}）：${S.streamError}`
+    }
+    S.sourceHealth = SH.markRegional(S.sourceHealth, station.uuid, Date.now(), `地区受限 HTTP ${result.status}`)
+    persistSourceHealthSoon()
+    renderList(true)
+    updateCustomSourceSummary()
     updatePlayer()
     reportStatus()
   }
@@ -1924,6 +1999,7 @@
   let subtitleStarting = false
   let subtitleStartSeq = 0
   let subtitleError = ''
+  let lastAsrTestResult = null
   let subtitleStream = null
   let subtitleAudioCtx = null
   let subtitleProcessor = null
@@ -3187,6 +3263,12 @@
     if (el.subtitleAsrTestResult) {
       el.subtitleAsrTestResult.hidden = true
       el.subtitleAsrTestResult.textContent = ''
+      el.subtitleAsrTestResult.className = 'sub-test-result'
+    }
+    lastAsrTestResult = null
+    if (el.subtitleAsrDiagStatus) {
+      el.subtitleAsrDiagStatus.textContent = ''
+      el.subtitleAsrDiagStatus.classList.remove('error')
     }
     const language = subtitleConfig.sourceLanguage || 'auto'
     const exists = Array.from(el.subtitleLanguage.options).some(option => option.value === language)
@@ -3474,6 +3556,64 @@
     }
   }
 
+  function sanitizeAsrResultForDiag(result) {
+    if (!result || typeof result !== 'object') return null
+    return {
+      ok: result.ok === true,
+      ms: Number(result.ms) || 0,
+      endpoint: US.redactUrl(result.endpoint || ''),
+      model: String(result.model || '').slice(0, 160),
+      authConfigured: result.authConfigured === true,
+      timeoutMs: Number(result.timeoutMs) || 0,
+      httpStatus: Number(result.httpStatus) || 0,
+      contentType: String(result.contentType || '').slice(0, 120),
+      responseBytes: Number(result.responseBytes) || 0,
+      requestBytes: Number(result.requestBytes) || 0,
+      text: US.redactText(String(result.text || '')).slice(0, 200),
+      language: String(result.language || '').slice(0, 32),
+      emptyTranscript: result.emptyTranscript === true,
+      errorKind: String(result.errorKind || '').slice(0, 40),
+      hint: US.redactText(String(result.hint || '')).slice(0, 200),
+      error: US.redactText(String(result.error || '')).slice(0, 300)
+    }
+  }
+
+  async function collectAsrDiagnostics() {
+    let version = ''
+    try { version = await TA.appVersion() } catch (error) { version = '' }
+    return {
+      generatedAt: new Date().toISOString(),
+      version,
+      platform: (TA && TA.platform) || '',
+      engine: subtitleConfig.engine || 'auto',
+      sourceLanguage: subtitleConfig.sourceLanguage || 'auto',
+      endpoint: US.redactUrl(subtitleConfig.externalAsrUrl || ''),
+      model: subtitleConfig.externalAsrModel || 'Qwen3-ASR-0.6B',
+      apiKeyConfigured: Boolean(subtitleConfig.externalAsrApiKey),
+      crossPlatformCapture: subtitleConfig.crossPlatformCapture === true,
+      timeoutMs: 12000,
+      lastTest: lastAsrTestResult
+    }
+  }
+
+  async function copyAsrDiagnostics() {
+    try {
+      const diagnostics = await collectAsrDiagnostics()
+      await TA.clipboardWrite(JSON.stringify(diagnostics, null, 2))
+      if (el.subtitleAsrDiagStatus) {
+        el.subtitleAsrDiagStatus.className = 'sub-hint'
+        el.subtitleAsrDiagStatus.textContent = '已复制脱敏 ASR 诊断信息（不含 API Key 与查询参数）'
+      }
+      return diagnostics
+    } catch (error) {
+      if (el.subtitleAsrDiagStatus) {
+        el.subtitleAsrDiagStatus.className = 'sub-hint error'
+        el.subtitleAsrDiagStatus.textContent = '复制 ASR 诊断失败：' + US.redactText(String((error && error.message) || error))
+      }
+      return null
+    }
+  }
+
   async function testExternalAsrSettings() {
     if (!canUseSubtitles()) return
     const button = el.subtitleTestAsrBtn
@@ -3481,6 +3621,11 @@
     const originalLabel = button.textContent
     button.disabled = true
     button.textContent = '测试中…'
+    lastAsrTestResult = null
+    if (el.subtitleAsrDiagStatus) {
+      el.subtitleAsrDiagStatus.textContent = ''
+      el.subtitleAsrDiagStatus.classList.remove('error')
+    }
     el.subtitleAsrTestResult.hidden = false
     el.subtitleAsrTestResult.className = 'sub-test-result'
     el.subtitleAsrTestResult.textContent = '正在请求外置 ASR 接口…'
@@ -3495,15 +3640,28 @@
         externalAsrModel: el.subtitleExternalAsrModel ? el.subtitleExternalAsrModel.value.trim() : '',
         externalAsrApiKey: el.subtitleExternalAsrApiKey ? el.subtitleExternalAsrApiKey.value.trim() : ''
       })
+      lastAsrTestResult = sanitizeAsrResultForDiag(result)
       if (result && result.ok) {
-        const transcript = result.text ? ` · 识别返回：${result.text.slice(0, 80)}` : ' · 识别返回：空文本（接口可达）'
+        const transcript = result.text
+          ? ` · 识别返回：${US.redactText(result.text.slice(0, 80))}`
+          : ' · 识别返回：空文本（接口可达，测试音未识别出文本属正常）'
+        const status = result.httpStatus ? `HTTP ${result.httpStatus} · ` : ''
+        const endpoint = result.endpoint ? ` · ${result.endpoint}` : ''
         el.subtitleAsrTestResult.className = 'sub-test-result ok'
-        el.subtitleAsrTestResult.textContent = `连接成功 · ${result.ms}ms · ${result.model || 'ASR'}${transcript}`
+        el.subtitleAsrTestResult.textContent = `连接成功 · ${status}${result.ms}ms · ${result.model || 'ASR'}${transcript}${endpoint}`
       } else {
+        const http = result && result.httpStatus ? `（HTTP ${result.httpStatus}）` : ''
+        const kind = result && result.errorKind ? `[${result.errorKind}] ` : ''
+        const hint = result && result.hint ? ` · ${result.hint}` : ''
         el.subtitleAsrTestResult.className = 'sub-test-result error'
-        el.subtitleAsrTestResult.textContent = '连接失败：' + ((result && result.error) || '未知错误')
+        el.subtitleAsrTestResult.textContent = '连接失败' + http + '：' + kind + US.redactText((result && result.error) || '未知错误') + hint
+      }
+      if (el.subtitleAsrDiagStatus) {
+        el.subtitleAsrDiagStatus.className = 'sub-hint'
+        el.subtitleAsrDiagStatus.textContent = '已记录本次测试的脱敏诊断，可点「复制 ASR 诊断」。'
       }
     } catch (error) {
+      lastAsrTestResult = sanitizeAsrResultForDiag({ ok: false, error: String((error && error.message) || error), errorKind: 'client' })
       el.subtitleAsrTestResult.className = 'sub-test-result error'
       el.subtitleAsrTestResult.textContent = '连接失败：' + subtitleErrorText(error)
     } finally {
@@ -3699,7 +3857,8 @@
     if (!S.playerRunning) return isRadioMode() ? 'Choose a station to begin' : 'Choose a signal to begin'
     const state = S.playerStopped ? 'Stopped' : (S.playerPaused ? 'Paused' : 'Live')
     const queued = S.playlist.length > 1 ? ' · ' + S.playlist.length + (isRadioMode() ? ' stations queued' : ' channels queued') : ''
-    return state + queued
+    const line = currentSourceCount > 1 && !S.playerStopped ? ' · 线路 ' + (currentSourceIndex + 1) + '/' + currentSourceCount : ''
+    return state + queued + line
   }
 
   const REGION_DISPLAY = (() => {
@@ -3800,8 +3959,9 @@
       }
     }
 
-    // TV channels have no logo; radio stations use their directory favicon.
-    const playerFavicon = radioPlaying ? artworkSrc(station.favicon) : ''
+    // TV and radio stations both use their directory / M3U logo through the
+    // same-origin artwork proxy (disk-cached, SSRF-guarded).
+    const playerFavicon = station ? artworkSrc(station.favicon) : ''
     if (playerFavicon) {
       if (playerLogoUrl !== playerFavicon) {
         playerLogoUrl = playerFavicon
@@ -4321,6 +4481,7 @@
     el.subtitleSaveBtn.addEventListener('click', saveSubtitleSettings)
     el.subtitleTestBtn.addEventListener('click', testSubtitleSettings)
     if (el.subtitleTestAsrBtn) el.subtitleTestAsrBtn.addEventListener('click', testExternalAsrSettings)
+    if (el.subtitleCopyAsrDiagBtn) el.subtitleCopyAsrDiagBtn.addEventListener('click', () => { copyAsrDiagnostics() })
     if (el.subtitleOverlayFontSize) el.subtitleOverlayFontSize.addEventListener('input', updateOverlayControlLabels)
     if (el.subtitleOverlayOpacity) el.subtitleOverlayOpacity.addEventListener('input', updateOverlayControlLabels)
     if (el.subtitleExportBtn) el.subtitleExportBtn.addEventListener('click', exportSubtitleHistory)
@@ -4471,6 +4632,16 @@
       })
     }
     bindPipDrag()
+
+    // Hide broken channel logos once the proxy reports no usable artwork.
+    if (el.stationList) {
+      el.stationList.addEventListener('error', event => {
+        const target = event && event.target
+        if (target && target.classList && target.classList.contains('row-logo-img')) {
+          if (target.parentNode) target.parentNode.hidden = true
+        }
+      }, true)
+    }
 
     // Volume slider
     let volumeDragging = false
@@ -4816,7 +4987,8 @@
         customState: () => ({
           stations: S.customStations.map(station => Object.assign({}, station, {
             url: US.redactUrl(station.url),
-            favicon: US.redactUrl(station.favicon)
+            favicon: US.redactUrl(station.favicon),
+            sources: stationSources(station).map(url => US.redactUrl(url))
           })),
           epgUrl: US.redactUrl(S.epgUrl),
           epgState: S.epgState,
@@ -4825,10 +4997,16 @@
           epgCount: S.epg && Array.isArray(S.epg.programmes) ? S.epg.programmes.length : 0,
           epgLoadedAt: S.epgLoadedAt,
           epgLastAttemptAt: S.epgLastAttemptAt,
-          coolingSources: SH.countCooling(S.sourceHealth, null, Date.now())
+          coolingSources: SH.countCooling(S.sourceHealth, null, Date.now()),
+          regionalSources: SH.countRegional(S.sourceHealth)
         }),
         diagnostics: collectDiagnostics,
         copyDiagnostics: copyCustomDiagnostics,
+        asrDiagnostics: collectAsrDiagnostics,
+        copyAsrDiagnostics,
+        lastAsrTest: () => (lastAsrTestResult ? Object.assign({}, lastAsrTestResult) : null),
+        stationSources,
+        playbackSource: () => ({ index: currentSourceIndex, count: currentSourceCount, regional: currentSourceRegional }),
         setEpgProgrammes: programmes => {
           S.epg = LT.rebuildEpgState(programmes)
           S.epgLoadedAt = Date.now()

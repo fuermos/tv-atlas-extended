@@ -1,8 +1,26 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-28（1.9.0 已发布 GitHub Release，四平台资产已上传并完成摘要核验）
+最后更新：2026-12-28（1.9.0 已发布 GitHub Release；1.10.0 本地候选代码、测试、四平台候选包与文档已完成，待提交/推送/发布）
 
-### 当前版本：1.9.0（已发布 GitHub Release）
+### 当前候选版本：1.10.0（本地候选，未提交/未推送/未发布）
+- 背景：按 2026-12-28 巡检日报推荐的 B/C 项实施——外置 ASR 测试连接/诊断增强、台标统一代理缓存与全 URL 入口安全、同频道多线路与 Regional 状态、CI 三平台探针与 Windows 打包校验；保留全部 1.7.x–1.9.0 功能。
+- 本轮变更（源码见 `docs/wiki/releases/v1.10.0.md`）：
+  - **外置 ASR 诊断**：`subtitle.js` 模块级 `externalAsrEndpoint/validateExternalAsrEndpoint/classifyAsrHttpStatus/networkErrorDetail/makeAsrError`；`transcribeExternalPcm` 支持 `fetchImpl`/返回 `{text,language,meta}`；`testExternalAsr` 支持 100–60000ms 超时与结构化结果（errorKind: config/auth/endpoint/payload/rate_limit/server/http/timeout/network/response，hint、httpStatus、contentType、requestBytes/responseBytes、emptyTranscript、authConfigured，endpoint/错误脱敏）；字幕弹窗新增「复制 ASR 诊断」按钮与提示行；debug API 新增 `asrDiagnostics/copyAsrDiagnostics/lastAsrTest/stationSources/playbackSource`。
+  - **台标代理缓存治理**：`artwork-proxy.js` 64MB/500 条 LRU（`cacheStats/pruneCache`）、同 href single-flight、失败回退 stale cache；Web bridge 补 `artworkUrl`；`artworkSrc` 强制经代理（无接口 fail-closed）；列表行 `.row-logo` 台标与播放器统一走代理，失效自动隐藏；列表缓存 key 加入 Regional 计数。
+  - **全 URL 安全校验**：`server/core.js` `cleanHttpUrl` 用于 Famelack/Radio 目录；`renderer/library-tools.js` `safeHttpUrl` 增加 ≤2048/空白控制符反斜杠/hostname 校验与 `MAX_MIRRORS=6`；`main.js` 新增 `sanitizeStationMirrors`（去重、排除主 URL、最多 6 条）。
+  - **多线路与回退**：`parseM3u` 按 tvg-id/名称合并同频道不同 URL 到 `mirrors`；`normalizeRows` 收集 streams 后续最多 6 条，`normalizeRadioRows` 将不同原始 url 放入 mirrors；`stationSources` 最多 1+6；`startPlayback` 支持 `sourceIndex/failover`，`handleStreamError` 自动切下一线路，全部失败提示「所有 N 条线路均失败」；列表行「· N 线路」、播放器「线路 i/N」。
+  - **Regional 状态**：`stream-probe.js` `isRegionRestrictedStatus(403/451)` 与结果 `regionRestricted/regionHint`；`source-health.js` `markRegional/countRegional`、失败记录带 regional 不改冷却、成功清零、持久化保留；HLS fatal error 取状态码，直连失败异步 `radioProbe` 二次诊断；行内/源健康度/拨测/诊断快照显示 Regional；CSS 警示色 `.station-row.regional`。
+  - **CI 与打包校验**：`.github/workflows/ci.yml` test 矩阵三平台跑 `tools/electron-smoke.js`（Linux xvfb），新增 `package-windows` job（占位模型目录 → `electron-builder --win --dir --x64` → `verify-package.js` → 打包版 smoke）；新增无依赖 asar 校验 `tools/verify-package.js`；`tools/electron-smoke.js` 新增 4 项 API/按钮检查；新增 `tests/v1100-features.test.js` 8 条；`package.json` 升至 1.10.0。
+- 产物：`release-1.10.0/` 四平台候选包（旧 `release-1.2.0`–`release-1.9.0` 全部保留，不覆盖）：
+  - `TV-Atlas-1.10.0-win-x64.exe` 427,737,189 bytes，SHA-256 `1A533EA6E235119320874A1B6B73E209AF8CFEE14EC94E3E7BC0F4F3DCB69B4C`
+  - `TV-Atlas-1.10.0-linux-x64.AppImage` 145,392,293 bytes，SHA-256 `4FA4E063474A288CD38D5356E5EECB5E64E153A83E2B95A252136C64D4C398BB`
+  - `TV-Atlas-1.10.0-mac-x64.zip` 139,922,109 bytes，SHA-256 `5D206DA0AF06B99C332FB77463A7B6B8EACC204C9DA375942649EB70AB8651C5`
+  - `TV-Atlas-1.10.0-mac-arm64.zip` 135,771,273 bytes，SHA-256 `1B745B9FFEDA2A4666F1844D16D2A71AE9D3BD14854FFEB5F746453B5A3E07B3`
+- 验证：`npm run lint:syntax` 通过；Windows Node 22 `npm test` **130 pass / 0 fail**；`npm audit --omit=dev --registry=https://registry.npmjs.org` **0 vulnerabilities**；源码与打包版（`dist\win-unpacked\TV Atlas.exe`）`tools/electron-smoke.js` 均 `ok:true`、`failures:[]`、`exceptions:[]`（`asrDiagBtn=true`、`asrDiagApi/stationSourcesApi/regionalHealthApi=function`）；`tools/verify-package.js` `ok:true`（version 1.10.0、688 files、无模型）；Linux Docker `node:22-slim`（`/tmp/tv120-build/proj-1.10.0`，`npm ci --ignore-scripts`）`npm test` **129 pass / 0 fail / 1 skipped**，AppImage 与 macOS 两 zip 构建成功；三份 `app.asar` 均 817 files、版本 1.10.0、含 `network-guard.js`/`renderer/url-safety.js`/`renderer/source-health.js`/`renderer/tv-utils.js`/`renderer/web-bridge.js`、`modelEntries=0`、无 electron-smoke；macOS zip `unzip -tq` 无错误、Info.plist 1.10.0；四平台本地 SHA-256 与远端一致。
+- 构建环境：复用既有 `node:22-slim` 镜像；远端首次 AppImage 因 GitHub 下载 `7zip-linux-x64.tar.gz` 超时停滞，使用 `ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/` 重跑完成；未删除旧镜像/旧目录，未全局 prune。`/tmp/tv120-build/proj-1.10.0`、v1.10 源码包/脚本及旧 `proj-1.8.0`、`proj-1.9.0` 保留，清理待用户确认。
+- 未做/限制/TODO：本候选尚未提交 git/推送/发 Release；CI `package-windows` 尚未在 GitHub Actions 实跑；外置 ASR 真实局域网服务与 Linux/macOS 真机采集验收；Linux/macOS 按需字幕模型下载/删除；TTS 流式首包/延迟基准；2×2 多画面；字幕显示模式/样式实时预览；签名/公证；Linux/macOS 体积裁剪；`renderer/app.js` 继续拆分；远端旧构建目录/Docker 镜像清理待用户确认。
+
+### 上一发布版本：1.9.0（已发布 GitHub Release）
 - 背景：按 2026-12-27「TV Atlas 每日上游与同类项目巡检」日报 P1 建议，用户回复「按你的建议更新」后实施「URL 凭据脱敏 + 按主机限流/429·503 退避 + DNS pinning 收尾」，并补测试与打包验证。
 - 本轮变更（源码见 `docs/wiki/releases/v1.9.0.md`）：
   - **URL 凭据脱敏**：新增共享模块 `renderer/url-safety.js`（`redactUrl`/`redactText`，最长 320 字符；清空 userinfo、query 替换 `?…`、去 hash；解析失败正则兜底）。自定义源状态/错误/最终地址/导入标签、EPG 状态与错误、拨测结果、`__tvAtlas.customState()`、诊断 JSON 全部脱敏；`main.js` 调试 console 日志接入 `redactText`；可编辑输入框与持久化 `epgUrl`/频道地址保留原值。自定义源弹窗新增「复制脱敏诊断信息」按钮与提示行（版本、平台、EPG 脱敏状态、前 5 个自定义频道、健康度统计）。

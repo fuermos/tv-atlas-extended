@@ -105,6 +105,10 @@ async function run() {
         epgRefreshBtn: Boolean(document.getElementById('customEpgRefreshBtn')),
         healthResetBtn: Boolean(document.getElementById('customHealthResetBtn')),
         copyDiagBtn: Boolean(document.getElementById('customCopyDiagBtn')),
+        asrDiagBtn: Boolean(document.getElementById('subtitleCopyAsrDiagBtn')),
+        asrDiagApi: typeof (window.__tvAtlas && window.__tvAtlas.asrDiagnostics),
+        stationSourcesApi: typeof (window.TVUtils && window.TVUtils.stationSources),
+        regionalHealthApi: typeof (window.TVSourceHealth && window.TVSourceHealth.markRegional),
         urlSafetyModule: typeof window.TVUrlSafety,
         urlSafetyApi: typeof (window.TVUrlSafety && window.TVUrlSafety.redactUrl),
         searchLabel: document.getElementById('searchInput') && document.getElementById('searchInput').getAttribute('aria-label'),
@@ -121,6 +125,10 @@ async function run() {
     if (!snapshot.epgRefreshBtn) failures.push('EPG refresh button missing')
     if (!snapshot.healthResetBtn) failures.push('health reset button missing')
     if (!snapshot.copyDiagBtn) failures.push('redacted diagnostics button missing')
+    if (!snapshot.asrDiagBtn) failures.push('ASR diagnostics button missing')
+    if (snapshot.asrDiagApi !== 'function') failures.push('ASR diagnostics debug API missing')
+    if (snapshot.stationSourcesApi !== 'function') failures.push('stationSources helper missing')
+    if (snapshot.regionalHealthApi !== 'function') failures.push('regional source health API missing')
     if (snapshot.urlSafetyModule !== 'object' || snapshot.urlSafetyApi !== 'function') failures.push('URL safety module missing')
     if (!snapshot.searchLabel) failures.push('search aria-label missing')
     if (snapshot.listTabindex !== '0') failures.push('station list not focusable')

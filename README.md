@@ -6,7 +6,14 @@
 
 ## 功能特性
 
-- **网络加固、URL 凭据脱敏与主机限流（1.9.0 本地候选）**
+- **外置 ASR 诊断、台标代理缓存治理、多线路回退与 Regional 标记（1.10.0 本地候选）**
+  - **外置 ASR 测试连接与诊断**：测试连接支持超时设置（100–60000ms，默认 12s），返回并展示耗时、HTTP 状态、模型、请求/响应字节数、空转写提示与错误分类（`config/auth/endpoint/payload/rate_limit/server/http/timeout/network/response`），每类附带中文排查提示；错误与 endpoint 自动脱敏，不再泄露 API Key/凭据。字幕设置新增「复制 ASR 诊断」按钮，复制 JSON 诊断（不含 API Key 与原始带凭据 URL）。
+  - **台标统一走代理缓存**：`artworkSrc` 强制经 `artwork?url=...` 代理，Web bridge 补齐 `window.tvAtlas.artworkUrl`；无代理接口时直接返回空（fail-closed，不再直连外链）。列表行与播放器台标均走缓存，加载失败自动隐藏容器。`artwork-proxy.js` 新增 64MB / 500 条 LRU 上限、`cacheStats()`/`pruneCache()` 与同 URL single-flight，失败仍回退 stale cache。
+  - **全 URL 入口安全校验**：目录（Famelack/Radio Browser）、自定义 M3U、持久化状态统一拒绝带用户名密码、非 http(s)、含空白/控制符/反斜杠或超 2048 字符的流/台标/主页地址；外置 ASR 端点仍允许 localhost/局域网以兼容本地服务。
+  - **同频道多线路与自动回退**：自定义 M3U 按 `tvg-id` 或频道名合并同频道后续线路到 `mirrors`（最多 6 条），目录多流/电台原始 URL 同样保留镜像；列表显示「· N 线路」，播放器显示「线路 i/N」。播放失败自动切换下一线路重试，全部失败时提示「所有 N 条线路均失败」。
+  - **地区受限（Regional）**：流拨测识别 HTTP 403/451 为可能地区受限；HLS fatal error 或直连播放失败后二次拨测确认 403/451 时，行内显示「地区受限（Regional）」与警示色、健康度记录 regional 计数并持久化（不改变冷却阶梯），成功播放后自动清除；自定义源弹窗与诊断快照显示地区受限数量。
+  - **CI 与打包校验**：CI test 矩阵三平台运行 Electron 探针；新增 `package-windows` job 构建 Windows `--dir` 包、运行 `tools/verify-package.js`（无依赖解析 asar，校验必需文件、版本一致、禁止夹带模型）并执行打包版 smoke；新增 `tests/v1100-features.test.js` 8 条测试，Windows 130 pass / 0 fail。
+- **网络加固、URL 凭据脱敏与主机限流（1.9.0 已发布）**
   - **URL 凭据脱敏**：新增共享模块 `renderer/url-safety.js`。自定义源弹窗的状态行、错误信息、EPG 状态、拨测结果、最终重定向地址、导入来源标签、调试快照与诊断信息均隐藏 URL 中的用户名/密码、整个查询参数与片段（显示为 `?…`）；主进程调试 console 日志同样脱敏。可编辑输入框与持久化的原始 M3U/EPG 地址保持不变，便于继续使用带 token 的订阅链接。
   - **复制脱敏诊断信息**：自定义源弹窗新增「复制脱敏诊断信息」按钮，复制 JSON 快照（版本、平台、EPG 状态与脱敏地址/错误、自定义频道数量与前 5 个示例、源健康度统计）；界面另有提示行说明凭据会自动隐藏。
   - **按主机限流与 429/503 退避**：新增 `network-guard.js`。流拨测/EPG 拉取默认每主机最多 2 并发、间隔 250ms 排队；遇到 HTTP 429/503 按 `Retry-After`（秒或 HTTP 日期，下限 150ms、上限 8s）或 400ms→800ms 指数退避最多重试 2 次，并对该主机设置冷却；`/stream` 中继每主机最多 6 并发，429/503 时设置冷却且不自动重试。
@@ -148,7 +155,13 @@ npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux
 
 Windows 下实时字幕默认启用内置本地模型（SenseVoice / Whisper）与系统回环采集；**1.5.0 起字幕模型仅随 Windows 包打包**（`build.win.extraResources`），Linux / macOS 包不包含 `sensevoice` / `whisper` / `smart-turn` 模型，无需执行 `npm run model:fetch` 即可构建。**1.6.0 起 Linux / macOS 支持实验性实时字幕**：需在字幕设置勾选「实验性：允许 Linux/macOS 采集系统音频」并配置外置 ASR 地址（Linux 需要 PulseAudio / PipeWire loopback；macOS 13+ 需要屏幕录制权限）；默认关闭、仅外置 ASR，Web 版不启用实时字幕（1.3.0 起 TV/Radio 双源、字幕/翻译双开关、多主题自定义配色在所有桌面平台可用）。
 
-当前源码版本为 1.9.0（**已发布 GitHub Release [`v1.9.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.9.0)**；按 2026-12-27 巡检日报落地 URL 凭据脱敏、按主机限流与 429/503 退避、DNS pinning 收尾，详见 [releases/v1.9.0.md](docs/wiki/releases/v1.9.0.md)）。`release-1.9.0/` 发布包（未签名，四平台，旧 `release-1.2.0`–`release-1.8.0` 全部保留）：
+当前源码版本为 1.10.0（**本地候选，尚未提交 git / 发布 GitHub Release**；按 2026-12-28 巡检日报落地外置 ASR 诊断、台标代理缓存治理、多线路回退、Regional 标记与 CI 打包校验，详见 [releases/v1.10.0.md](docs/wiki/releases/v1.10.0.md)）。`release-1.10.0/` 候选包（未签名，四平台，旧 `release-1.2.0`–`release-1.9.0` 全部保留）：
+
+- `TV-Atlas-1.10.0-win-x64.exe`（427,737,189 bytes，SHA-256 `1A533EA6E235119320874A1B6B73E209AF8CFEE14EC94E3E7BC0F4F3DCB69B4C`）：Windows 10/11 x64 便携单文件，含完整字幕模型；`verify-package.js` 通过（版本 1.10.0，688 files，无模型）；打包版探针通过（含 ASR 诊断、多线路与 Regional API 检查）。
+- `TV-Atlas-1.10.0-linux-x64.AppImage`（145,392,293 bytes，SHA-256 `4FA4E063474A288CD38D5356E5EECB5E64E153A83E2B95A252136C64D4C398BB`）：Linux x64 AppImage，不含字幕模型；asar 核验 817 files、版本 1.10.0、无模型。
+- `TV-Atlas-1.10.0-mac-x64.zip`（139,922,109 bytes，SHA-256 `5D206DA0AF06B99C332FB77463A7B6B8EACC204C9DA375942649EB70AB8651C5`）、`TV-Atlas-1.10.0-mac-arm64.zip`（135,771,273 bytes，SHA-256 `1B745B9FFEDA2A4666F1844D16D2A71AE9D3BD14854FFEB5F746453B5A3E07B3`）：macOS Intel / Apple Silicon zip，不含字幕模型，`unzip -tq` 无错误、`Info.plist` 版本 1.10.0。
+
+最新已发布版本为 1.9.0（**已发布 GitHub Release [`v1.9.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.9.0)**；按 2026-12-27 巡检日报落地 URL 凭据脱敏、按主机限流与 429/503 退避、DNS pinning 收尾，详见 [releases/v1.9.0.md](docs/wiki/releases/v1.9.0.md)）。`release-1.9.0/` 发布包（未签名，四平台，旧 `release-1.2.0`–`release-1.8.0` 全部保留）：
 
 - `TV-Atlas-1.9.0-win-x64.exe`（427,730,190 bytes，SHA-256 `8661DEC4DD5F65E056E55BDA01FD4AAA27893FBA2E7F85559014D4BE3EB01E4B`）：Windows 10/11 x64 便携单文件，含完整字幕模型与系统本地/Edge TTS；打包版 Electron 探针通过（含 `TVUrlSafety` 与脱敏诊断按钮检查）。
 - `TV-Atlas-1.9.0-linux-x64.AppImage`（145,384,042 bytes，SHA-256 `AD9CD9FFB4E3665F18C8EC9730C0C5DE2C0AEB71907B6292F28936CFFA2C6EA7`）：Linux x64 AppImage，不含字幕模型；asar 核验 817 文件、版本 1.9.0、含 `network-guard.js` 与 `renderer/url-safety.js`、无模型。

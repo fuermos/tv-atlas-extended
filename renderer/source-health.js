@@ -35,7 +35,8 @@
       cooldownUntil,
       updatedAt: toTime(source.updatedAt),
       lastOkAt: toTime(source.lastOkAt),
-      lastError: String(source.lastError || '').slice(0, 160)
+      lastError: String(source.lastError || '').slice(0, 160),
+      regional: source.regional === true
     }
   }
 
@@ -54,7 +55,7 @@
     for (const key of Object.keys(source)) {
       if (!isStationUuid(key)) continue
       const entry = sanitizeEntry(source[key])
-      if (!entry.failures && !entry.cooldownUntil && !entry.lastOkAt && !entry.lastError) continue
+      if (!entry.failures && !entry.cooldownUntil && !entry.lastOkAt && !entry.lastError && !entry.regional) continue
       next[key] = entry
     }
     return pruneHealth(next)
@@ -68,11 +69,12 @@
     return stage
   }
 
-  function recordFailure(health, uuid, nowMs, reason) {
+  function recordFailure(health, uuid, nowMs, reason, options) {
     const base = sanitizeHealthMap(health)
     if (!isStationUuid(uuid)) return { health: base, entry: null, coolingDown: false }
+    const opts = options && typeof options === 'object' ? options : {}
     const now = toTime(nowMs) || Date.now()
-    const previous = base[uuid] || { failures: 0, cooldownUntil: 0, updatedAt: 0, lastOkAt: 0, lastError: '' }
+    const previous = base[uuid] || { failures: 0, cooldownUntil: 0, updatedAt: 0, lastOkAt: 0, lastError: '', regional: false }
     const failures = Math.min(MAX_FAILURES, previous.failures + 1)
     let cooldownUntil = previous.cooldownUntil
     if (failures >= FAILURE_THRESHOLD) {
@@ -84,7 +86,8 @@
       cooldownUntil,
       updatedAt: now,
       lastOkAt: previous.lastOkAt || 0,
-      lastError: String(reason || '').slice(0, 160)
+      lastError: String(reason || '').slice(0, 160),
+      regional: Boolean(opts.regional || previous.regional)
     }
     base[uuid] = entry
     return { health: pruneHealth(base), entry, coolingDown: cooldownUntil > now }
@@ -96,7 +99,7 @@
     const now = toTime(nowMs) || Date.now()
     const previous = base[uuid]
     if (!previous) {
-      base[uuid] = { failures: 0, cooldownUntil: 0, updatedAt: now, lastOkAt: now, lastError: '' }
+      base[uuid] = { failures: 0, cooldownUntil: 0, updatedAt: now, lastOkAt: now, lastError: '', regional: false }
       return pruneHealth(base)
     }
     base[uuid] = {
@@ -104,9 +107,37 @@
       cooldownUntil: 0,
       updatedAt: now,
       lastOkAt: now,
-      lastError: ''
+      lastError: '',
+      regional: false
     }
     return pruneHealth(base)
+  }
+
+  // Mark an existing station as region-restricted (HTTP 403/451) without
+  // inflating its failure count; clears automatically on the next success.
+  function markRegional(health, uuid, nowMs, reason) {
+    const base = sanitizeHealthMap(health)
+    if (!isStationUuid(uuid)) return base
+    const now = toTime(nowMs) || Date.now()
+    const previous = base[uuid] || { failures: 0, cooldownUntil: 0, updatedAt: 0, lastOkAt: 0, lastError: '', regional: false }
+    base[uuid] = {
+      failures: previous.failures || 0,
+      cooldownUntil: previous.cooldownUntil || 0,
+      updatedAt: now,
+      lastOkAt: previous.lastOkAt || 0,
+      lastError: String(reason || previous.lastError || '地区受限').slice(0, 160),
+      regional: true
+    }
+    return pruneHealth(base)
+  }
+
+  function countRegional(health) {
+    const map = health && typeof health === 'object' ? health : {}
+    let count = 0
+    for (const key of Object.keys(map)) {
+      if (map[key] && map[key].regional === true) count += 1
+    }
+    return count
   }
 
   function cooldownInfo(health, uuid, nowMs) {
@@ -114,7 +145,7 @@
     const entry = map[uuid] || null
     const now = Number(nowMs) || Date.now()
     if (!entry || !(Number(entry.cooldownUntil) > now)) {
-      return { active: false, until: 0, remainingMs: 0, failures: entry ? Number(entry.failures) || 0 : 0, stageLabel: '' }
+      return { active: false, until: 0, remainingMs: 0, failures: entry ? Number(entry.failures) || 0 : 0, stageLabel: '', regional: Boolean(entry && entry.regional) }
     }
     const stage = stageForFailures(Number(entry.failures) || 0)
     return {
@@ -122,7 +153,8 @@
       until: Number(entry.cooldownUntil),
       remainingMs: Math.max(0, Number(entry.cooldownUntil) - now),
       failures: Number(entry.failures) || 0,
-      stageLabel: stage ? stage.label : ''
+      stageLabel: stage ? stage.label : '',
+      regional: Boolean(entry.regional)
     }
   }
 
@@ -184,6 +216,8 @@
     stageForFailures,
     recordFailure,
     recordSuccess,
+    markRegional,
+    countRegional,
     cooldownInfo,
     isCoolingDown,
     countCooling,

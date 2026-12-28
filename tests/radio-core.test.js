@@ -127,6 +127,7 @@ test('radio-world normalizes rows, falls back across mirrors and caches', async 
   assert.equal(jazz.uuid, '96062a7b-7a1e-4e5b-a1d1-1234567890ab')
   assert.equal(jazz.name, 'Jazz FM')
   assert.equal(jazz.kind, 'radio')
+  assert.deepEqual(jazz.mirrors, ['https://radio.example/jazz-old'])
   assert.equal(jazz.countryCode, 'JP')
   assert.equal(jazz.country, 'Japan')
   assert.equal(jazz.latitude, 35.6762)

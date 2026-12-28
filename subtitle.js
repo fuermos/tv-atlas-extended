@@ -17,6 +17,7 @@ const {
 } = require('./translation-cache-store.js')
 const { createTranslationDictionary } = require('./translation-dictionary.js')
 const { createSmartTurnDetector } = require('./smart-turn.js')
+const { redactText, redactUrl } = require('./renderer/url-safety.js')
 
 const SAMPLE_RATE = 16000
 const FRAME_MS = 32
@@ -61,6 +62,62 @@ const MAX_EXTERNAL_ASR_RESPONSE_BYTES = 1024 * 1024
 const ASR_REQUEST_TIMEOUT_MS = 30000
 const ASR_READY_TIMEOUT_MS = 20000
 const ASR_MAX_WORKER_RESTARTS = 3
+
+function externalAsrEndpoint(rawUrl) {
+  const base = String(rawUrl || '').trim().replace(/\/+$/, '')
+  if (!base) return ''
+  if (/\/audio\/transcriptions$/i.test(base)) return base
+  if (/\/v1$/i.test(base)) return base + '/audio/transcriptions'
+  return base + '/v1/audio/transcriptions'
+}
+
+function makeAsrError(message, kind, extra) {
+  const error = new Error(message)
+  error.asrKind = kind || 'unknown'
+  if (extra && typeof extra === 'object') Object.assign(error, extra)
+  return error
+}
+
+function validateExternalAsrEndpoint(rawUrl) {
+  const raw = String(rawUrl || '').trim()
+  if (!raw) return { ok: false, endpoint: '', error: '外置 ASR 地址未配置', errorKind: 'config' }
+  if (raw.length > 500 || /[\s\u0000-\u001f\u007f\\]/.test(raw)) {
+    return { ok: false, endpoint: '', error: '外置 ASR 地址格式无效', errorKind: 'config' }
+  }
+  let parsed
+  try { parsed = new URL(raw) } catch (error) {
+    return { ok: false, endpoint: '', error: '外置 ASR 地址格式无效', errorKind: 'config' }
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { ok: false, endpoint: '', error: '外置 ASR 仅支持 http/https 地址', errorKind: 'config' }
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, endpoint: '', error: '外置 ASR 地址不能包含用户名或密码，请改用 API Key 输入框', errorKind: 'config' }
+  }
+  return { ok: true, endpoint: externalAsrEndpoint(raw), error: '', errorKind: '' }
+}
+
+function classifyAsrHttpStatus(status) {
+  if (status === 401 || status === 403) return { kind: 'auth', hint: '请检查 API Key 是否正确，或服务端是否允许当前来源' }
+  if (status === 404 || status === 405) return { kind: 'endpoint', hint: '请确认地址指向 /v1/audio/transcriptions 且服务为 OpenAI 兼容接口' }
+  if (status === 413) return { kind: 'payload', hint: '服务端拒绝了测试音频大小，请检查上传大小限制' }
+  if (status === 429) return { kind: 'rate_limit', hint: '请求过于频繁或配额不足，请稍后重试' }
+  if (status >= 500) return { kind: 'server', hint: '外置 ASR 服务异常，请检查服务日志以及模型是否加载完成' }
+  return { kind: 'http', hint: '接口返回了非 2xx 状态码' }
+}
+
+function networkErrorDetail(error) {
+  const cause = error && error.cause && typeof error.cause === 'object' ? error.cause : null
+  const code = String((cause && cause.code) || (error && error.code) || '').toUpperCase()
+  if (code === 'ECONNREFUSED') return { message: '连接被拒绝，请确认服务已启动且端口可访问', hint: '检查外置 ASR 地址、端口及防火墙' }
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return { message: '域名解析失败，请检查地址拼写和网络', hint: '确认主机名可被当前设备解析' }
+  if (code === 'ETIMEDOUT' || code === 'ECONNRESET') return { message: '连接中断或被重置，请检查网络与服务状态', hint: '确认服务稳定运行且未被代理/防火墙拦截' }
+  if (/CERT|TLS|SSL/i.test(code) || /certificate|ssl|tls/i.test(String((cause && cause.message) || ''))) {
+    return { message: 'TLS 证书校验失败', hint: '请检查 HTTPS 证书或改用可信地址' }
+  }
+  const detail = String((cause && cause.message) || (error && error.message) || error || '未知错误')
+  return { message: `网络连接失败：${detail}`, hint: '检查地址、端口、网络连通性与代理设置' }
+}
 
 const REALTIME_VAD = {
   preRollFrames: 4,
@@ -2599,14 +2656,6 @@ function createSubtitleEngine(options) {
     finalizeUtteranceText(utt, text, language)
   }
 
-  function externalAsrEndpoint(rawUrl) {
-    const base = String(rawUrl || '').trim().replace(/\/+$/, '')
-    if (!base) return ''
-    if (/\/audio\/transcriptions$/i.test(base)) return base
-    if (/\/v1$/i.test(base)) return base + '/audio/transcriptions'
-    return base + '/v1/audio/transcriptions'
-  }
-
   function pcmToWavBuffer(int16) {
     const samples = int16 instanceof Int16Array ? int16 : new Int16Array(int16 || 0)
     const dataSize = samples.length * 2
@@ -2662,13 +2711,17 @@ function createSubtitleEngine(options) {
     return raw
   }
 
-  async function transcribeExternalPcm(pcm, config, timeoutMs = 30000) {
-    const endpoint = externalAsrEndpoint(config.externalAsrUrl)
-    if (!endpoint) throw new Error('外置 ASR 地址未配置')
-    const form = new FormData()
+  async function transcribeExternalPcm(pcm, config, timeoutMs = 30000, hooks = {}) {
+    const options = hooks && typeof hooks === 'object' ? hooks : {}
+    const checked = validateExternalAsrEndpoint(config.externalAsrUrl)
+    if (!checked.ok) throw makeAsrError(checked.error, checked.errorKind)
+    const endpoint = checked.endpoint
+    const fetchImpl = typeof options.fetchImpl === 'function' ? options.fetchImpl : fetch
     const wav = pcmToWavBuffer(pcm)
+    const form = new FormData()
     form.append('file', new Blob([wav], { type: 'audio/wav' }), 'audio.wav')
-    form.append('model', config.externalAsrModel || 'Qwen3-ASR-0.6B')
+    const model = config.externalAsrModel || 'Qwen3-ASR-0.6B'
+    form.append('model', model)
     form.append('response_format', 'json')
     if (config.sourceLanguage && config.sourceLanguage !== 'auto') form.append('language', config.sourceLanguage)
     const headers = {}
@@ -2676,30 +2729,75 @@ function createSubtitleEngine(options) {
     const controller = new AbortController()
     let timedOut = false
     const timeoutValue = Number(timeoutMs) > 0 ? Number(timeoutMs) : 30000
+    const meta = {
+      endpoint: redactUrl(endpoint),
+      model,
+      httpStatus: 0,
+      contentType: '',
+      responseBytes: 0,
+      requestBytes: wav.length,
+      timeoutMs: timeoutValue
+    }
     const timer = setTimeout(() => {
       timedOut = true
       controller.abort()
     }, timeoutValue)
     try {
-      const response = await fetch(endpoint, { method: 'POST', headers, body: form, signal: controller.signal })
-      const declared = Number(response.headers.get('content-length'))
-      if (Number.isFinite(declared) && declared > MAX_EXTERNAL_ASR_RESPONSE_BYTES) {
-        throw new Error('外置 ASR 响应超过 1MB 上限')
+      let response
+      try {
+        response = await fetchImpl(endpoint, { method: 'POST', headers, body: form, signal: controller.signal })
+      } catch (error) {
+        if (timedOut || (error && (error.name === 'AbortError' || error.code === 'ABORT_ERR'))) {
+          throw makeAsrError(`请求超时（${timeoutValue >= 1000 ? Math.round(timeoutValue / 1000) + ' 秒' : timeoutValue + ' 毫秒'}）`, 'timeout', {
+            asrMeta: meta,
+            asrHint: '检查地址是否可达、服务是否已启动，或适当延长超时'
+          })
+        }
+        const net = networkErrorDetail(error)
+        throw makeAsrError(net.message, 'network', { asrMeta: meta, asrHint: net.hint })
       }
-      const raw = await readResponseTextBounded(response, MAX_EXTERNAL_ASR_RESPONSE_BYTES)
-      if (!response.ok) throw new Error(`外置 ASR HTTP ${response.status}: ${raw.slice(0, 120)}`)
+      meta.httpStatus = Number(response.status) || 0
+      meta.contentType = String((response.headers && response.headers.get && response.headers.get('content-type')) || '').slice(0, 120)
+      const declared = Number(response.headers && response.headers.get && response.headers.get('content-length'))
+      if (Number.isFinite(declared) && declared > MAX_EXTERNAL_ASR_RESPONSE_BYTES) {
+        throw makeAsrError('外置 ASR 响应超过 1MB 上限', 'response', { asrMeta: meta, asrHint: '请确认接口返回 JSON，而不是音频或 HTML 页面' })
+      }
+      let raw
+      try {
+        raw = await readResponseTextBounded(response, MAX_EXTERNAL_ASR_RESPONSE_BYTES)
+      } catch (error) {
+        throw makeAsrError(String((error && error.message) || '读取响应失败'), 'response', { asrMeta: meta, asrHint: '接口响应超过 1MB 上限或读取中断' })
+      }
+      meta.responseBytes = Buffer.byteLength(raw, 'utf8')
+      if (!response.ok) {
+        const snippet = redactText(raw.replace(/\s+/g, ' ').trim()).slice(0, 160)
+        const classified = classifyAsrHttpStatus(meta.httpStatus)
+        throw makeAsrError(`HTTP ${meta.httpStatus}${snippet ? ': ' + snippet : ''}`, classified.kind, {
+          asrMeta: meta,
+          asrHint: classified.hint
+        })
+      }
       let data = {}
-      try { data = JSON.parse(raw) } catch (error) { throw new Error('外置 ASR 返回不是有效 JSON') }
+      try { data = JSON.parse(raw) } catch (error) {
+        throw makeAsrError('外置 ASR 返回不是有效 JSON', 'response', { asrMeta: meta, asrHint: '确认接口为 OpenAI 兼容的 /audio/transcriptions 并返回 JSON' })
+      }
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        throw makeAsrError('外置 ASR 返回的 JSON 结构无效', 'response', { asrMeta: meta, asrHint: '响应应为包含 text 字段的 JSON 对象' })
+      }
       const text = typeof data.text === 'string'
         ? data.text
         : (typeof data.transcription === 'string' ? data.transcription : (typeof data.result === 'string' ? data.result : ''))
       const language = String(data.language || data.lang || '').toLowerCase()
-      return { text, language: language === 'auto' ? '' : language }
+      return { text, language: language === 'auto' ? '' : language, meta }
     } catch (error) {
-      if (timedOut || (error && error.name === 'AbortError')) {
-        throw new Error(`外置 ASR 请求超时（${Math.round(timeoutValue / 1000)} 秒）`)
+      if (error && error.asrKind) throw error
+      if (timedOut || (error && (error.name === 'AbortError' || error.code === 'ABORT_ERR'))) {
+        throw makeAsrError(`请求超时（${timeoutValue >= 1000 ? Math.round(timeoutValue / 1000) + ' 秒' : timeoutValue + ' 毫秒'}）`, 'timeout', {
+          asrMeta: meta,
+          asrHint: '检查地址是否可达、服务是否已启动，或适当延长超时'
+        })
       }
-      throw error
+      throw makeAsrError(redactText(String((error && error.message) || error)), 'unknown', { asrMeta: meta })
     } finally {
       clearTimeout(timer)
     }
@@ -3131,11 +3229,33 @@ function createSubtitleEngine(options) {
     }
   }
 
-  async function testExternalAsr(rawConfig) {
+  async function testExternalAsr(rawConfig, options) {
+    const opts = options && typeof options === 'object' ? options : {}
     const config = sanitizeSubtitleConfig(rawConfig || getConfig(), DEFAULT_SUBTITLE_CONFIG)
     const startedAt = Date.now()
-    const endpoint = externalAsrEndpoint(config.externalAsrUrl)
-    if (!endpoint) return { ok: false, error: '外置 ASR 地址未配置', ms: 0 }
+    const requestedTimeout = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 12000
+    const timeoutMs = Math.max(100, Math.min(60000, requestedTimeout))
+    const model = config.externalAsrModel || 'Qwen3-ASR-0.6B'
+    const checked = validateExternalAsrEndpoint(config.externalAsrUrl)
+    const base = {
+      endpoint: redactUrl(checked.endpoint || config.externalAsrUrl || ''),
+      model,
+      authConfigured: Boolean(config.externalAsrApiKey),
+      timeoutMs
+    }
+    if (!checked.ok) {
+      return Object.assign({
+        ok: false,
+        error: checked.error,
+        errorKind: checked.errorKind || 'config',
+        hint: checked.errorKind === 'config' ? '请在上方填写 http/https 开头且不含用户名密码的接口地址' : '',
+        ms: 0,
+        httpStatus: 0,
+        contentType: '',
+        responseBytes: 0,
+        requestBytes: 0
+      }, base)
+    }
     try {
       // Send a short, quiet 440 Hz tone so the request exercises the real
       // multipart upload path without requiring a microphone or model download.
@@ -3143,20 +3263,35 @@ function createSubtitleEngine(options) {
       for (let i = 0; i < samples.length; i++) {
         samples[i] = Math.round(Math.sin(2 * Math.PI * 440 * i / 16000) * 1200)
       }
-      const result = await transcribeExternalPcm(samples, config, 12000)
-      return {
+      const result = await transcribeExternalPcm(samples, config, timeoutMs, { fetchImpl: opts.fetchImpl })
+      const text = result.text || ''
+      return Object.assign({
         ok: true,
         ms: Date.now() - startedAt,
-        text: result.text || '',
+        text,
         language: result.language || '',
-        endpoint,
-        model: config.externalAsrModel || 'Qwen3-ASR-0.6B'
-      }
+        emptyTranscript: !text.trim(),
+        httpStatus: result.meta.httpStatus,
+        contentType: result.meta.contentType,
+        responseBytes: result.meta.responseBytes,
+        requestBytes: result.meta.requestBytes,
+        errorKind: '',
+        hint: ''
+      }, base)
     } catch (error) {
-      const message = error && error.name === 'AbortError'
-        ? '请求超时（12 秒），请检查地址和网络'
-        : String((error && error.message) || error)
-      return { ok: false, error: message, ms: Date.now() - startedAt }
+      const meta = (error && error.asrMeta) || {}
+      const message = redactText(String((error && error.message) || error)).slice(0, 300)
+      return Object.assign({
+        ok: false,
+        error: message,
+        errorKind: (error && error.asrKind) || 'unknown',
+        hint: redactText(String((error && error.asrHint) || '')),
+        ms: Date.now() - startedAt,
+        httpStatus: Number(meta.httpStatus) || 0,
+        contentType: meta.contentType || '',
+        responseBytes: Number(meta.responseBytes) || 0,
+        requestBytes: Number(meta.requestBytes) || 0
+      }, base)
     }
   }
 
@@ -3232,5 +3367,7 @@ module.exports = {
   TRANSLATION_RETRYABLE_STATUS,
   TRANSLATION_MAX_RETRIES,
   retryAfterMsFromHeader,
-  cleanTranslation
+  cleanTranslation,
+  externalAsrEndpoint,
+  validateExternalAsrEndpoint
 }

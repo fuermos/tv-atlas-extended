@@ -187,6 +187,11 @@ async function requestWithRetries(checked, addresses, options) {
   }
 }
 
+function isRegionRestrictedStatus(status) {
+  const value = Number(status)
+  return value === 403 || value === 451
+}
+
 async function probeStreamUrl(rawUrl, options) {
   const opts = options || {}
   const timeoutMs = Math.max(1000, Math.min(20000, Number(opts.timeoutMs) || DEFAULT_TIMEOUT_MS))
@@ -257,6 +262,7 @@ async function probeStreamUrl(rawUrl, options) {
         server: String(response.headers.get('server') || '')
       }
       await cancelBody(response)
+      const regionRestricted = isRegionRestrictedStatus(status)
       return {
         ok: status >= 200 && status < 300,
         status,
@@ -266,6 +272,8 @@ async function probeStreamUrl(rawUrl, options) {
         redirects,
         elapsedMs: Date.now() - startedAt,
         headers,
+        regionRestricted,
+        regionHint: regionRestricted ? `HTTP ${status}：可能受地区限制（Regional）` : '',
         error: status >= 200 && status < 300 ? '' : `HTTP ${status}`
       }
     }
@@ -386,6 +394,8 @@ module.exports = {
   validateProbeUrl,
   isPrivateAddress,
   isPrivateIPv4,
+  isRegionRestrictedStatus,
   assertPublicHost,
-  MAX_REDIRECTS
+  MAX_REDIRECTS,
+  MAX_RETRYABLE_RESPONSES
 }

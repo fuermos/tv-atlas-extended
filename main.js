@@ -154,12 +154,38 @@ function isStation(value) {
     /^[A-Za-z0-9_-]{8,64}$/.test(value.uuid) && typeof value.name === 'string'
 }
 
+function sanitizeStationMirrors(value, primary) {
+  const list = Array.isArray(value) ? value : []
+  const output = []
+  const seen = new Set()
+  const primaryRaw = typeof primary === 'string' ? primary.trim() : ''
+  if (primaryRaw) seen.add(primaryRaw)
+  for (const item of list) {
+    if (typeof item !== 'string') continue
+    const raw = item.trim()
+    if (!raw || raw.length > 2048 || /[\s\u0000-\u001f\u007f\\]/.test(raw)) continue
+    if (!/^https?:\/\//i.test(raw)) continue
+    try {
+      const parsed = new URL(raw)
+      if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) continue
+      if (seen.has(parsed.href) || seen.has(raw)) continue
+      seen.add(parsed.href)
+      seen.add(raw)
+      output.push(parsed.href)
+      if (output.length >= 6) break
+    } catch (error) { /* skip malformed mirror */ }
+  }
+  return output
+}
+
 function sanitizeStation(value) {
   if (!isStation(value)) return null
+  const url = String(value.url || '').slice(0, 2048)
   return {
     uuid: value.uuid.slice(0, 64),
     name: String(value.name).slice(0, 200),
-    url: String(value.url || '').slice(0, 2048),
+    url,
+    mirrors: sanitizeStationMirrors(value.mirrors, url),
     homepage: String(value.homepage || '').slice(0, 2048),
     favicon: String(value.favicon || '').slice(0, 2048),
     country: String(value.country || '').slice(0, 100),

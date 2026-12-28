@@ -19,12 +19,51 @@
     '--control-fill', '--hover-fill', '--selected-fill', '--panel-fill', '--panel-border'
   ]
 
-  function artworkSrc(raw) {
+  const MAX_STATION_MIRRORS = 6
+
+  function cleanHttpUrl(raw, maxLength) {
     const value = typeof raw === 'string' ? raw.trim() : ''
+    const limit = Number(maxLength) > 0 ? Number(maxLength) : 2048
+    if (!value || value.length > limit) return ''
+    if (/[\s\u0000-\u001f\u007f\\]/.test(value)) return ''
     if (!/^https?:\/\//i.test(value)) return ''
+    try {
+      const parsed = new URL(value)
+      if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) return ''
+      return parsed.href
+    } catch (error) {
+      return ''
+    }
+  }
+
+  // All artwork must flow through the local same-origin / loopback proxy. If
+  // the host does not expose an artwork proxy (unexpected), fail closed instead
+  // of bypassing the proxy with a direct remote URL.
+  function artworkSrc(raw) {
+    const value = cleanHttpUrl(raw)
+    if (!value) return ''
     const TA = window.tvAtlas
-    if (TA && typeof TA.artworkUrl === 'function') return TA.artworkUrl(value)
-    return value
+    if (!TA || typeof TA.artworkUrl !== 'function') return ''
+    const proxied = TA.artworkUrl(value)
+    return typeof proxied === 'string' ? proxied : ''
+  }
+
+  // Primary stream URL followed by alternate lines (mirrors), deduplicated and
+  // filtered to credential-free http(s) URLs.
+  function stationSources(station) {
+    if (!station || typeof station !== 'object') return []
+    const raw = [station.url]
+    if (Array.isArray(station.mirrors)) raw.push(...station.mirrors)
+    const output = []
+    const seen = new Set()
+    for (const item of raw) {
+      const url = cleanHttpUrl(item)
+      if (!url || seen.has(url)) continue
+      seen.add(url)
+      output.push(url)
+      if (output.length >= 1 + MAX_STATION_MIRRORS) break
+    }
+    return output
   }
 
   function escapeHtml(value) {
@@ -120,6 +159,9 @@
     THEME_PRESETS,
     THEME_VARS,
     artworkSrc,
+    stationSources,
+    cleanHttpUrl,
+    MAX_STATION_MIRRORS,
     escapeHtml,
     parseHexColor,
     toHexColor,

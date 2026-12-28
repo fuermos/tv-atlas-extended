@@ -24,7 +24,9 @@ const MAX_DIMENSION = 1024
 const MAX_REDIRECTS = 3
 const DEFAULT_TIMEOUT_MS = 8000
 const DEFAULT_TTL_MS = 7 * 24 * 60 * 60 * 1000
-const DEFAULT_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36 TVAtlas/1.5'
+const DEFAULT_MAX_CACHE_BYTES = 64 * 1024 * 1024
+const DEFAULT_MAX_CACHE_ENTRIES = 500
+const DEFAULT_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36 TVAtlas/1.10'
 
 class ArtworkError extends Error {
   constructor(message, status) {
@@ -262,8 +264,11 @@ function createArtworkProxy(options = {}) {
   const allowDnsFakeIp = options.allowDnsFakeIp === true
   const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : DEFAULT_TIMEOUT_MS
   const ttlMs = Number(options.ttlMs) > 0 ? Number(options.ttlMs) : DEFAULT_TTL_MS
+  const maxCacheBytes = Number(options.maxCacheBytes) > 0 ? Number(options.maxCacheBytes) : DEFAULT_MAX_CACHE_BYTES
+  const maxCacheEntries = Number(options.maxCacheEntries) > 0 ? Math.floor(Number(options.maxCacheEntries)) : DEFAULT_MAX_CACHE_ENTRIES
   const userAgent = options.userAgent || DEFAULT_USER_AGENT
   const lookupImpl = typeof options.lookupImpl === 'function' ? options.lookupImpl : dns.promises.lookup.bind(dns.promises)
+  const inFlight = new Map()
 
   async function resolveTarget(syntax) {
     let addresses
@@ -423,6 +428,55 @@ function createArtworkProxy(options = {}) {
       await fsp.rename(temp, file)
     } catch (error) {
       try { await fsp.unlink(temp) } catch (err) { /* ignore */ }
+      return
+    }
+    await pruneCache()
+  }
+
+  async function cacheStats() {
+    if (!cacheDir) return { entries: 0, bytes: 0, maxEntries: maxCacheEntries, maxBytes: maxCacheBytes }
+    let names
+    try { names = await fsp.readdir(cacheDir) } catch (error) { return { entries: 0, bytes: 0, maxEntries: maxCacheEntries, maxBytes: maxCacheBytes } }
+    let entries = 0
+    let bytes = 0
+    for (const name of names) {
+      if (!/^[0-9a-f]{64}\.img$/.test(name)) continue
+      try {
+        const stat = await fsp.stat(path.join(cacheDir, name))
+        if (!stat.isFile()) continue
+        entries += 1
+        bytes += stat.size
+      } catch (error) { /* skip disappearing cache file */ }
+    }
+    return { entries, bytes, maxEntries: maxCacheEntries, maxBytes: maxCacheBytes }
+  }
+
+  async function pruneCache() {
+    if (!cacheDir) return
+    let names
+    try { names = await fsp.readdir(cacheDir) } catch (error) { return }
+    const files = []
+    let totalBytes = 0
+    for (const name of names) {
+      if (!/^[0-9a-f]{64}\.img$/.test(name)) continue
+      const full = path.join(cacheDir, name)
+      try {
+        const stat = await fsp.stat(full)
+        if (!stat.isFile()) continue
+        files.push({ full, mtimeMs: stat.mtimeMs, size: stat.size })
+        totalBytes += stat.size
+      } catch (error) { /* skip disappearing cache file */ }
+    }
+    if (files.length <= maxCacheEntries && totalBytes <= maxCacheBytes) return
+    files.sort((a, b) => a.mtimeMs - b.mtimeMs)
+    let entries = files.length
+    for (const item of files) {
+      if (entries <= maxCacheEntries && totalBytes <= maxCacheBytes) break
+      try {
+        await fsp.unlink(item.full)
+        entries -= 1
+        totalBytes -= item.size
+      } catch (error) { /* another request may have replaced it */ }
     }
   }
 
@@ -433,16 +487,22 @@ function createArtworkProxy(options = {}) {
     if (cached && Date.now() - cached.mtimeMs < ttlMs) {
       return { buffer: cached.buffer, info: cached.info, source: 'cache' }
     }
-    try {
-      const buffer = await downloadArtwork(syntax.href)
-      const info = inspectArtwork(buffer)
-      if (!info) throw new ArtworkError('Artwork must be a bounded PNG, JPEG, GIF or WebP', 502)
-      await writeCache(file, buffer)
-      return { buffer, info, source: 'network' }
-    } catch (error) {
-      if (cached) return { buffer: cached.buffer, info: cached.info, source: 'stale' }
-      throw error instanceof ArtworkError ? error : new ArtworkError('Artwork request failed', 502)
-    }
+    const pending = inFlight.get(syntax.href)
+    if (pending) return pending
+    const task = (async () => {
+      try {
+        const buffer = await downloadArtwork(syntax.href)
+        const info = inspectArtwork(buffer)
+        if (!info) throw new ArtworkError('Artwork must be a bounded PNG, JPEG, GIF or WebP', 502)
+        await writeCache(file, buffer)
+        return { buffer, info, source: 'network' }
+      } catch (error) {
+        if (cached) return { buffer: cached.buffer, info: cached.info, source: 'stale' }
+        throw error instanceof ArtworkError ? error : new ArtworkError('Artwork request failed', 502)
+      }
+    })().finally(() => { inFlight.delete(syntax.href) })
+    inFlight.set(syntax.href, task)
+    return task
   }
 
   async function handleArtwork(req, res, url) {
@@ -478,7 +538,7 @@ function createArtworkProxy(options = {}) {
     else res.end(result.buffer)
   }
 
-  return { handleArtwork, getArtwork, resolveTarget }
+  return { handleArtwork, getArtwork, resolveTarget, cacheStats, pruneCache }
 }
 
 module.exports = {
@@ -488,5 +548,7 @@ module.exports = {
   inspectArtwork,
   isPublicAddress,
   MAX_BYTES,
-  MAX_DIMENSION
+  MAX_DIMENSION,
+  DEFAULT_MAX_CACHE_BYTES,
+  DEFAULT_MAX_CACHE_ENTRIES
 }

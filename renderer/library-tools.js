@@ -7,6 +7,7 @@
   'use strict'
 
   const MAX_STATIONS = 500
+  const MAX_MIRRORS = 6
   const MAX_PROGRAMMES = 5000
   const MAX_M3U_CHARS = 4 * 1024 * 1024
   const MAX_XMLTV_CHARS = 12 * 1024 * 1024
@@ -35,11 +36,14 @@
 
   function safeHttpUrl(raw) {
     const value = String(raw || '').trim()
+    if (!value || value.length > 2048) return ''
+    if (/[\s\u0000-\u001f\u007f\\]/.test(value)) return ''
     if (!/^https?:\/\//i.test(value)) return ''
     try {
       const parsed = new URL(value)
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
       if (parsed.username || parsed.password) return ''
+      if (!parsed.hostname) return ''
       return parsed.href
     } catch (error) {
       return ''
@@ -67,6 +71,7 @@
     const source = String(text || '')
     const lines = (source.length > MAX_M3U_CHARS ? source.slice(0, MAX_M3U_CHARS) : source).split(/\r?\n/)
     const stations = []
+    const byChannelKey = new Map()
     const seen = new Set()
     let pending = null
     for (const rawLine of lines) {
@@ -103,10 +108,25 @@
       if (seen.has(dedupeKey)) continue
       seen.add(dedupeKey)
       const tvgId = meta.tvgId || ''
+      const channelKey = tvgId ? 'id:' + tvgId.toLowerCase() : 'name:' + name.toLowerCase()
+      const existing = byChannelKey.get(channelKey)
+      if (existing) {
+        if (url !== existing.url && !existing.mirrors.includes(url) && existing.mirrors.length < MAX_MIRRORS) {
+          existing.mirrors.push(url)
+        }
+        if (!existing.favicon && meta.logo) existing.favicon = meta.logo
+        if (!existing.tvgId && tvgId) existing.tvgId = tvgId
+        if (!existing.groupTitle && meta.group) {
+          existing.groupTitle = meta.group
+          existing.tags = meta.group
+        }
+        continue
+      }
       const station = {
         uuid: `m3u-${shortHash(dedupeKey)}`,
         name,
         url,
+        mirrors: [],
         homepage: '',
         favicon: meta.logo || '',
         country: '自定义源',
@@ -125,6 +145,7 @@
         groupTitle: meta.group || '',
         custom: true
       }
+      byChannelKey.set(channelKey, station)
       stations.push(station)
       if (stations.length >= MAX_STATIONS) break
     }
@@ -305,6 +326,7 @@
     decodeXml,
     isUnsafeXmltv,
     MAX_STATIONS,
+    MAX_MIRRORS,
     MAX_PROGRAMMES,
     MAX_M3U_CHARS,
     MAX_XMLTV_CHARS

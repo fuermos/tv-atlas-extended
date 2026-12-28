@@ -1,7 +1,7 @@
 {
   "name": "tv-atlas-win",
   "productName": "TV Atlas",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "Explore live TV and internet radio from around the world on a rotatable globe — TV Atlas Extended with low-latency Windows Chinese subtitles",
   "author": "TV Atlas port",
   "main": "main.js",

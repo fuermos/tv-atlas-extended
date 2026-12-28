@@ -81,6 +81,22 @@ function compactText(value, limit) {
   return value.replace(/[\r\n\t ]/g, '').slice(0, limit === undefined ? value.length : limit)
 }
 
+function cleanHttpUrl(value, limit) {
+  if (typeof value !== 'string') return ''
+  const raw = value.trim().slice(0, limit === undefined ? 2048 : limit)
+  if (!raw || /[\s\u0000-\u001f\u007f\\]/.test(raw)) return ''
+  if (!/^https?:\/\//i.test(raw)) return ''
+  try {
+    const parsed = new URL(raw)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+    if (parsed.username || parsed.password) return ''
+    if (!parsed.hostname) return ''
+    return parsed.href
+  } catch (error) {
+    return ''
+  }
+}
+
 function shuffle(rows) {
   const copy = rows.slice()
   for (let i = copy.length - 1; i > 0; i--) {
@@ -429,11 +445,15 @@ function createCore(options = {}) {
       if (name === '') name = 'Unknown channel'
 
       let url = ''
+      const mirrors = []
       const sources = row.sources && typeof row.sources === 'object' ? row.sources : {}
       if (Array.isArray(sources.streams)) {
         for (const item of sources.streams) {
-          const candidate = compactText(item, 2048)
-          if (/^https?:\/\//i.test(candidate)) { url = candidate; break }
+          const candidate = cleanHttpUrl(item, 2048)
+          if (!candidate || candidate === url || mirrors.includes(candidate)) continue
+          if (!url) url = candidate
+          else if (mirrors.length < 6) mirrors.push(candidate)
+          if (url && mirrors.length >= 6) break
         }
       }
       if (!url && Array.isArray(sources.youtube)) {
@@ -464,6 +484,7 @@ function createCore(options = {}) {
         uuid,
         name,
         url,
+        mirrors,
         homepage: '',
         favicon: '',
         country: countryName,
@@ -724,15 +745,16 @@ function createCore(options = {}) {
       if (!ID_REGEX.test(uuid) || seen.has(uuid)) continue
       let name = cleanText(row.name === undefined || row.name === null ? '' : String(row.name), 160)
       if (!name) name = 'Unknown station'
-      let rawUrl = cleanText(row.url_resolved || '', 2048).trim()
       // Upstream radio-fetch: an empty resolved address falls back to the
       // station's original stream URL; a non-http resolved value is invalid.
-      if (!rawUrl) rawUrl = cleanText(row.url || '', 2048).trim()
-      if (!/^https?:\/\//i.test(rawUrl)) continue
-      let homepage = cleanText(row.homepage || '', 2048).trim()
-      if (!/^https?:\/\//i.test(homepage)) homepage = ''
-      let favicon = cleanText(row.favicon || '', 2048).trim()
-      if (!/^https?:\/\//i.test(favicon)) favicon = ''
+      const resolvedRaw = typeof row.url_resolved === 'string' ? row.url_resolved.trim() : ''
+      let rawUrl = resolvedRaw ? cleanHttpUrl(resolvedRaw, 2048) : cleanHttpUrl(row.url, 2048)
+      if (!rawUrl) continue
+      const mirrors = []
+      const originalUrl = cleanHttpUrl(row.url, 2048)
+      if (originalUrl && originalUrl !== rawUrl) mirrors.push(originalUrl)
+      const homepage = cleanHttpUrl(row.homepage, 2048)
+      const favicon = cleanHttpUrl(row.favicon, 2048)
       const code = cleanText(row.countrycode || '', 2).toUpperCase()
       const countryCode = /^[A-Z]{2}$/.test(code) ? code : ''
       const countryName = (countryCode && names[countryCode] !== undefined)
@@ -760,6 +782,7 @@ function createCore(options = {}) {
         uuid,
         name,
         url: rawUrl,
+        mirrors,
         homepage,
         favicon,
         country: countryName,

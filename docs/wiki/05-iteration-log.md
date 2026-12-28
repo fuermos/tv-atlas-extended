@@ -719,3 +719,13 @@
 - 产物：`release-1.9.0/` 四平台包（Windows 427,730,190B `8661DEC4…EB01E4B`；Linux 145,384,042B `AD9CD9FF…FA2C6EA7`；macOS x64 139,915,181B `BFA65933…C5DA161B`；macOS arm64 135,764,345B `D1EC6EC9…E88FC8AC`）。详见 [releases/v1.9.0.md](releases/v1.9.0.md)。
 - 发布：提交 `9cd186fe3ea609593ef1eeedfd8e33d8578619e7` 已推送至 main；GitHub Release `v1.9.0`（release id `500203128`，发布时间 `2026-12-28T01:16:45Z`）四平台资产已上传并核验 digest：Windows asset id `955437263`、Linux `955443259`、macOS x64 `955445786`、macOS arm64 `955448104`；旧 Release 与旧产物全部保留。
 - 状态：已发布；远端旧构建目录与 `node:22-slim` 镜像清理待确认；后续 TODO 见 HANDOFF/v1.9.0 发布说明。
+
+## 1.10.0（2026-12-28）外置 ASR 诊断 + 台标代理缓存治理 + 多线路回退 + Regional + CI 打包校验（本地候选，未发布）
+- 外置 ASR：`subtitle.js` 抽离端点校验、HTTP 状态分类、网络错误细分等纯函数；`testExternalAsr` 返回结构化诊断（状态码、耗时、模型、请求/响应字节、空转写、9 类 errorKind 与中文 hint，endpoint/错误脱敏），支持 100–60000ms 超时；设置弹窗新增「复制 ASR 诊断」按钮，诊断 JSON 不含 API Key/原始带凭据 URL。
+- 台标代理缓存：`artwork-proxy.js` 新增 64MB/500 条 LRU 淘汰（`cacheStats/pruneCache`）、同 href single-flight、失败回退 stale；Web bridge 补 `artworkUrl`，`artworkSrc` 强制走代理并 fail-closed；列表行与播放器台标统一走代理，失效自动隐藏容器。
+- URL 安全与多线路：目录/M3U/持久化统一拒绝传凭据、非 http(s)、空白控制符反斜杠与超长地址；M3U 按 tvg-id/名称合并同频道不同 URL 到 `mirrors`（最多 6 条），目录 streams/电台原始 url 同步保留镜像；`stationSources` 合并主+镜像；播放器支持 `sourceIndex` 自动回退下一线路，全部失败提示「所有 N 条线路均失败」，列表/播放器显示线路计数。
+- Regional：流拨测识别 403/451，HLS fatal error 与直连失败二次拨测确认后标记健康度 regional（不改冷却阶梯）、列表警示色与「地区受限（Regional）」文本、源健康度计数与诊断快照，成功播放清零。
+- CI：三平台 test 矩阵运行 Electron 探针；新增 `package-windows` job（占位模型目录 → `electron-builder --win --dir --x64` → 无依赖 asar 校验 `tools/verify-package.js` → 打包版 smoke）；`tools/electron-smoke.js` 新增 4 项检查；新增 `tests/v1100-features.test.js` 8 条，`tests/radio-core.test.js` 增补 mirrors 断言；`package.json` 升至 1.10.0。
+- 验证：Windows `lint:syntax` 通过、`npm test` 130 pass / 0 fail、`npm audit --omit=dev` 0 漏洞；源码与打包版 smoke 均 `ok:true`；`verify-package.js` 通过（1.10.0、688 files、无模型）；Linux Docker `node:22-slim` 129 pass / 0 fail / 1 skipped，AppImage 与 macOS x64/arm64 zip 构建成功（首次 7zip 下载超时，改用 npmmirror 完成）；三份 asar 817 files、版本 1.10.0、无模型，macOS Info.plist=1.10.0 且 zip 完整。
+- 产物：`release-1.10.0/` 四平台候选包（Windows 427,737,189B `1A533EA6…DCB69B4C`；Linux 145,392,293B `4FA4E063…D4C398BB`；macOS x64 139,922,109B `5D206DA0…8651C5`；macOS arm64 135,771,273B `1B745B9F…5A3E07B3`），旧 `release-1.2.0`–`release-1.9.0` 全部保留。
+- 状态：本地候选，尚未提交 git、未推送、未发 GitHub Release；CI `package-windows` 未在 GitHub Actions 实跑；远端 `/tmp/tv120-build` 旧目录与 Docker 镜像清理待用户确认。
