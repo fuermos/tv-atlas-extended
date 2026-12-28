@@ -109,6 +109,10 @@ async function run() {
         asrDiagApi: typeof (window.__tvAtlas && window.__tvAtlas.asrDiagnostics),
         stationSourcesApi: typeof (window.TVUtils && window.TVUtils.stationSources),
         regionalHealthApi: typeof (window.TVSourceHealth && window.TVSourceHealth.markRegional),
+        subtitleStyleModule: typeof window.TVSubtitleStyle,
+        subtitleStyleApi: typeof (window.TVSubtitleStyle && window.TVSubtitleStyle.previewModel),
+        subtitleStylePreview: Boolean(document.getElementById('subtitleStylePreview')),
+        subtitleStyleControls: ['subtitleInlineFontSize', 'subtitleBackgroundOpacity', 'subtitleOutline', 'subtitleMaxLines', 'subtitleStyleResetBtn'].every(id => Boolean(document.getElementById(id))),
         urlSafetyModule: typeof window.TVUrlSafety,
         urlSafetyApi: typeof (window.TVUrlSafety && window.TVUrlSafety.redactUrl),
         searchLabel: document.getElementById('searchInput') && document.getElementById('searchInput').getAttribute('aria-label'),
@@ -129,6 +133,9 @@ async function run() {
     if (snapshot.asrDiagApi !== 'function') failures.push('ASR diagnostics debug API missing')
     if (snapshot.stationSourcesApi !== 'function') failures.push('stationSources helper missing')
     if (snapshot.regionalHealthApi !== 'function') failures.push('regional source health API missing')
+    if (snapshot.subtitleStyleModule !== 'object' || snapshot.subtitleStyleApi !== 'function') failures.push('subtitle style module missing')
+    if (!snapshot.subtitleStylePreview) failures.push('subtitle style preview missing')
+    if (!snapshot.subtitleStyleControls) failures.push('subtitle style controls missing')
     if (snapshot.urlSafetyModule !== 'object' || snapshot.urlSafetyApi !== 'function') failures.push('URL safety module missing')
     if (!snapshot.searchLabel) failures.push('search aria-label missing')
     if (snapshot.listTabindex !== '0') failures.push('station list not focusable')

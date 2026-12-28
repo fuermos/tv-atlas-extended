@@ -33,9 +33,13 @@
     const config = data.config && typeof data.config === 'object' ? data.config : {}
     const fontSize = Number.isFinite(Number(config.fontSize)) ? Math.max(14, Math.min(48, Number(config.fontSize))) : 24
     const opacity = Number.isFinite(Number(config.opacity)) ? Math.max(0.2, Math.min(1, Number(config.opacity))) : 0.85
+    const outline = Number.isFinite(Number(config.outline)) ? Math.max(0, Math.min(4, Number(config.outline))) : 0
+    const maxLines = Number.isFinite(Number(config.maxLines)) ? Math.max(1, Math.min(3, Math.round(Number(config.maxLines)))) : 2
     const showOriginal = config.showOriginal !== false
     card.style.setProperty('--overlay-font-size', fontSize + 'px')
     card.style.setProperty('--overlay-opacity', String(opacity))
+    card.style.setProperty('--overlay-outline', outline + 'px')
+    card.style.setProperty('--overlay-line-clamp', String(maxLines))
     linesEl.textContent = ''
     const lines = Array.isArray(data.lines) ? data.lines.filter(Boolean).slice(-2) : []
     if (langEl) {

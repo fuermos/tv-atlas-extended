@@ -296,6 +296,48 @@
             </div>
             <div class="sub-hint">选悬浮字幕窗时画中画内不再显示内置字幕；点击悬浮窗右上角 × 可关闭并切回内置字幕。</div>
           </div>
+          <div id="subtitleStyleOptions" class="sub-style-options">
+            <div class="sub-label">字幕样式与实时预览</div>
+            <div class="sub-slider-row">
+              <label class="sub-slider-field">
+                <span class="sub-label">内置字幕字号 <span id="subtitleInlineFontSizeValue">15px</span></span>
+                <input id="subtitleInlineFontSize" type="range" min="12" max="32" step="1">
+              </label>
+              <label class="sub-slider-field">
+                <span class="sub-label">字幕背景不透明度 <span id="subtitleBackgroundOpacityValue">0%</span></span>
+                <input id="subtitleBackgroundOpacity" type="range" min="0" max="90" step="5">
+              </label>
+            </div>
+            <div class="sub-slider-row">
+              <label class="sub-slider-field">
+                <span class="sub-label">字幕描边 <span id="subtitleOutlineValue">0px</span></span>
+                <input id="subtitleOutline" type="range" min="0" max="4" step="0.5">
+              </label>
+              <label class="sub-field sub-slider-field">
+                <span class="sub-label">最多显示行数</span>
+                <select id="subtitleMaxLines" class="sub-input">
+                  <option value="1">1 行</option>
+                  <option value="2">2 行（默认）</option>
+                  <option value="3">3 行</option>
+                </select>
+              </label>
+            </div>
+            <div class="sub-style-preview" id="subtitleStylePreview" aria-label="字幕样式实时预览">
+              <div class="subtitle-body">
+                <div class="subtitle-lines">
+                  <div class="subtitle-line active">
+                    <div class="subtitle-original" id="subtitlePreviewOriginal">This is a live subtitle preview.</div>
+                    <div class="subtitle-translation" id="subtitlePreviewTranslation">这是实时字幕样式预览：调整字号、背景与描边会立即生效。</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="sub-style-preview-meta">
+              <span id="subtitleStylePreviewMeta" class="sub-engine-state">实时预览 · 内置字幕</span>
+              <button id="subtitleStyleResetBtn" class="sub-btn" type="button">恢复默认样式</button>
+            </div>
+            <div class="sub-hint">描边与行数对内置字幕和悬浮字幕窗同时生效；内置字号与背景仅影响画中画内字幕，悬浮窗字号与透明度用上方滑块单独控制。修改只在点击「保存」后写入配置。</div>
+          </div>
           <div id="subtitleTtsBlock" class="sub-external-fields">
             <label class="sub-check">
               <input id="subtitleTtsEnabled" type="checkbox" disabled>
@@ -571,6 +613,7 @@
   <script src="library-tools.js"></script>
   <script src="source-health.js"></script>
   <script src="url-safety.js"></script>
+  <script src="subtitle-style.js"></script>
   <script src="tts-player.js"></script>
   <script src="app.js"></script>
 </body>

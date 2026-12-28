@@ -762,7 +762,9 @@ function overlayRenderConfig() {
   return {
     fontSize: Number.isFinite(Number(cfg.overlayFontSize)) ? Math.max(14, Math.min(48, Math.round(Number(cfg.overlayFontSize)))) : 24,
     opacity: Number.isFinite(Number(cfg.overlayOpacity)) ? Math.max(0.2, Math.min(1, Number(cfg.overlayOpacity))) : 0.85,
-    showOriginal: cfg.showOriginal !== false
+    showOriginal: cfg.showOriginal !== false,
+    outline: Number.isFinite(Number(cfg.subtitleOutline)) ? Math.max(0, Math.min(4, Number(cfg.subtitleOutline))) : 0,
+    maxLines: Number.isFinite(Number(cfg.subtitleMaxLines)) ? Math.max(1, Math.min(3, Math.round(Number(cfg.subtitleMaxLines)))) : 2
   }
 }
 

@@ -171,6 +171,10 @@ const DEFAULT_SUBTITLE_CONFIG = {
   displayMode: 'inline',
   overlayFontSize: 24,
   overlayOpacity: 0.85,
+  inlineFontSize: 15,
+  subtitleBackgroundOpacity: 0,
+  subtitleOutline: 0,
+  subtitleMaxLines: 2,
   // Linux/macOS packages ship without local ASR models. Opt-in to the
   // experimental system-audio loopback capture path and use external ASR.
   crossPlatformCapture: false,
@@ -317,6 +321,22 @@ function sanitizeSubtitleConfig(input, base) {
   const overlayOpacity = Number.isFinite(opacityRaw)
     ? Math.max(0.2, Math.min(1, opacityRaw))
     : 0.85
+  const inlineFontSizeRaw = Number(source.inlineFontSize !== undefined ? source.inlineFontSize : fallback.inlineFontSize)
+  const inlineFontSize = Number.isFinite(inlineFontSizeRaw)
+    ? Math.max(12, Math.min(32, Math.round(inlineFontSizeRaw)))
+    : 15
+  const backgroundOpacityRaw = Number(source.subtitleBackgroundOpacity !== undefined ? source.subtitleBackgroundOpacity : fallback.subtitleBackgroundOpacity)
+  const subtitleBackgroundOpacity = Number.isFinite(backgroundOpacityRaw)
+    ? Math.max(0, Math.min(0.9, Math.round(backgroundOpacityRaw * 100) / 100))
+    : 0
+  const outlineRaw = Number(source.subtitleOutline !== undefined ? source.subtitleOutline : fallback.subtitleOutline)
+  const subtitleOutline = Number.isFinite(outlineRaw)
+    ? Math.max(0, Math.min(4, Math.round(outlineRaw * 2) / 2))
+    : 0
+  const maxLinesRaw = Number(source.subtitleMaxLines !== undefined ? source.subtitleMaxLines : fallback.subtitleMaxLines)
+  const subtitleMaxLines = Number.isFinite(maxLinesRaw)
+    ? Math.max(1, Math.min(3, Math.round(maxLinesRaw)))
+    : 2
   const crossPlatformCapture = source.crossPlatformCapture !== undefined
     ? source.crossPlatformCapture === true
     : fallback.crossPlatformCapture === true
@@ -359,6 +379,10 @@ function sanitizeSubtitleConfig(input, base) {
     displayMode,
     overlayFontSize,
     overlayOpacity,
+    inlineFontSize,
+    subtitleBackgroundOpacity,
+    subtitleOutline,
+    subtitleMaxLines,
     crossPlatformCapture,
     targetLanguage,
     ttsEnabled,

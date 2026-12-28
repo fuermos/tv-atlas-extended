@@ -100,6 +100,18 @@
     subtitleOverlayFontSizeValue: $('subtitleOverlayFontSizeValue'),
     subtitleOverlayOpacity: $('subtitleOverlayOpacity'),
     subtitleOverlayOpacityValue: $('subtitleOverlayOpacityValue'),
+    subtitleInlineFontSize: $('subtitleInlineFontSize'),
+    subtitleInlineFontSizeValue: $('subtitleInlineFontSizeValue'),
+    subtitleBackgroundOpacity: $('subtitleBackgroundOpacity'),
+    subtitleBackgroundOpacityValue: $('subtitleBackgroundOpacityValue'),
+    subtitleOutline: $('subtitleOutline'),
+    subtitleOutlineValue: $('subtitleOutlineValue'),
+    subtitleMaxLines: $('subtitleMaxLines'),
+    subtitleStylePreview: $('subtitleStylePreview'),
+    subtitleStylePreviewMeta: $('subtitleStylePreviewMeta'),
+    subtitleStyleResetBtn: $('subtitleStyleResetBtn'),
+    subtitlePreviewOriginal: $('subtitlePreviewOriginal'),
+    subtitlePreviewTranslation: $('subtitlePreviewTranslation'),
     subtitleLatencyState: $('subtitleLatencyState'),
     subtitleExportFormat: $('subtitleExportFormat'), subtitleExportBtn: $('subtitleExportBtn'),
     subtitlePreviewMode: $('subtitlePreviewMode'),
@@ -2013,7 +2025,7 @@
   let subtitleHistory = []
   let subtitleOverlayTimer = null
   let subtitleEngine = { available: false, loading: true, ready: false, error: '', active: false, engine: '', model: '', externalOnly: false }
-  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', targetLanguage: 'zh-Hans', showOriginal: true, engine: 'auto', externalAsrUrl: '', externalAsrModel: 'Qwen3-ASR-0.6B', externalAsrApiKey: '', previewMode: 'early', dictionaryEnabled: true, translateEnabled: false, displayMode: 'inline', overlayEnabled: false, overlayFontSize: 24, overlayOpacity: 0.85, crossPlatformCapture: false, ttsEnabled: false, ttsProvider: 'edge', ttsVoice: '', ttsRate: 0, ttsVolume: 80 }
+  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', targetLanguage: 'zh-Hans', showOriginal: true, engine: 'auto', externalAsrUrl: '', externalAsrModel: 'Qwen3-ASR-0.6B', externalAsrApiKey: '', previewMode: 'early', dictionaryEnabled: true, translateEnabled: false, displayMode: 'inline', overlayEnabled: false, overlayFontSize: 24, overlayOpacity: 0.85, inlineFontSize: 15, subtitleBackgroundOpacity: 0, subtitleOutline: 0, subtitleMaxLines: 2, crossPlatformCapture: false, ttsEnabled: false, ttsProvider: 'edge', ttsVoice: '', ttsRate: 0, ttsVolume: 80 }
   let subtitleCachePollTimer = null
   let subtitleSession = createSubtitleSession()
   let subtitleTtsFirstSpokenAt = 0
@@ -2349,6 +2361,7 @@
   }
 
   function updateSubtitleUI() {
+    applySubtitleStyle()
     const supported = canUseSubtitles()
     scheduleOverlaySync()
     updateSubtitleLatencyUI()
@@ -2865,6 +2878,78 @@
     if (el.subtitleOverlayOpacityValue && el.subtitleOverlayOpacity) {
       el.subtitleOverlayOpacityValue.textContent = String(Math.round(Number(el.subtitleOverlayOpacity.value) || 85)) + '%'
     }
+    updateSubtitleStylePreview()
+  }
+
+  function subtitleStyleModule() {
+    return window.TVSubtitleStyle && typeof window.TVSubtitleStyle.normalize === 'function'
+      ? window.TVSubtitleStyle
+      : null
+  }
+
+  function readSubtitleStyleForm() {
+    const mod = subtitleStyleModule()
+    const raw = {
+      inlineFontSize: el.subtitleInlineFontSize ? Number(el.subtitleInlineFontSize.value) : undefined,
+      subtitleBackgroundOpacity: el.subtitleBackgroundOpacity ? Number(el.subtitleBackgroundOpacity.value) / 100 : undefined,
+      subtitleOutline: el.subtitleOutline ? Number(el.subtitleOutline.value) : undefined,
+      subtitleMaxLines: el.subtitleMaxLines ? Number(el.subtitleMaxLines.value) : undefined
+    }
+    if (mod) return mod.normalize(raw)
+    return {
+      inlineFontSize: 15,
+      subtitleBackgroundOpacity: 0,
+      subtitleOutline: 0,
+      subtitleMaxLines: 2
+    }
+  }
+
+  function updateSubtitleStyleLabels() {
+    const style = readSubtitleStyleForm()
+    if (el.subtitleInlineFontSizeValue) el.subtitleInlineFontSizeValue.textContent = style.inlineFontSize + 'px'
+    if (el.subtitleBackgroundOpacityValue) el.subtitleBackgroundOpacityValue.textContent = Math.round(style.subtitleBackgroundOpacity * 100) + '%'
+    if (el.subtitleOutlineValue) el.subtitleOutlineValue.textContent = style.subtitleOutline + 'px'
+  }
+
+  function updateSubtitleStylePreview() {
+    const preview = el.subtitleStylePreview
+    if (!preview) return
+    const mod = subtitleStyleModule()
+    const style = readSubtitleStyleForm()
+    const isOverlay = Boolean(el.subtitleDisplayMode && el.subtitleDisplayMode.value === 'overlay')
+    const overlayFontSize = el.subtitleOverlayFontSize ? Number(el.subtitleOverlayFontSize.value) || 24 : 24
+    const overlayOpacity = el.subtitleOverlayOpacity ? (Number(el.subtitleOverlayOpacity.value) || 85) / 100 : 0.85
+    const showOriginal = !el.subtitleShowOriginal || el.subtitleShowOriginal.checked !== false
+    preview.classList.toggle('overlay-mode', isOverlay)
+    if (mod && typeof mod.previewModel === 'function') {
+      const model = mod.previewModel(style, {
+        displayMode: isOverlay ? 'overlay' : 'inline',
+        overlayFontSize,
+        overlayOpacity,
+        showOriginal
+      })
+      mod.applyVars(preview, model.variables)
+      if (el.subtitleStylePreviewMeta) el.subtitleStylePreviewMeta.textContent = model.summary
+    }
+    if (el.subtitlePreviewOriginal) el.subtitlePreviewOriginal.hidden = !showOriginal
+  }
+
+  function resetSubtitleStyleForm() {
+    const mod = subtitleStyleModule()
+    const defaults = mod ? mod.DEFAULTS : { inlineFontSize: 15, subtitleBackgroundOpacity: 0, subtitleOutline: 0, subtitleMaxLines: 2 }
+    if (el.subtitleInlineFontSize) el.subtitleInlineFontSize.value = String(defaults.inlineFontSize)
+    if (el.subtitleBackgroundOpacity) el.subtitleBackgroundOpacity.value = String(Math.round(defaults.subtitleBackgroundOpacity * 100))
+    if (el.subtitleOutline) el.subtitleOutline.value = String(defaults.subtitleOutline)
+    if (el.subtitleMaxLines) el.subtitleMaxLines.value = String(defaults.subtitleMaxLines)
+    updateSubtitleStyleLabels()
+    updateSubtitleStylePreview()
+  }
+
+  function applySubtitleStyle() {
+    if (!el.subtitleOverlay) return
+    const mod = subtitleStyleModule()
+    if (!mod) return
+    mod.applyVars(el.subtitleOverlay, mod.inlineVars(subtitleConfig))
   }
 
   function showSubtitleMessage(text, kind) {
@@ -2920,6 +3005,7 @@
     if (!el.subtitleDisplayMode) return
     const isOverlay = el.subtitleDisplayMode.value === 'overlay'
     if (el.subtitleOverlayOptions) el.subtitleOverlayOptions.hidden = !isOverlay
+    updateSubtitleStylePreview()
   }
 
   function updateTtsFields() {
@@ -3347,6 +3433,21 @@
       const percent = Number.isFinite(opacity) ? Math.round(Math.max(0.3, Math.min(1, opacity)) * 100) : 85
       el.subtitleOverlayOpacity.value = String(percent)
     }
+    const styleConfig = subtitleConfig
+    if (el.subtitleInlineFontSize) el.subtitleInlineFontSize.value = String(Math.max(12, Math.min(32, Math.round(Number(styleConfig.inlineFontSize) || 15))))
+    if (el.subtitleBackgroundOpacity) {
+      const bg = Number(styleConfig.subtitleBackgroundOpacity)
+      el.subtitleBackgroundOpacity.value = String(Number.isFinite(bg) ? Math.round(Math.max(0, Math.min(0.9, bg)) * 100) : 0)
+    }
+    if (el.subtitleOutline) {
+      const outline = Number(styleConfig.subtitleOutline)
+      el.subtitleOutline.value = String(Number.isFinite(outline) ? Math.max(0, Math.min(4, outline)) : 0)
+    }
+    if (el.subtitleMaxLines) {
+      const lines = Number(styleConfig.subtitleMaxLines)
+      el.subtitleMaxLines.value = String(Number.isFinite(lines) ? Math.max(1, Math.min(3, Math.round(lines))) : 2)
+    }
+    updateSubtitleStyleLabels()
     updateOverlayControlLabels()
     updateSubtitleLatencyUI()
     if (el.subtitleCacheBackend) {
@@ -3509,6 +3610,10 @@
       overlayEnabled: Boolean(el.subtitleDisplayMode && el.subtitleDisplayMode.value === 'overlay'),
       overlayFontSize: el.subtitleOverlayFontSize ? (Number(el.subtitleOverlayFontSize.value) || 24) : 24,
       overlayOpacity: el.subtitleOverlayOpacity ? (Number(el.subtitleOverlayOpacity.value) || 85) / 100 : 0.85,
+      inlineFontSize: el.subtitleInlineFontSize ? (Number(el.subtitleInlineFontSize.value) || 15) : 15,
+      subtitleBackgroundOpacity: el.subtitleBackgroundOpacity ? (Number(el.subtitleBackgroundOpacity.value) || 0) / 100 : 0,
+      subtitleOutline: el.subtitleOutline ? (Number(el.subtitleOutline.value) || 0) : 0,
+      subtitleMaxLines: el.subtitleMaxLines ? (Number(el.subtitleMaxLines.value) || 2) : 2,
       cacheBackend: el.subtitleCacheBackend ? el.subtitleCacheBackend.value : 'sqlite',
       redisUrl: el.subtitleRedisUrl ? el.subtitleRedisUrl.value.trim() : ''
     }
@@ -4484,6 +4589,18 @@
     if (el.subtitleCopyAsrDiagBtn) el.subtitleCopyAsrDiagBtn.addEventListener('click', () => { copyAsrDiagnostics() })
     if (el.subtitleOverlayFontSize) el.subtitleOverlayFontSize.addEventListener('input', updateOverlayControlLabels)
     if (el.subtitleOverlayOpacity) el.subtitleOverlayOpacity.addEventListener('input', updateOverlayControlLabels)
+    const subtitleStyleInputs = [el.subtitleInlineFontSize, el.subtitleBackgroundOpacity, el.subtitleOutline, el.subtitleMaxLines]
+    for (const input of subtitleStyleInputs) {
+      if (!input) continue
+      const onSubtitleStyleInput = () => {
+        updateSubtitleStyleLabels()
+        updateSubtitleStylePreview()
+      }
+      input.addEventListener('input', onSubtitleStyleInput)
+      input.addEventListener('change', onSubtitleStyleInput)
+    }
+    if (el.subtitleStyleResetBtn) el.subtitleStyleResetBtn.addEventListener('click', resetSubtitleStyleForm)
+    if (el.subtitleShowOriginal) el.subtitleShowOriginal.addEventListener('change', updateSubtitleStylePreview)
     if (el.subtitleExportBtn) el.subtitleExportBtn.addEventListener('click', exportSubtitleHistory)
     if (el.subtitleCacheClearBtn) el.subtitleCacheClearBtn.addEventListener('click', clearSubtitleCache)
     if (el.subtitleTtsEnabled) el.subtitleTtsEnabled.addEventListener('change', updateTtsFields)
