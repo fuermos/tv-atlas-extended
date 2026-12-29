@@ -1,8 +1,25 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2026-12-28（1.11.0 已发布 GitHub Release；包含 1.10.0 外置 ASR 诊断、台标代理缓存治理、多线路回退、Regional 与 CI 打包校验，以及 1.11.0 字幕样式设置与实时预览）
+最后更新：2026-12-29（1.12.0 已发布 GitHub Release；完成渲染器拆分、Windows 内置 ASR 自检与脱敏诊断、SSRF/重定向安全加固与回归测试，并清理远端旧镜像与历史构建产物）
 
-### 当前版本：1.11.0（已发布 GitHub Release）
+### 当前版本：1.12.0（已发布 GitHub Release）
+- 背景：按 2026-12-29「TV Atlas 每日上游与同类项目巡检」P1 建议实施——拆分 `renderer/app.js`、为 Windows 内置 ASR 增加自检与脱敏诊断包、补齐安全回归测试；同步清理 50 主机旧构建镜像与历史产物；保留全部 1.7.x–1.11.0 功能。
+- 本轮变更（源码见 `docs/wiki/releases/v1.12.0.md`）：
+  - **渲染器拆分**：新增 `renderer/subtitle-diagnostics.js`（UMD `TVSubtitleDiagnostics`：外部/内置结果脱敏、摘要格式化、ASR 诊断、字幕/TTS 缓存统计）、`renderer/custom-source.js`（UMD `TVCustomSource`：`createCustomSourceController(ctx)` 迁出自定义 M3U/XMLTV EPG/流拨测）、`renderer/view-helpers.js`（UMD `TVViewHelpers`：`radioGlowColor`、`playerStatusText`、`countryDisplayParts`、`describeMediaError`、`CONTROL_SECTIONS`、`buildHelpHtml`）；`renderer/index.html` 在 `subtitle-style.js` 后、`tts-player.js`/`app.js` 前加载；`app.js` 从 5,159 行/223,877B 降至 4,473 行/199,249B。
+  - **内置 ASR 自检**：`subtitle.js` 新增常量与 `makeBuiltinSelfTestTone`/`inspectModelFileList`/`classifyBuiltinProbeError`；`createSubtitleEngine` 支持 `platform`/`probeBuiltinWorker`/`probeSmartTurn`/`builtinModelFiles` 注入与 `builtinSelfTestInFlight`；新增 `builtinModelFilesReport()`、`runIsolatedBuiltinProbe(kind,pcm,timeoutMs)`（独立 fork worker 捕 stderr）、`normalizeBuiltinProbe`、`formatBuiltinSummary`、`runSmartTurnProbe`、`runBuiltinSelfTest`、`testBuiltinAsr`。非 Windows 返回 `unsupported`；Windows 检查 SenseVoice（模型文件+独立 worker）、Whisper（独立 worker）、Smart Turn（当前进程 load/predict），模型缺失返回 `model_missing`。
+  - **IPC 与 UI**：`main.js` 新增 `ipcMain.handle('subtitle:test-builtin-asr')`，`preload.js` 暴露 `subtitleTestBuiltinAsr`；`renderer/index.html` 新增共享工具行 `#subtitleAsrToolsRow`、`#subtitleBuiltinAsrTestBtn`（「内置 ASR 自检」）、`#subtitleCopyAsrDiagBtn`（「复制 ASR 诊断」）、`#subtitleBuiltinAsrHint`、`#subtitleBuiltinAsrResult`、`#subtitleAsrDiagStatus`；`app.js` 新增按钮绑定、`lastBuiltinAsrTestResult`、`testBuiltinAsrSettings`、`collectAsrDiagnostics`、`copyAsrDiagnostics` 与调试 API `lastBuiltinAsrTest/testBuiltinAsr/asrDiagnostics/collectAsrDiagnostics/copyAsrDiagnostics`。
+  - **安全加固与测试**：`network-guard.js` 新增共享 `parseIPv4/isPublicIPv4/parseIPv6/isPublicIPv6/isPublicIp` 并导出 `isPublicIp/isPublicIPv4/isPublicIPv6`；IPv6 仅允许 `2000::/3` 公网单播，封禁 IPv4-mapped/translated、IPv4-compatible、6to4、NAT64、Teredo/`2001::/23`、文档、ULA/link-local/site-local/multicast；`stream-probe.js` 改共享判定并在 URL 校验前归一化尾点主机名、拒绝 `localhost.`/`.local.`/`.internal.`/`.home.arpa.`；`artwork-proxy.js` 改用共享 `isPublicIp` 并新增仅测试用 `requestImpl` 注入；新增 `tests/v1120-security.test.js` 8 条、`tests/v1120-features.test.js` 7 条；`tools/electron-smoke.js`、`tools/verify-package.js`、`package.json` `lint:syntax` 与版本 1.12.0 同步更新。
+- 产物：`release-1.12.0/` 四平台发布包（旧 `release-1.2.0`–`release-1.11.0` 全部保留，不覆盖）：
+  - `TV-Atlas-1.12.0-win-x64.exe` 427,748,938 bytes，SHA-256 `7C2DCEB7A6478532E8D49F5D343E1D2CEC52493CE8F0CE7EBFA071F96A5364E8`
+  - `TV-Atlas-1.12.0-linux-x64.AppImage` 145,404,655 bytes，SHA-256 `68DA915C1BB0215BE2AFA6C92CA6A1AAC03555065FC6287A820E654501605947`
+  - `TV-Atlas-1.12.0-mac-x64.zip` 139,934,056 bytes，SHA-256 `7FBF130E018EF30EAC0E27CCB14FD265DCA09589E4CEB472109B079A780FC46A`
+  - `TV-Atlas-1.12.0-mac-arm64.zip` 135,783,220 bytes，SHA-256 `60163078D32323633D95C2131DB7B42BAEC155E1D269338CEE13CC31CE9F0509`
+- 验证：`npm run lint:syntax` 通过；Windows Node 22 `npm test` **151 pass / 0 fail / 0 skipped**；`npm audit --omit=dev --registry=https://registry.npmjs.org` **0 vulnerabilities**；源码与打包版（`dist\win-unpacked\TV Atlas.exe`）`tools/electron-smoke.js` 均 `ok:true`、`exceptions:[]`（三个新模块加载为 object、API 为 function、内置自检/自定义源按钮为 true）；`tools/verify-package.js` `ok:true`（version 1.12.0、692 files、2,260,916 bytes、无模型）；真实模型内置 ASR 自检 `ok:true, passed:3, total:3, ms:6197`（SenseVoice 2255ms/解码 65ms、Whisper 3769ms/解码 1913ms、Smart Turn 167ms/概率 0.0715）；UI 探针 `probe-1.12.0-ui.js` `ok:true`、`exceptions:[]`（点击自检后 3/3 通过 4951ms、诊断 `builtinOk:true`/`leaksPath:false`/`leaksAbsolute:false`、复制状态成功、自定义源弹窗正常、`window.__tvAtlas.diagnostics` 为 function）；截图 `verify-1.12.0-subtitle-asr-tools.png` 目视正常；Linux Docker `node:22-slim`（`/tmp/tv120-build/proj-1.12.0`，`npm ci --ignore-scripts`）`npm test` **150 pass / 0 fail / 1 skipped**（共 151 条），AppImage 与 macOS x64/arm64 zip 构建成功；三份 `app.asar` 均 821 files、版本 1.12.0、`plistVersion=1.12.0`、必需模块检查全 true、`hasSmokeProbe:false`、`modelEntries:0`；macOS zip `unzip -tq` 无错误；四平台本地下载 SHA-256 与远端一致。
+- 远端清理：已按清单删除 50 主机 Docker 旧镜像 `node:20-slim`（ID `9da6b4e352d0`，约 200MB，无容器使用）与 `/tmp/tv120-build/` 下 `proj-1.8.0`–`proj-1.11.0`（约 7.3GB）及对应旧源码包/脚本/日志/asar 校验文件；保留 `node:22-slim`、`proj-1.12.0`、v1.12.0 源码包/脚本/日志/校验 JSON 及其他项目全部镜像；未执行全局 prune；根分区已用 31G→24G（可用 29G→36G）。
+- 发布：源码提交 `7dd7226b153ad68d62af717c5b3fd7fc5ed9e6af` 已推送 `main`；GitHub Release `v1.12.0` 已发布（元数据见发布结果记录）；CI 状态见发布说明。
+- 未做/限制/TODO：Linux/macOS 按需字幕模型下载/删除与真机采集验收；外置 ASR 真实局域网服务验收；TTS 流式首包/延迟基准；2×2 多画面；Windows/macOS 签名/公证；Linux/macOS 体积（sharp libvips）裁剪；`renderer/app.js` 继续拆分；旧版本与本地产物全部保留。
+
+### 上一发布版本：1.11.0（已发布 GitHub Release）
 - 背景：延续 v1.10.0 后按 TODO「字幕显示模式/样式实时预览」完成体验迭代，并完成四平台构建、验证与正式发布；保留全部 1.7.x–1.10.0 功能。
 - 本轮变更（源码见 `docs/wiki/releases/v1.11.0.md`）：
   - **字幕样式配置**：`subtitle.js` `DEFAULT_SUBTITLE_CONFIG` 新增 `inlineFontSize:15`、`subtitleBackgroundOpacity:0`、`subtitleOutline:0`、`subtitleMaxLines:2`；`sanitizeSubtitleConfig` 清洗（字号 12–32 取整、背景不透明度 0–0.9 两位小数、描边 0–4 半步进、行数 1–3 取整）并支持旧配置 fallback。
