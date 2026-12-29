@@ -478,4 +478,4 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
   - `TV-Atlas-1.12.0-linux-x64.AppImage` 145,404,655 bytes `68DA915C1BB0215BE2AFA6C92CA6A1AAC03555065FC6287A820E654501605947`
   - `TV-Atlas-1.12.0-mac-x64.zip` 139,934,056 bytes `7FBF130E018EF30EAC0E27CCB14FD265DCA09589E4CEB472109B079A780FC46A`
   - `TV-Atlas-1.12.0-mac-arm64.zip` 135,783,220 bytes `60163078D32323633D95C2131DB7B42BAEC155E1D269338CEE13CC31CE9F0509`
-- 发布：源码提交 `7dd7226b153ad68d62af717c5b3fd7fc5ed9e6af` 已推送 `main`；GitHub Release `v1.12.0` 已发布（元数据见发布结果记录）。
+- 发布：源码提交 `7dd7226b153ad68d62af717c5b3fd7fc5ed9e6af` 已推送 `main`；GitHub Release `v1.12.0` 已发布（release id `501771017`，发布时间 `2026-12-29T02:36:26Z`）；四平台资产均 `state=uploaded` 且 API digest 与本地 SHA-256 一致：Windows asset id `962312018`、Linux `962308872`、macOS x64 `962305520`、macOS arm64 `962301841`；发布页 <https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.12.0>；GitHub Actions CI run `52434123889`（head `7dd7226`）5/5 jobs success；旧 Release 与旧产物全部保留。
