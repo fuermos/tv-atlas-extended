@@ -12,6 +12,12 @@
   const LT = window.TVLibraryTools
   const SH = window.TVSourceHealth
   const US = window.TVUrlSafety
+  const VH = window.TVViewHelpers
+  const SD = window.TVSubtitleDiagnostics
+  const describeMediaError = VH.describeMediaError
+  const radioGlowColor = VH.radioGlowColor
+  const formatTtsCacheStats = SD.formatTtsCacheStats
+  const formatSubtitleCacheStats = SD.formatSubtitleCacheStats
   const {
     THEME_PRESETS, THEME_VARS, artworkSrc, stationSources, escapeHtml,
     parseHexColor, toHexColor, mixHexColor, shadeHexColor, hexToRgba, colorLuminance,
@@ -120,6 +126,8 @@
     subtitleCacheState: $('subtitleCacheState'), subtitleCacheClearBtn: $('subtitleCacheClearBtn'),
     subtitleTestResult: $('subtitleTestResult'), subtitleTestBtn: $('subtitleTestBtn'),
     subtitleAsrTestResult: $('subtitleAsrTestResult'), subtitleTestAsrBtn: $('subtitleTestAsrBtn'),
+    subtitleBuiltinAsrTestBtn: $('subtitleBuiltinAsrTestBtn'), subtitleBuiltinAsrResult: $('subtitleBuiltinAsrResult'),
+    subtitleBuiltinAsrHint: $('subtitleBuiltinAsrHint'),
     subtitleCopyAsrDiagBtn: $('subtitleCopyAsrDiagBtn'), subtitleAsrDiagStatus: $('subtitleAsrDiagStatus'),
     subtitleCancelBtn: $('subtitleCancelBtn'), subtitleSaveBtn: $('subtitleSaveBtn'),
     videoPlayer: $('videoPlayer'), youtubeFrame: $('youtubeFrame'),
@@ -487,358 +495,17 @@
   }
 
   // -------------------------------------------------- custom M3U / EPG / probe
-  function setCustomStatus(node, text, error) {
-    if (!node) return
-    node.textContent = text
-    node.classList.toggle('error', Boolean(error))
-  }
-
-  function updateCustomSourceSummary() {
-    if (el.customM3uStatus && !el.customM3uStatus.dataset.busy) {
-      const count = S.customStations.length
-      setCustomStatus(el.customM3uStatus, count
-        ? `已保存 ${count} 个自定义频道`
-        : '尚未导入自定义 M3U', false)
-    }
-    if (el.customEpgStatus && !el.customEpgStatus.dataset.busy) {
-      const stamp = S.epgLoadedAt ? new Date(S.epgLoadedAt).toLocaleString() : ''
-      const attempt = S.epgLastAttemptAt ? new Date(S.epgLastAttemptAt).toLocaleString() : ''
-      const safeEpgUrl = US.redactUrl(S.epgUrl)
-      const safeEpgError = US.redactText(S.epgError || '')
-      if (S.epgState === 'loading') {
-        setCustomStatus(el.customEpgStatus, '正在刷新 XMLTV EPG 节目单…' + (safeEpgUrl ? ' · ' + safeEpgUrl : ''), false)
-      } else if (S.epgState === 'error') {
-        setCustomStatus(el.customEpgStatus, `EPG 加载失败：${safeEpgError || '网络错误'}` +
-          (attempt ? ` · 尝试于 ${attempt}` : '') +
-          (stamp ? ` · 上次成功 ${stamp}` : '') +
-          (safeEpgUrl ? ' · ' + safeEpgUrl : ''), true)
-      } else if (S.epgState === 'empty') {
-        setCustomStatus(el.customEpgStatus, `EPG 已下载但当前时间窗内没有可用节目` +
-          (attempt ? ` · 尝试于 ${attempt}` : '') + (safeEpgUrl ? ' · ' + safeEpgUrl : ''), true)
-      } else if (S.epg && S.epg.programmes && S.epg.programmes.length) {
-        const channelCount = S.epgChannels || (S.epg.channels ? S.epg.channels.length : 0)
-        setCustomStatus(el.customEpgStatus, `已加载 ${channelCount ? channelCount + ' 个频道 / ' : ''}${S.epg.programmes.length} 条节目` +
-          (stamp ? ' · 更新于 ' + stamp : '') + (safeEpgUrl ? ' · ' + safeEpgUrl : ''), false)
-      } else if (S.epgUrl) {
-        setCustomStatus(el.customEpgStatus, '已保存 EPG 地址，尚未加载节目' + (stamp ? ' · ' + stamp : '') + ' · ' + safeEpgUrl, false)
-      } else {
-        setCustomStatus(el.customEpgStatus, '尚未加载 EPG', false)
-      }
-    }
-    if (el.customHealthStatus) {
-      const now = Date.now()
-      const total = Object.keys(S.sourceHealth || {}).length
-      const cooling = SH.countCooling(S.sourceHealth, null, now)
-      const regional = SH.countRegional(S.sourceHealth)
-      const regionalNote = regional > 0 ? `，${regional} 个地区受限` : ''
-      setCustomStatus(el.customHealthStatus, cooling > 0
-        ? `源健康度：${cooling} 个源冷却中${regionalNote}（共记录 ${total} 条）· 失败的源会按 30 分钟 → 24 小时 → 7 天阶梯冷却`
-        : `源健康度：正常${total ? '（共记录 ' + total + ' 条，暂无冷却' + regionalNote + '）' : '（暂无失败记录）'}`, regional > 0)
-    }
-  }
-
-  async function collectDiagnostics() {
-    let version = ''
-    try { version = await TA.appVersion() } catch (error) { version = '' }
-    const health = S.sourceHealth || {}
-    return {
-      generatedAt: new Date().toISOString(),
-      version,
-      platform: (TA && TA.platform) || '',
-      epg: {
-        state: S.epgState || 'idle',
-        url: US.redactUrl(S.epgUrl || ''),
-        error: US.redactText(S.epgError || ''),
-        channels: S.epgChannels || 0,
-        programmes: S.epg && Array.isArray(S.epg.programmes) ? S.epg.programmes.length : 0,
-        loadedAt: S.epgLoadedAt || 0,
-        lastAttemptAt: S.epgLastAttemptAt || 0
-      },
-      customStations: {
-        count: S.customStations.length,
-        sample: S.customStations.slice(0, 5).map(station => ({
-          name: station.name || '',
-          kind: station.kind || 'tv',
-          url: US.redactUrl(station.url || ''),
-          favicon: US.redactUrl(station.favicon || ''),
-          mirrorCount: Math.max(0, stationSources(station).length - 1)
-        }))
-      },
-      sourceHealth: {
-        total: Object.keys(health).length,
-        cooling: SH.countCooling(health, null, Date.now()),
-        regional: SH.countRegional(health)
-      }
-    }
-  }
-
-  async function copyCustomDiagnostics() {
-    try {
-      const diagnostics = await collectDiagnostics()
-      await TA.clipboardWrite(JSON.stringify(diagnostics, null, 2))
-      setCustomStatus(el.customDiagStatus, '已复制脱敏诊断信息（URL 凭据与查询参数已隐藏）', false)
-      return diagnostics
-    } catch (error) {
-      setCustomStatus(el.customDiagStatus, '复制诊断信息失败：' + US.redactText(String((error && error.message) || error)), true)
-      return null
-    }
-  }
-
-  function openCustomSourceModal() {
-    if (!el.customSourceModal) return
-    el.customSourceModal.hidden = false
-    if (el.customM3uUrl) el.customM3uUrl.value = ''
-    if (el.customEpgUrl) el.customEpgUrl.value = S.epgUrl || ''
-    const current = S.playingStation || S.selectedStation
-    if (el.customProbeUrl) el.customProbeUrl.value = current && current.url ? current.url : ''
-    updateCustomSourceSummary()
-  }
-
-  function closeCustomSourceModal() {
-    if (el.customSourceModal) el.customSourceModal.hidden = true
-  }
-
-  function mergeCustomIntoWorld(stations) {
-    const customIds = new Set(stations.map(station => station.uuid))
-    const base = S.worldStations.filter(station => station && !customIds.has(station.uuid) && station.custom !== true && !String(station.uuid).startsWith('m3u-'))
-    S.worldStations = stations.concat(base)
-    if (S.mode !== 'favorites' && S.mode !== 'recent') {
-      S.mode = 'world'
-      S.results = S.worldStations
-      el.stationList.scrollTop = 0
-      updateTabs()
-      renderList()
-      refreshGlobeStations()
-      updateListOverlay()
-      updateEpgLine()
-    }
-  }
-
-  async function saveCustomStations(nextList, statusText) {
-    S.customStations = Array.isArray(nextList) ? nextList.slice(0, LT.MAX_STATIONS) : []
-    mergeCustomIntoWorld(S.customStations.filter(station => (station.kind || 'tv') === (isRadioMode() ? 'radio' : 'tv')))
-    if (statusText) setCustomStatus(el.customM3uStatus, statusText, false)
-    updateCustomSourceSummary()
-    try { await TA.stateSet({ customStations: S.customStations }) } catch (error) { /* ignore */ }
-  }
-
-  async function importCustomM3uText(text, sourceLabel) {
-    const stations = LT.parseM3u(text, { kind: isRadioMode() ? 'radio' : 'tv' })
-    if (!stations.length) {
-      setCustomStatus(el.customM3uStatus, '未解析到有效频道：请确认是标准 M3U（#EXTINF + http/https 地址）', true)
-      return false
-    }
-    const kind = isRadioMode() ? 'radio' : 'tv'
-    const others = S.customStations.filter(station => (station.kind || 'tv') !== kind)
-    const nextList = stations.concat(others).slice(0, LT.MAX_STATIONS)
-    await saveCustomStations(nextList)
-    const safeLabel = sourceLabel ? US.redactText(String(sourceLabel)) : ''
-    setCustomStatus(el.customM3uStatus, `已导入 ${stations.length} 个${kind === 'radio' ? '电台' : '电视频道'}` + (safeLabel ? ' · ' + safeLabel : ''), false)
-    return true
-  }
-
-  async function loadM3uFromUrl() {
-    const url = el.customM3uUrl ? el.customM3uUrl.value.trim() : ''
-    if (!/^https?:\/\//i.test(url)) {
-      setCustomStatus(el.customM3uStatus, '请输入 http/https 开头的 M3U 地址', true)
-      return
-    }
-    el.customM3uStatus.dataset.busy = '1'
-    setCustomStatus(el.customM3uStatus, '正在拉取 M3U…', false)
-    try {
-      const result = await TA.epgFetch(url)
-      if (!result || !result.ok) {
-        setCustomStatus(el.customM3uStatus, '拉取失败：' + US.redactText((result && result.error) || '网络错误'), true)
-        return
-      }
-      if (el.customM3uText) el.customM3uText.value = result.text
-      await importCustomM3uText(result.text, US.redactUrl(result.finalUrl || url))
-    } catch (error) {
-      setCustomStatus(el.customM3uStatus, '拉取失败：' + US.redactText(String((error && error.message) || error)), true)
-    } finally {
-      delete el.customM3uStatus.dataset.busy
-      updateCustomSourceSummary()
-    }
-  }
-
-  async function clearCustomStations() {
-    if (!S.customStations.length) {
-      setCustomStatus(el.customM3uStatus, '当前没有已保存的自定义频道', false)
-      return
-    }
-    const names = S.customStations.slice(0, 8).map(station => station.name).join('、')
-    if (!window.confirm(`确认清除 ${S.customStations.length} 个自定义频道？\n${names}${S.customStations.length > 8 ? ' 等' : ''}\n（仅移除应用内自定义列表，不影响收藏与历史）`)) return
-    await saveCustomStations([], '已清除自定义频道')
-    updateCustomSourceSummary()
-  }
-
-  let epgRefreshInFlight = false
-
-  async function refreshEpgFromCache() {
-    try {
-      const cached = await TA.cacheRead('epg')
-      if (cached && Array.isArray(cached.data) && cached.data.length) {
-        S.epg = LT.rebuildEpgState(cached.data)
-        S.epgLoadedAt = Number(cached.mtimeMs) || Date.now()
-        S.epgState = 'ok'
-        S.epgError = ''
-      }
-    } catch (error) { /* ignore */ }
-    updateEpgLine()
-    updateCustomSourceSummary()
-  }
-
-  async function loadEpgFromUrl(url, options) {
-    const opts = options || {}
-    const target = String(url || '').trim()
-    if (!/^https?:\/\//i.test(target)) {
-      if (!opts.silent) setCustomStatus(el.customEpgStatus, '请输入 http/https 开头的 XMLTV 地址', true)
-      return false
-    }
-    if (epgRefreshInFlight) {
-      if (!opts.silent) setCustomStatus(el.customEpgStatus, 'EPG 正在刷新中，请稍候…', false)
-      return false
-    }
-    epgRefreshInFlight = true
-    S.epgState = 'loading'
-    S.epgError = ''
-    S.epgLastAttemptAt = Date.now()
-    if (el.customEpgStatus) el.customEpgStatus.dataset.busy = '1'
-    if (!opts.silent) setCustomStatus(el.customEpgStatus, '正在拉取 XMLTV 节目单…', false)
-    else updateCustomSourceSummary()
-    try {
-      const result = await TA.epgFetch(target)
-      if (!result || !result.ok) {
-        const reason = US.redactText((result && result.error) || '网络错误')
-        S.epgState = 'error'
-        S.epgError = String(reason)
-        if (!opts.silent) setCustomStatus(el.customEpgStatus, 'EPG 加载失败：' + reason, true)
-        return false
-      }
-      const parsed = LT.parseXmltv(result.text)
-      if (parsed.rejected) {
-        S.epgState = 'error'
-        S.epgError = 'XMLTV 包含不安全的 DOCTYPE / ENTITY 声明，已拒绝解析'
-        if (!opts.silent) setCustomStatus(el.customEpgStatus, 'EPG 加载失败：' + S.epgError, true)
-        return false
-      }
-      if (!parsed.programmes.length) {
-        S.epgState = 'empty'
-        S.epgError = '当前时间窗内没有可用节目单'
-        if (!opts.silent) setCustomStatus(el.customEpgStatus, 'EPG 已下载，但当前时间窗内没有可用节目单', true)
-        return false
-      }
-      S.epg = parsed
-      S.epgLoadedAt = Date.now()
-      S.epgUrl = target
-      S.epgState = 'ok'
-      S.epgError = ''
-      S.epgChannels = parsed.channels.length
-      try { await TA.cacheWrite('epg', parsed.programmes) } catch (error) { /* ignore */ }
-      try { await TA.stateSet({ epgUrl: target }) } catch (error) { /* ignore */ }
-      setCustomStatus(el.customEpgStatus, `已加载 EPG：${parsed.channels.length} 个频道 / ${parsed.programmes.length} 条节目 · ${US.redactUrl(result.finalUrl || target)}`, false)
-      updateEpgLine()
-      return true
-    } catch (error) {
-      const reason = US.redactText(String((error && error.message) || error))
-      S.epgState = 'error'
-      S.epgError = reason
-      if (!opts.silent) setCustomStatus(el.customEpgStatus, 'EPG 加载失败：' + reason, true)
-      return false
-    } finally {
-      epgRefreshInFlight = false
-      if (el.customEpgStatus) delete el.customEpgStatus.dataset.busy
-      updateCustomSourceSummary()
-    }
-  }
-
-  function maybeAutoRefreshEpg() {
-    if (!S.epgUrl || epgRefreshInFlight || S.epgState === 'loading') return
-    const age = Date.now() - (Number(S.epgLoadedAt) || 0)
-    if (age >= 60 * 60 * 1000) loadEpgFromUrl(S.epgUrl, { silent: true })
-  }
-
-  async function refreshSavedEpg() {
-    const target = String((el.customEpgUrl && el.customEpgUrl.value.trim()) || S.epgUrl || '').trim()
-    if (!/^https?:\/\//i.test(target)) {
-      setCustomStatus(el.customEpgStatus, '请先填写并加载一个 XMLTV EPG 地址', true)
-      return
-    }
-    const ok = await loadEpgFromUrl(target, { silent: false })
-    if (ok && el.customEpgUrl) el.customEpgUrl.value = target
-  }
-
-  function resolveStationEpgId(station) {
-    if (!station) return ''
-    if (station.tvgId) return station.tvgId
-    const names = (S.epg && S.epg.channelNames) || {}
-    const wanted = String(station.name || '').trim().toLowerCase()
-    if (!wanted) return ''
-    if (station.uuid && names[station.uuid]) return station.uuid
-    for (const id of Object.keys(names)) {
-      if (String(names[id] || '').trim().toLowerCase() === wanted) return id
-    }
-    return ''
-  }
-
-  function updateEpgLine() {
-    if (!el.epgLine) return
-    const station = S.playingStation || S.selectedStation
-    const epg = S.epg
-    if (!station || !epg || !epg.programmes || !epg.programmes.length) {
-      el.epgLine.hidden = true
-      el.epgLine.textContent = ''
-      return
-    }
-    const channelId = resolveStationEpgId(station)
-    if (!channelId) {
-      el.epgLine.hidden = true
-      el.epgLine.textContent = ''
-      return
-    }
-    const { current, next } = LT.lookupCurrentNext(epg, channelId, Date.now())
-    if (!current && !next) {
-      el.epgLine.hidden = true
-      el.epgLine.textContent = ''
-      return
-    }
-    const parts = []
-    if (current) parts.push(`当前 ${LT.formatProgrammeTime(current.startMs)}–${LT.formatProgrammeTime(current.endMs)} ${current.title}`)
-    if (next) parts.push(`下一 ${LT.formatProgrammeTime(next.startMs)} ${next.title}`)
-    el.epgLine.hidden = false
-    el.epgLine.textContent = 'EPG · ' + parts.join(' · ')
-    el.epgLine.title = [current && current.desc, next && next.desc].filter(Boolean).join('\n')
-  }
-
-  async function probeCustomUrl(url) {
-    const target = String(url || '').trim()
-    if (!/^https?:\/\//i.test(target)) {
-      setCustomStatus(el.customProbeResult, '请输入 http/https 开头的流地址', true)
-      return
-    }
-    if (el.customProbeBtn) el.customProbeBtn.disabled = true
-    setCustomStatus(el.customProbeResult, '正在拨测（最多 8 秒）…', false)
-    try {
-      const result = await TA.radioProbe(target)
-      if (result && result.ok) {
-        const meta = [
-          `HTTP ${result.status}`,
-          result.contentType || '',
-          `耗时 ${result.elapsedMs}ms`,
-          result.redirects ? `重定向 ${result.redirects} 次` : '',
-          result.icyName ? `台名 ${result.icyName}` : ''
-        ].filter(Boolean).join(' · ')
-        setCustomStatus(el.customProbeResult, `可访问：${US.redactText(meta)}` + (result.finalUrl && result.finalUrl !== target ? ` · 最终地址 ${US.redactUrl(result.finalUrl)}` : ''), false)
-      } else {
-        const region = result && result.regionRestricted ? `可能受地区限制（Regional · HTTP ${result.status}）：` : ''
-        setCustomStatus(el.customProbeResult, '不可访问：' + US.redactText(region + ((result && result.error) || '未知错误')), true)
-      }
-    } catch (error) {
-      setCustomStatus(el.customProbeResult, '拨测失败：' + US.redactText(String((error && error.message) || error)), true)
-    } finally {
-      if (el.customProbeBtn) el.customProbeBtn.disabled = false
-    }
-  }
+  const customSource = window.TVCustomSource.createCustomSourceController({
+    el, S, TA, LT, SH, US,
+    isRadioMode, stationSources,
+    updateTabs, renderList, refreshGlobeStations, updateListOverlay
+  })
+  const {
+    setCustomStatus, updateCustomSourceSummary, collectDiagnostics, copyCustomDiagnostics,
+    openCustomSourceModal, closeCustomSourceModal, importCustomM3uText, loadM3uFromUrl,
+    clearCustomStations, refreshEpgFromCache, loadEpgFromUrl, maybeAutoRefreshEpg,
+    refreshSavedEpg, resolveStationEpgId, updateEpgLine, probeCustomUrl
+  } = customSource
 
   function setTheme(dark) {
     S.systemDark = Boolean(dark)
@@ -1798,16 +1465,6 @@
     }, 25000)
   }
 
-  function describeMediaError(error, radioStation) {
-    const code = error && typeof error.code === 'number' ? error.code : 0
-    let reason = ''
-    if (code === 1) reason = '播放已中止'
-    else if (code === 2) reason = '网络错误，流地址不可用或连接中断'
-    else if (code === 3) reason = '音频解码失败，编码格式不受支持'
-    else if (code === 4) reason = radioStation ? '电台播放列表为空，或流格式不受支持' : '频道流格式不受支持'
-    if (!reason) reason = radioStation ? '无法播放该电台' : '无法播放该频道'
-    return reason
-  }
 
   function handleStreamError(token, message, meta) {
     if (token !== undefined && token !== playToken) return
@@ -2012,6 +1669,7 @@
   let subtitleStartSeq = 0
   let subtitleError = ''
   let lastAsrTestResult = null
+  let lastBuiltinAsrTestResult = null
   let subtitleStream = null
   let subtitleAudioCtx = null
   let subtitleProcessor = null
@@ -3071,23 +2729,6 @@
     }
   }
 
-  function formatTtsCacheStats(stats) {
-    if (!stats || typeof stats !== 'object') return '语音缓存状态不可用'
-    const entries = Number(stats.entries || 0)
-    const mb = Math.max(0, Number(stats.bytes || 0)) / 1024 / 1024
-    const maxMb = Math.max(0, Number(stats.maxBytes || 0)) / 1024 / 1024
-    const hits = Number(stats.hits || 0)
-    const misses = Number(stats.misses || 0)
-    const total = hits + misses
-    const rate = total > 0 ? Math.round((Number(stats.hitRate || 0)) * 100) : 0
-    const parts = [
-      `缓存 ${entries} 句 · ${mb.toFixed(2)}${maxMb ? '/' + maxMb.toFixed(0) : ''} MB`,
-      `命中 ${hits}${total ? `（${rate}%）` : ''} · 未命中 ${misses}`
-    ]
-    if (stats.evictions) parts.push(`淘汰 ${stats.evictions}`)
-    return parts.join(' · ')
-  }
-
   async function refreshTtsCacheState(silent) {
     if (!el.subtitleTtsCacheState) return
     if (typeof TA.ttsStats !== 'function') {
@@ -3337,6 +2978,15 @@
     if (el.subtitleCrossPlatformFields) el.subtitleCrossPlatformFields.hidden = !nonWindows
     if (nonWindows) el.subtitleEngine.value = 'external'
     el.subtitleExternalAsrFields.hidden = el.subtitleEngine.value !== 'external'
+    if (el.subtitleBuiltinAsrTestBtn) {
+      el.subtitleBuiltinAsrTestBtn.hidden = nonWindows
+      el.subtitleBuiltinAsrTestBtn.disabled = nonWindows
+    }
+    if (el.subtitleBuiltinAsrHint) {
+      el.subtitleBuiltinAsrHint.textContent = nonWindows
+        ? '复制脱敏 ASR 诊断（不含 API Key 与查询参数）；Linux/macOS 请使用外置 ASR 连接测试。'
+        : 'Windows 下在独立进程检查 SenseVoice、Whisper 与 Smart Turn 的模型加载和一次短音频推理，不打断当前字幕；诊断只含脱敏信息。'
+    }
   }
 
   function fillSubtitleModal() {
@@ -3351,7 +3001,13 @@
       el.subtitleAsrTestResult.textContent = ''
       el.subtitleAsrTestResult.className = 'sub-test-result'
     }
+    if (el.subtitleBuiltinAsrResult) {
+      el.subtitleBuiltinAsrResult.hidden = true
+      el.subtitleBuiltinAsrResult.textContent = ''
+      el.subtitleBuiltinAsrResult.className = 'sub-test-result'
+    }
     lastAsrTestResult = null
+    lastBuiltinAsrTestResult = null
     if (el.subtitleAsrDiagStatus) {
       el.subtitleAsrDiagStatus.textContent = ''
       el.subtitleAsrDiagStatus.classList.remove('error')
@@ -3461,53 +3117,6 @@
     el.subtitleTestResult.className = 'sub-test-result'
     refreshSubtitleCacheState()
     updateSubtitleUI()
-  }
-
-  function formatSubtitleCacheStats(stats) {
-    if (!stats || typeof stats !== 'object') return '缓存状态不可用'
-    const names = { sqlite: 'SQLite 本地持久化', memory: '仅内存', redis: 'Redis 共享' }
-    const backend = stats.backend || 'sqlite'
-    const effective = stats.effective || backend
-    let label = names[backend] || backend
-    if (effective !== backend) label += `（当前回退：${names[effective] || effective}）`
-    const hits = stats.hits || {}
-    const parts = [`内存 ${stats.memoryEntries || 0} 条`]
-    if (stats.sqlite) {
-      const mb = Math.max(0, Number(stats.sqlite.fileBytes || 0)) / 1024 / 1024
-      parts.push(`磁盘 ${stats.sqlite.entries || 0} 条 · ${mb.toFixed(2)} MB`)
-      const cumulativeHits = Number(stats.sqlite.cumulativeHits || 0)
-      const hitRows = Number(stats.sqlite.hitRows || 0)
-      if (cumulativeHits > 0) parts.push(`磁盘累计命中 ${cumulativeHits} 次 / ${hitRows} 条`)
-    }
-    if (backend === 'redis') {
-      if (stats.redis && stats.redis.connected) parts.push('Redis 已连接')
-      else {
-        const detail = stats.redis && stats.redis.error ? '：' + String(stats.redis.error).slice(0, 80) : ''
-        parts.push('Redis 未连接（回退本地）' + detail)
-      }
-    }
-    const totalHits = Number(hits.memory || 0) + Number(hits.sqlite || 0) + Number(hits.redis || 0)
-    let hitText = `内存 ${hits.memory || 0} / 磁盘 ${hits.sqlite || 0}`
-    if (hits.redis) hitText += ` / Redis ${hits.redis}`
-    parts.push(`命中 ${totalHits}（${hitText}）· 未命中 ${stats.misses || 0}`)
-    const dict = stats.dictionary
-    if (dict && typeof dict === 'object') {
-      if (dict.enabled === false) {
-        parts.push('短语包已关闭')
-      } else {
-        const dictHits = dict.hits || {}
-        const dictTotal = Number(dictHits.exact || 0) + Number(dictHits.fuzzy || 0)
-        let dictText = `短语包 ${dict.phrases || 0} 条 · 命中 ${dictTotal}（精确 ${dictHits.exact || 0}`
-        if (dictHits.fuzzy) dictText += ` / 近似 ${dictHits.fuzzy}`
-        dictText += '）'
-        if (dict.glossary) dictText += ` · 术语 ${dict.glossary} 条`
-        parts.push(dictText)
-      }
-    }
-    if (stats.smartTurn && typeof stats.smartTurn === 'object') {
-      parts.push(stats.smartTurn.ready ? '语义断句 Smart Turn 已就绪' : '语义断句 文本规则')
-    }
-    return `${label} · ${parts.join(' · ')}`
   }
 
   async function refreshSubtitleCacheState(silent) {
@@ -3662,43 +3271,25 @@
   }
 
   function sanitizeAsrResultForDiag(result) {
-    if (!result || typeof result !== 'object') return null
-    return {
-      ok: result.ok === true,
-      ms: Number(result.ms) || 0,
-      endpoint: US.redactUrl(result.endpoint || ''),
-      model: String(result.model || '').slice(0, 160),
-      authConfigured: result.authConfigured === true,
-      timeoutMs: Number(result.timeoutMs) || 0,
-      httpStatus: Number(result.httpStatus) || 0,
-      contentType: String(result.contentType || '').slice(0, 120),
-      responseBytes: Number(result.responseBytes) || 0,
-      requestBytes: Number(result.requestBytes) || 0,
-      text: US.redactText(String(result.text || '')).slice(0, 200),
-      language: String(result.language || '').slice(0, 32),
-      emptyTranscript: result.emptyTranscript === true,
-      errorKind: String(result.errorKind || '').slice(0, 40),
-      hint: US.redactText(String(result.hint || '')).slice(0, 200),
-      error: US.redactText(String(result.error || '')).slice(0, 300)
-    }
+    return SD.sanitizeExternalAsrResult(result, { redactUrl: US.redactUrl, redactText: US.redactText })
   }
 
   async function collectAsrDiagnostics() {
     let version = ''
+    let status = {}
     try { version = await TA.appVersion() } catch (error) { version = '' }
-    return {
-      generatedAt: new Date().toISOString(),
+    if (typeof TA.subtitleState === 'function') {
+      try { status = await TA.subtitleState() } catch (error) { status = {} }
+    }
+    return SD.buildAsrDiagnostics({
       version,
       platform: (TA && TA.platform) || '',
-      engine: subtitleConfig.engine || 'auto',
-      sourceLanguage: subtitleConfig.sourceLanguage || 'auto',
-      endpoint: US.redactUrl(subtitleConfig.externalAsrUrl || ''),
-      model: subtitleConfig.externalAsrModel || 'Qwen3-ASR-0.6B',
-      apiKeyConfigured: Boolean(subtitleConfig.externalAsrApiKey),
-      crossPlatformCapture: subtitleConfig.crossPlatformCapture === true,
-      timeoutMs: 12000,
-      lastTest: lastAsrTestResult
-    }
+      config: subtitleConfig,
+      status,
+      lastExternalTest: lastAsrTestResult,
+      lastBuiltinTest: lastBuiltinAsrTestResult,
+      deps: { redactUrl: US.redactUrl, redactText: US.redactText }
+    })
   }
 
   async function copyAsrDiagnostics() {
@@ -3716,6 +3307,58 @@
         el.subtitleAsrDiagStatus.textContent = '复制 ASR 诊断失败：' + US.redactText(String((error && error.message) || error))
       }
       return null
+    }
+  }
+
+  async function testBuiltinAsrSettings() {
+    if (!canUseSubtitles()) return
+    const button = el.subtitleBuiltinAsrTestBtn
+    const resultNode = el.subtitleBuiltinAsrResult
+    if (!button || !resultNode) return
+    if (TA.platform && TA.platform !== 'win32') {
+      resultNode.hidden = false
+      resultNode.className = 'sub-test-result error'
+      resultNode.textContent = '内置 ASR 自检仅支持 Windows 本地识别模型'
+      return
+    }
+    const originalLabel = button.textContent
+    button.disabled = true
+    button.textContent = '自检中…'
+    lastBuiltinAsrTestResult = null
+    if (el.subtitleAsrDiagStatus) {
+      el.subtitleAsrDiagStatus.textContent = ''
+      el.subtitleAsrDiagStatus.classList.remove('error')
+    }
+    resultNode.hidden = false
+    resultNode.className = 'sub-test-result'
+    resultNode.textContent = '正在独立进程依次检查 SenseVoice、Whisper 与 Smart Turn…'
+    try {
+      if (typeof TA.subtitleTestBuiltinAsr !== 'function') {
+        throw new Error('当前版本不支持内置 ASR 自检')
+      }
+      const result = await TA.subtitleTestBuiltinAsr({ timeoutMs: 60000 })
+      lastBuiltinAsrTestResult = SD.sanitizeBuiltinAsrResult(result, { redactText: US.redactText })
+      const summary = SD.formatBuiltinAsrSummary(result)
+      resultNode.className = 'sub-test-result ' + (result && result.ok ? 'ok' : 'error')
+      resultNode.textContent = summary || ((result && result.error) ? '自检失败：' + US.redactText(result.error) : '自检完成')
+      if (el.subtitleAsrDiagStatus) {
+        el.subtitleAsrDiagStatus.className = 'sub-hint'
+        el.subtitleAsrDiagStatus.textContent = '已记录本次内置自检的脱敏诊断，可点「复制 ASR 诊断」。'
+      }
+    } catch (error) {
+      lastBuiltinAsrTestResult = SD.sanitizeBuiltinAsrResult({
+        ok: false,
+        passed: 0,
+        total: 0,
+        errorKind: 'client',
+        error: String((error && error.message) || error),
+        models: {}
+      }, { redactText: US.redactText })
+      resultNode.className = 'sub-test-result error'
+      resultNode.textContent = '自检失败：' + subtitleErrorText(error)
+    } finally {
+      button.disabled = false
+      button.textContent = originalLabel
     }
   }
 
@@ -3774,7 +3417,6 @@
       button.textContent = originalLabel
     }
   }
-
   // ---------------------------------------------------------------------- PiP
   let pipPos = null // { left, top } relative to the map pane, null = docked bottom-right
   let pipDrag = null
@@ -3947,42 +3589,18 @@
   }
 
   // --------------------------------------------------------------- UI updates
-  function radioGlowColor(seed) {
-    const text = String(seed || '')
-    let hash = 0
-    for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) >>> 0
-    const hues = [150, 182, 205, 258, 300, 330]
-    const hue = hues[hash % hues.length]
-    return `hsla(${hue}, 72%, 60%, 0.28)`
-  }
-
   function playerStatusText() {
-    if (S.playerError) return S.playerError
-    if (S.streamError) return S.streamError + '. Play to retry, or Next.'
-    if (!S.playerRunning) return isRadioMode() ? 'Choose a station to begin' : 'Choose a signal to begin'
-    const state = S.playerStopped ? 'Stopped' : (S.playerPaused ? 'Paused' : 'Live')
-    const queued = S.playlist.length > 1 ? ' · ' + S.playlist.length + (isRadioMode() ? ' stations queued' : ' channels queued') : ''
-    const line = currentSourceCount > 1 && !S.playerStopped ? ' · 线路 ' + (currentSourceIndex + 1) + '/' + currentSourceCount : ''
-    return state + queued + line
-  }
-
-  const REGION_DISPLAY = (() => {
-    try { return new Intl.DisplayNames(['zh-Hans'], { type: 'region' }) } catch (error) { return null }
-  })()
-
-  function countryDisplayParts(station) {
-    const code = String(station && station.countryCode || '').trim().toUpperCase()
-    const raw = M.cleanText(station && station.country || '') || code
-    let zh = ''
-    if (/^[A-Z]{2}$/.test(code) && REGION_DISPLAY) {
-      try {
-        const value = REGION_DISPLAY.of(code)
-        if (value && value !== code) zh = value
-      } catch (error) { /* invalid region code */ }
-    }
-    if (!zh && /[\u3400-\u9fff]/.test(raw)) zh = raw
-    const en = raw && raw !== zh && !/[\u3400-\u9fff]/.test(raw) ? raw : ''
-    return { zh: zh || raw || code, en, title: [zh || raw, en].filter(Boolean).join(' · ') }
+    return VH.playerStatusText({
+      playerError: S.playerError,
+      streamError: S.streamError,
+      playerRunning: S.playerRunning,
+      playerStopped: S.playerStopped,
+      playerPaused: S.playerPaused,
+      playlistLength: S.playlist.length,
+      sourceCount: currentSourceCount,
+      sourceIndex: currentSourceIndex,
+      isRadio: isRadioMode()
+    })
   }
 
   function updateCountryBadge(station, active) {
@@ -3991,7 +3609,7 @@
       el.pipCountryInfo.hidden = true
       return
     }
-    const parts = countryDisplayParts(station)
+    const parts = VH.countryDisplayParts(station, M.cleanText)
     if (!parts.zh) {
       el.pipCountryInfo.hidden = true
       return
@@ -4165,58 +3783,8 @@
   }
 
   // ------------------------------------------------------------------ help page
-  const CONTROL_SECTIONS = [
-    {
-      title: 'KEYBOARD',
-      controls: [
-        { input: '/', action: 'Search' },
-        { input: 'TV / RADIO', action: 'Switch source (header)' },
-        { input: 'UP / DOWN', action: 'Select channel' },
-        { input: 'ENTER', action: 'Play selected channel' },
-        { input: 'SPACE', action: 'Play or pause' },
-        { input: 'R', action: 'Tune randomly' },
-        { input: 'F', action: 'Favorite selected channel' },
-        { input: 'M', action: 'Mute or unmute' },
-        { input: '+ / -', action: 'Change volume' },
-        { input: 'TAB / SHIFT+TAB', action: 'Move focus between controls' },
-        { input: 'ENTER / SPACE', action: 'Activate focused control' },
-        { input: 'ESC', action: 'Back, clear, or restore video' },
-        { input: '?', action: 'Show or hide controls' }
-      ]
-    },
-    {
-      title: 'MOUSE AND VIDEO WINDOW',
-      controls: [
-        { input: 'DRAG / FLICK', action: 'Spin globe' },
-        { input: 'GLOBE WHEEL', action: 'Zoom' },
-        { input: 'CLICK SIGNAL', action: 'Play channel' },
-        { input: 'CLICK COUNTRY', action: 'Browse channels' },
-        { input: 'VIDEO TITLE', action: 'Drag video window' },
-        { input: 'DOUBLE CLICK', action: 'Enlarge or restore video' },
-        { input: 'EXPAND BUTTON', action: 'Enlarge or restore video' },
-        { input: 'CLOSE BUTTON', action: 'Stop playback' }
-      ]
-    }
-  ]
-
   function buildHelp() {
-    let html = ''
-    const sections = CONTROL_SECTIONS.map(section => ({
-      title: section.title,
-      controls: section.controls.slice()
-    }))
-    if (canUseSubtitles()) {
-      sections[0].controls.push({ input: 'CTRL+SHIFT+C', action: 'Toggle live Chinese subtitles' })
-    }
-    for (const section of sections) {
-      html += '<div class="help-section"><div class="help-section-title">' + escapeHtml(section.title) + '</div>'
-      for (const row of section.controls) {
-        html += `<div class="help-row"><div class="help-input">${escapeHtml(row.input)}</div>` +
-          `<div class="help-action">${escapeHtml(row.action)}</div></div>`
-      }
-      html += '</div>'
-    }
-    el.helpGrid.innerHTML = html
+    el.helpGrid.innerHTML = VH.buildHelpHtml(canUseSubtitles(), escapeHtml)
   }
 
   function toggleControls() {
@@ -4586,6 +4154,7 @@
     el.subtitleSaveBtn.addEventListener('click', saveSubtitleSettings)
     el.subtitleTestBtn.addEventListener('click', testSubtitleSettings)
     if (el.subtitleTestAsrBtn) el.subtitleTestAsrBtn.addEventListener('click', testExternalAsrSettings)
+    if (el.subtitleBuiltinAsrTestBtn) el.subtitleBuiltinAsrTestBtn.addEventListener('click', testBuiltinAsrSettings)
     if (el.subtitleCopyAsrDiagBtn) el.subtitleCopyAsrDiagBtn.addEventListener('click', () => { copyAsrDiagnostics() })
     if (el.subtitleOverlayFontSize) el.subtitleOverlayFontSize.addEventListener('input', updateOverlayControlLabels)
     if (el.subtitleOverlayOpacity) el.subtitleOverlayOpacity.addEventListener('input', updateOverlayControlLabels)
@@ -5122,6 +4691,9 @@
         asrDiagnostics: collectAsrDiagnostics,
         copyAsrDiagnostics,
         lastAsrTest: () => (lastAsrTestResult ? Object.assign({}, lastAsrTestResult) : null),
+        lastBuiltinAsrTest: () => (lastBuiltinAsrTestResult ? Object.assign({}, lastBuiltinAsrTestResult) : null),
+        testBuiltinAsr: () => testBuiltinAsrSettings(),
+        collectAsrDiagnostics: () => collectAsrDiagnostics(),
         stationSources,
         playbackSource: () => ({ index: currentSourceIndex, count: currentSourceCount, regional: currentSourceRegional }),
         setEpgProgrammes: programmes => {

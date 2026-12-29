@@ -113,6 +113,14 @@ async function run() {
         subtitleStyleApi: typeof (window.TVSubtitleStyle && window.TVSubtitleStyle.previewModel),
         subtitleStylePreview: Boolean(document.getElementById('subtitleStylePreview')),
         subtitleStyleControls: ['subtitleInlineFontSize', 'subtitleBackgroundOpacity', 'subtitleOutline', 'subtitleMaxLines', 'subtitleStyleResetBtn'].every(id => Boolean(document.getElementById(id))),
+        subtitleDiagnosticsModule: typeof window.TVSubtitleDiagnostics,
+        subtitleDiagnosticsApi: typeof (window.TVSubtitleDiagnostics && window.TVSubtitleDiagnostics.buildAsrDiagnostics),
+        customSourceModule: typeof window.TVCustomSource,
+        customSourceApi: typeof (window.TVCustomSource && window.TVCustomSource.createCustomSourceController),
+        viewHelpersModule: typeof window.TVViewHelpers,
+        viewHelpersApi: typeof (window.TVViewHelpers && window.TVViewHelpers.buildHelpHtml),
+        builtinAsrBtn: Boolean(document.getElementById('subtitleBuiltinAsrTestBtn')),
+        customSourceBtn: Boolean(document.getElementById('customSourceBtn')),
         urlSafetyModule: typeof window.TVUrlSafety,
         urlSafetyApi: typeof (window.TVUrlSafety && window.TVUrlSafety.redactUrl),
         searchLabel: document.getElementById('searchInput') && document.getElementById('searchInput').getAttribute('aria-label'),
@@ -136,6 +144,11 @@ async function run() {
     if (snapshot.subtitleStyleModule !== 'object' || snapshot.subtitleStyleApi !== 'function') failures.push('subtitle style module missing')
     if (!snapshot.subtitleStylePreview) failures.push('subtitle style preview missing')
     if (!snapshot.subtitleStyleControls) failures.push('subtitle style controls missing')
+    if (snapshot.subtitleDiagnosticsModule !== 'object' || snapshot.subtitleDiagnosticsApi !== 'function') failures.push('subtitle diagnostics module missing')
+    if (snapshot.customSourceModule !== 'object' || snapshot.customSourceApi !== 'function') failures.push('custom source module missing')
+    if (snapshot.viewHelpersModule !== 'object' || snapshot.viewHelpersApi !== 'function') failures.push('view helpers module missing')
+    if (!snapshot.builtinAsrBtn) failures.push('built-in ASR self-test button missing')
+    if (!snapshot.customSourceBtn) failures.push('custom source button missing')
     if (snapshot.urlSafetyModule !== 'object' || snapshot.urlSafetyApi !== 'function') failures.push('URL safety module missing')
     if (!snapshot.searchLabel) failures.push('search aria-label missing')
     if (snapshot.listTabindex !== '0') failures.push('station list not focusable')

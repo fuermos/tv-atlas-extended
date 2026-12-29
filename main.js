@@ -1498,6 +1498,7 @@ ipcMain.handle('subtitle:set-translation-enabled', (_event, enabled) => {
 })
 ipcMain.handle('subtitle:test', (_event, config) => subtitleEngine.testTranslation(config))
 ipcMain.handle('subtitle:test-asr', (_event, config) => subtitleEngine.testExternalAsr(config))
+ipcMain.handle('subtitle:test-builtin-asr', (_event, options) => subtitleEngine.testBuiltinAsr(options))
 ipcMain.handle('subtitle:cache-stats', () => subtitleEngine.getCacheStats())
 ipcMain.handle('subtitle:cache-clear', () => subtitleEngine.clearTranslationCache())
 ipcMain.handle('tts:voices', (_event, targetLanguage) => getVoices(normalizeTargetLanguage(targetLanguage)))

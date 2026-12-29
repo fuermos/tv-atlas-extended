@@ -62,6 +62,9 @@ const MAX_EXTERNAL_ASR_RESPONSE_BYTES = 1024 * 1024
 const ASR_REQUEST_TIMEOUT_MS = 30000
 const ASR_READY_TIMEOUT_MS = 20000
 const ASR_MAX_WORKER_RESTARTS = 3
+const BUILTIN_ASR_SELFTEST_SAMPLE_RATE = 16000
+const BUILTIN_ASR_SELFTEST_SAMPLES = 12800 // 0.8 s quiet tone
+const BUILTIN_ASR_SELFTEST_TIMEOUT_MS = 60000
 
 function externalAsrEndpoint(rawUrl) {
   const base = String(rawUrl || '').trim().replace(/\/+$/, '')
@@ -95,6 +98,49 @@ function validateExternalAsrEndpoint(rawUrl) {
     return { ok: false, endpoint: '', error: '外置 ASR 地址不能包含用户名或密码，请改用 API Key 输入框', errorKind: 'config' }
   }
   return { ok: true, endpoint: externalAsrEndpoint(raw), error: '', errorKind: '' }
+}
+
+function makeBuiltinSelfTestTone(samples) {
+  const count = Math.max(1, Number(samples) || BUILTIN_ASR_SELFTEST_SAMPLES)
+  const pcm = new Int16Array(count)
+  for (let i = 0; i < count; i++) {
+    pcm[i] = Math.round(Math.sin(2 * Math.PI * 440 * i / BUILTIN_ASR_SELFTEST_SAMPLE_RATE) * 1200)
+  }
+  return pcm
+}
+
+function inspectModelFileList(files) {
+  let present = 0
+  let bytes = 0
+  const missing = []
+  for (const item of files || []) {
+    const label = String((item && item.name) || '')
+    const file = String((item && item.path) || '')
+    let ok = false
+    let size = 0
+    try {
+      const stat = fs.statSync(file)
+      ok = stat.isFile() && stat.size >= Number(item.minBytes || 1)
+      size = stat.size
+    } catch (error) { ok = false }
+    if (ok) {
+      present += 1
+      bytes += size
+    } else {
+      missing.push(label)
+    }
+  }
+  const total = Array.isArray(files) ? files.length : 0
+  return { ok: total > 0 && present === total, present, total, bytes, missing }
+}
+
+function classifyBuiltinProbeError(message) {
+  const detail = String(message || '未知错误')
+  if (/timeout|timed out|超时|超过.*秒|未完成/i.test(detail)) return { kind: 'timeout', hint: '可关闭其他占用 CPU / 内存的程序后重试' }
+  if (/ENOENT|not found|不存在|missing/i.test(detail)) return { kind: 'model_missing', hint: '模型文件缺失或不完整，请重新安装或重新运行模型下载脚本' }
+  if (/memory|out of memory|bad_alloc|allocate/i.test(detail)) return { kind: 'memory', hint: '可用内存不足，请关闭其他应用后重试' }
+  if (/onnx|sherpa|backend|provider|CUDA|DML|Vulkan/i.test(detail)) return { kind: 'runtime', hint: '本地推理运行时加载失败，请查看 subtitle.log 或重新安装应用' }
+  return { kind: 'worker', hint: '识别 worker 运行失败，可查看 subtitle.log 获取详细日志' }
 }
 
 function classifyAsrHttpStatus(status) {
@@ -1403,6 +1449,10 @@ function createSubtitleEngine(options) {
   } = options
   const isPackaged = Boolean(options.isPackaged)
   const logPath = path.join(dataDir, 'subtitle.log')
+  const selfTestPlatform = options.platform || process.platform
+  const builtinProbeOverride = typeof options.probeBuiltinWorker === 'function' ? options.probeBuiltinWorker : null
+  const smartTurnProbeOverride = typeof options.probeSmartTurn === 'function' ? options.probeSmartTurn : null
+  const builtinModelFilesImpl = typeof options.builtinModelFiles === 'function' ? options.builtinModelFiles : builtinModelFilesReport
 
   let stopping = false
   let active = false
@@ -1412,6 +1462,7 @@ function createSubtitleEngine(options) {
   let previousPair = null
   let lastSource = ''
   let utteranceSeq = 0
+  let builtinSelfTestInFlight = false
   let vad = createVadState()
   let utterances = new Map()
   let whisperQueue = []
@@ -3319,6 +3370,330 @@ function createSubtitleEngine(options) {
     }
   }
 
+  function builtinModelFilesReport() {
+    const senseDir = isPackaged
+      ? path.join(resourcesPath, 'sensevoice', 'models', 'sense-voice')
+      : path.join(appDir, 'sensevoice', 'models', 'sense-voice')
+    const whisperRoot = isPackaged
+      ? path.join(resourcesPath, 'whisper', 'models')
+      : path.join(appDir, 'whisper', 'models')
+    const whisperOnnx = path.join(whisperRoot, 'onnx-community', 'whisper-base', 'onnx')
+    const smartModel = isPackaged
+      ? path.join(resourcesPath, 'smart-turn', 'models', 'smart-turn-v3.2-int8.onnx')
+      : path.join(appDir, 'smart-turn', 'models', 'smart-turn-v3.2-int8.onnx')
+    return {
+      sensevoice: inspectModelFileList([
+        { name: 'model.int8.onnx', path: path.join(senseDir, 'model.int8.onnx'), minBytes: 100 * 1024 * 1024 },
+        { name: 'tokens.txt', path: path.join(senseDir, 'tokens.txt'), minBytes: 1024 }
+      ]),
+      whisper: inspectModelFileList([
+        { name: 'encoder_model_quantized.onnx', path: path.join(whisperOnnx, 'encoder_model_quantized.onnx'), minBytes: 1024 * 1024 },
+        { name: 'decoder_model_merged_quantized.onnx', path: path.join(whisperOnnx, 'decoder_model_merged_quantized.onnx'), minBytes: 1024 * 1024 }
+      ]),
+      smartTurn: inspectModelFileList([
+        { name: 'smart-turn-v3.2-int8.onnx', path: smartModel, minBytes: 1024 * 1024 }
+      ])
+    }
+  }
+
+  function runIsolatedBuiltinProbe(kind, pcm, timeoutMs) {
+    return new Promise(resolve => {
+      const info = slotInfo(kind)
+      const startedAt = Date.now()
+      let child = null
+      let settled = false
+      let loadMs = 0
+      let readyAt = 0
+      let stderr = ''
+      let timer = null
+      const finish = result => {
+        if (settled) return
+        settled = true
+        if (timer) clearTimeout(timer)
+        if (child) {
+          try { if (child.connected) child.disconnect() } catch (error) { /* ignore */ }
+          try { child.kill() } catch (error) { /* ignore */ }
+        }
+        resolve(Object.assign({ ms: Date.now() - startedAt }, result))
+      }
+      try {
+        child = fork(info.workerPath, [], {
+          env: Object.assign({}, process.env, {
+            TV_ATLAS_WORKER_DATA: JSON.stringify(info.workerData || {})
+          }),
+          serialization: 'advanced',
+          stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+          windowsHide: true
+        })
+      } catch (error) {
+        finish({ ok: false, error: String((error && error.message) || error) })
+        return
+      }
+      timer = setTimeout(() => {
+        finish({ ok: false, loadMs, error: `worker 自检超过 ${Math.round(timeoutMs / 1000)} 秒未完成` })
+      }, timeoutMs)
+      if (child.stderr && typeof child.stderr.on === 'function') {
+        child.stderr.on('data', chunk => {
+          stderr = (stderr + String(chunk || '')).slice(-2000)
+        })
+      }
+      child.on('message', message => {
+        if (!message || typeof message !== 'object') return
+        if (message.type === 'ready') {
+          loadMs = Number(message.loadMs) || Math.max(0, Date.now() - startedAt)
+          readyAt = Date.now()
+          const payload = kind === 'sensevoice'
+            ? { type: 'decode', id: 1, pcm, partial: false }
+            : { type: 'transcribe', id: 1, pcm, language: 'auto' }
+          try { child.send(payload) } catch (error) {
+            finish({ ok: false, loadMs, error: '无法向 worker 发送自检请求：' + String((error && error.message) || error) })
+          }
+          return
+        }
+        if (message.type === 'error') {
+          finish({ ok: false, loadMs, error: String(message.error || 'worker 初始化失败') })
+          return
+        }
+        if (message.type === 'result') {
+          if (message.error) {
+            finish({ ok: false, loadMs, error: String(message.error) })
+            return
+          }
+          const text = typeof message.text === 'string' ? message.text : ''
+          const decodeMs = Number(message.decodeMs) || Math.max(0, Date.now() - readyAt)
+          finish({
+            ok: true,
+            loadMs,
+            decodeMs,
+            totalMs: Date.now() - startedAt,
+            text: text.slice(0, 200),
+            textChars: text.trim().length,
+            emptyTranscript: text.trim().length === 0,
+            language: String(message.language || '').slice(0, 32)
+          })
+        }
+      })
+      child.on('error', error => {
+        finish({ ok: false, loadMs, error: String((error && error.message) || error) })
+      })
+      child.on('exit', (code, signal) => {
+        if (settled) return
+        const detail = stderr.trim() ? '：' + stderr.trim().slice(-300) : ''
+        finish({
+          ok: false,
+          loadMs,
+          error: `worker 提前退出（code=${code}${signal ? ', signal=' + signal : ''}）${detail}`
+        })
+      })
+    })
+  }
+
+  function normalizeBuiltinProbe(kind, probe, modelId) {
+    const source = probe && typeof probe === 'object' ? probe : {}
+    const ok = source.ok === true
+    const error = String(source.error || '').slice(0, 300)
+    const classified = ok ? { kind: '', hint: '' } : classifyBuiltinProbeError(error)
+    const text = String(source.text || '').slice(0, 120)
+    const normalized = {
+      ok,
+      skipped: source.skipped === true,
+      ms: Number(source.ms) || 0,
+      loadMs: Number(source.loadMs) || 0,
+      decodeMs: Number(source.decodeMs) || 0,
+      model: modelId,
+      language: String(source.language || '').slice(0, 32),
+      text,
+      textChars: Number(source.textChars) || text.trim().length,
+      emptyTranscript: source.emptyTranscript === true || !text.trim(),
+      errorKind: String(source.errorKind || classified.kind || '').slice(0, 40),
+      error: error || (source.error ? String(source.error).slice(0, 300) : ''),
+      hint: String(source.hint || classified.hint || '').slice(0, 200)
+    }
+    if (source.probability !== undefined && source.probability !== null) {
+      const probability = Number(source.probability)
+      normalized.probability = Number.isFinite(probability) ? Math.max(0, Math.min(1, probability)) : null
+    }
+    return normalized
+  }
+
+  function formatBuiltinSummary(models, passed, total, ms) {
+    const label = { sensevoice: 'SenseVoice', whisper: 'Whisper', smartTurn: 'Smart Turn' }
+    const parts = ['sensevoice', 'whisper', 'smartTurn'].map(kind => {
+      const model = models[kind]
+      if (!model || model.skipped) return label[kind] + ' 已跳过'
+      if (model.ok) {
+        if (model.probability !== undefined && model.probability !== null) {
+          return label[kind] + ' 通过 ' + model.ms + 'ms（' + Number(model.probability).toFixed(2) + '）'
+        }
+        return label[kind] + ' 通过 ' + model.ms + 'ms' + (model.decodeMs ? '/' + model.decodeMs + 'ms' : '')
+      }
+      return label[kind] + ' 失败' + (model.error ? '：' + model.error.slice(0, 100) : '')
+    })
+    const head = (passed === total && total > 0 ? '内置 ASR 自检通过' : '内置 ASR 自检部分失败') +
+      (total ? `（${passed}/${total}）` : '') + (ms ? ` · ${ms}ms` : '')
+    return head + ' · ' + parts.join(' · ')
+  }
+
+  async function runSmartTurnProbe(pcm, timeoutMs) {
+    const startedAt = Date.now()
+    const withTimeout = promise => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Smart Turn 自检超时')), timeoutMs)
+      Promise.resolve(promise).then(value => {
+        clearTimeout(timer)
+        resolve(value)
+      }, error => {
+        clearTimeout(timer)
+        reject(error)
+      })
+    })
+    try {
+      const loaded = semanticTurn.status().ready ? true : await withTimeout(semanticTurn.load())
+      if (!loaded) {
+        const error = semanticTurn.status().error || 'Smart Turn 模型未就绪'
+        return { ok: false, ms: Date.now() - startedAt, error }
+      }
+      const probability = await withTimeout(semanticTurn.predict(pcm))
+      if (probability === null || probability === undefined) {
+        const error = semanticTurn.status().error || 'Smart Turn 推理失败'
+        return { ok: false, ms: Date.now() - startedAt, error }
+      }
+      return { ok: true, ms: Date.now() - startedAt, decodeMs: Date.now() - startedAt, probability }
+    } catch (error) {
+      return { ok: false, ms: Date.now() - startedAt, error: String((error && error.message) || error) }
+    }
+  }
+
+  async function runBuiltinSelfTest(rawOptions) {
+    const opts = rawOptions && typeof rawOptions === 'object' ? rawOptions : {}
+    const startedAt = Date.now()
+    const timeoutMs = Math.max(5000, Math.min(120000, Number(opts.timeoutMs) || BUILTIN_ASR_SELFTEST_TIMEOUT_MS))
+    const modelFiles = builtinModelFilesImpl()
+    const models = {
+      sensevoice: { ok: false, skipped: true, ms: 0, loadMs: 0, decodeMs: 0, model: SENSE_MODEL_ID, errorKind: '', error: '', hint: '' },
+      whisper: { ok: false, skipped: true, ms: 0, loadMs: 0, decodeMs: 0, model: WHISPER_MODEL_ID, errorKind: '', error: '', hint: '' },
+      smartTurn: { ok: false, skipped: true, ms: 0, loadMs: 0, decodeMs: 0, model: 'smart-turn-v3.2-int8', errorKind: '', error: '', hint: '' }
+    }
+    const base = {
+      platform: selfTestPlatform,
+      audio: {
+        sampleRate: BUILTIN_ASR_SELFTEST_SAMPLE_RATE,
+        seconds: BUILTIN_ASR_SELFTEST_SAMPLES / BUILTIN_ASR_SELFTEST_SAMPLE_RATE,
+        samples: BUILTIN_ASR_SELFTEST_SAMPLES
+      },
+      modelFiles
+    }
+    if (selfTestPlatform !== 'win32') {
+      return Object.assign({
+        ok: false,
+        passed: 0,
+        total: 0,
+        ms: 0,
+        errorKind: 'unsupported',
+        error: '内置 ASR 自检仅支持 Windows 本地识别模型',
+        hint: 'Linux/macOS 请使用外置 ASR 连接测试',
+        models,
+        summary: '内置 ASR 自检仅支持 Windows 本地识别模型'
+      }, base)
+    }
+    const wanted = Array.isArray(opts.engines) && opts.engines.length
+      ? new Set(opts.engines.map(value => String(value)))
+      : null
+    const pcm = makeBuiltinSelfTestTone(BUILTIN_ASR_SELFTEST_SAMPLES)
+    const workerKinds = [
+      { kind: 'sensevoice', label: 'SenseVoice', model: SENSE_MODEL_ID },
+      { kind: 'whisper', label: 'Whisper', model: WHISPER_MODEL_ID }
+    ]
+    let passed = 0
+    let total = 0
+    for (const item of workerKinds) {
+      if (wanted && !wanted.has(item.kind)) continue
+      total += 1
+      const files = modelFiles[item.kind]
+      if (!files || !files.ok) {
+        const missing = files && Array.isArray(files.missing) ? files.missing.join(', ') : '未知文件'
+        models[item.kind] = normalizeBuiltinProbe(item.kind, {
+          ok: false,
+          error: '模型文件缺失或不完整：' + missing,
+          errorKind: 'model_missing',
+          hint: '请重新安装应用或重新运行模型下载脚本'
+        }, item.model)
+      } else {
+        let probe
+        try {
+          probe = builtinProbeOverride
+            ? await builtinProbeOverride(item.kind, pcm, timeoutMs)
+            : await runIsolatedBuiltinProbe(item.kind, pcm, timeoutMs)
+        } catch (error) {
+          probe = { ok: false, error: String((error && error.message) || error) }
+        }
+        models[item.kind] = normalizeBuiltinProbe(item.kind, probe, item.model)
+      }
+      if (models[item.kind].ok) passed += 1
+      log(`builtin self-test ${item.kind} ok=${models[item.kind].ok} ms=${models[item.kind].ms} loadMs=${models[item.kind].loadMs}${models[item.kind].error ? ' error=' + models[item.kind].error : ''}`)
+    }
+    if (!wanted || wanted.has('smartTurn')) {
+      total += 1
+      const files = modelFiles.smartTurn
+      if (!files || !files.ok) {
+        const missing = files && Array.isArray(files.missing) ? files.missing.join(', ') : '未知文件'
+        models.smartTurn = normalizeBuiltinProbe('smartTurn', {
+          ok: false,
+          error: '模型文件缺失或不完整：' + missing,
+          errorKind: 'model_missing',
+          hint: '请重新安装应用或重新运行模型下载脚本'
+        }, 'smart-turn-v3.2-int8')
+      } else {
+        let probe
+        try {
+          probe = smartTurnProbeOverride
+            ? await smartTurnProbeOverride(pcm, timeoutMs)
+            : await runSmartTurnProbe(pcm, timeoutMs)
+        } catch (error) {
+          probe = { ok: false, error: String((error && error.message) || error) }
+        }
+        models.smartTurn = normalizeBuiltinProbe('smartTurn', probe, 'smart-turn-v3.2-int8')
+      }
+      if (models.smartTurn.ok) passed += 1
+      log(`builtin self-test smartTurn ok=${models.smartTurn.ok} ms=${models.smartTurn.ms}${models.smartTurn.error ? ' error=' + models.smartTurn.error : ''}`)
+    }
+    const ms = Date.now() - startedAt
+    const ok = total > 0 && passed === total
+    return Object.assign({
+      ok,
+      passed,
+      total,
+      ms,
+      errorKind: ok ? '' : 'partial',
+      error: ok ? '' : `${total - passed} 项内置识别组件自检失败`,
+      hint: ok ? '' : '请展开诊断结果查看失败项，并查看 subtitle.log 获取详细信息',
+      models,
+      summary: formatBuiltinSummary(models, passed, total, ms)
+    }, base)
+  }
+
+  async function testBuiltinAsr(options) {
+    if (builtinSelfTestInFlight) {
+      return {
+        ok: false,
+        passed: 0,
+        total: 0,
+        ms: 0,
+        platform: selfTestPlatform,
+        errorKind: 'busy',
+        error: '内置 ASR 自检正在运行，请等待当前自检完成',
+        hint: '',
+        models: {},
+        summary: '内置 ASR 自检正在运行'
+      }
+    }
+    builtinSelfTestInFlight = true
+    try {
+      return await runBuiltinSelfTest(options)
+    } finally {
+      builtinSelfTestInFlight = false
+    }
+  }
+
   return {
     start,
     stop,
@@ -3330,6 +3705,7 @@ function createSubtitleEngine(options) {
     abortPendingTranslations,
     testTranslation,
     testExternalAsr,
+    testBuiltinAsr,
     getCacheStats: async () => ({
       ...(await translationCacheStore.stats()),
       dictionary: translationDictionary.stats(),
@@ -3393,5 +3769,10 @@ module.exports = {
   retryAfterMsFromHeader,
   cleanTranslation,
   externalAsrEndpoint,
-  validateExternalAsrEndpoint
+  validateExternalAsrEndpoint,
+  makeBuiltinSelfTestTone,
+  inspectModelFileList,
+  classifyBuiltinProbeError,
+  BUILTIN_ASR_SELFTEST_SAMPLE_RATE,
+  BUILTIN_ASR_SELFTEST_SAMPLES
 }

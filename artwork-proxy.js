@@ -17,6 +17,7 @@ const http = require('http')
 const https = require('https')
 const net = require('net')
 const path = require('path')
+const { isPublicIp } = require('./network-guard.js')
 
 const MAX_URL_LENGTH = 2048
 const MAX_BYTES = 1048576
@@ -37,44 +38,7 @@ class ArtworkError extends Error {
 }
 
 function isPublicAddress(address) {
-  const ip = String(address || '').split('%')[0]
-  const version = net.isIP(ip)
-  if (version === 4) {
-    const parts = ip.split('.').map(Number)
-    if (parts.length !== 4 || parts.some(part => !Number.isInteger(part) || part < 0 || part > 255)) return false
-    const [a, b] = parts
-    if (a === 0 || a === 10 || a === 127) return false
-    if (a === 100 && b >= 64 && b <= 127) return false
-    if (a === 169 && b === 254) return false
-    if (a === 172 && b >= 16 && b <= 31) return false
-    if (a === 192 && b === 168) return false
-    if (a === 192 && b === 0 && parts[2] === 0) return false
-    if (a === 192 && b === 0 && parts[2] === 2) return false
-    if (a === 198 && (b === 18 || b === 19)) return false
-    if (a === 198 && b === 51 && parts[2] === 100) return false
-    if (a === 203 && b === 0 && parts[2] === 113) return false
-    if (a >= 224) return false
-    return true
-  }
-  if (version === 6) {
-    const lower = ip.toLowerCase()
-    if (lower === '::' || lower === '::1') return false
-    if (lower.startsWith('fe8') || lower.startsWith('fe9') || lower.startsWith('fea') || lower.startsWith('feb')) return false
-    if (lower.startsWith('fc') || lower.startsWith('fd')) return false
-    if (lower.startsWith('ff')) return false
-    if (lower.startsWith('64:ff9b:') || lower.startsWith('2001:db8')) return false
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower)
-    if (mapped) return isPublicAddress(mapped[1])
-    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(lower)
-    if (mappedHex) {
-      const high = parseInt(mappedHex[1], 16)
-      const low = parseInt(mappedHex[2], 16)
-      const v4 = `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`
-      return isPublicAddress(v4)
-    }
-    return true
-  }
-  return false
+  return isPublicIp(address)
 }
 
 function isFakeIpAddress(address) {
@@ -268,6 +232,7 @@ function createArtworkProxy(options = {}) {
   const maxCacheEntries = Number(options.maxCacheEntries) > 0 ? Math.floor(Number(options.maxCacheEntries)) : DEFAULT_MAX_CACHE_ENTRIES
   const userAgent = options.userAgent || DEFAULT_USER_AGENT
   const lookupImpl = typeof options.lookupImpl === 'function' ? options.lookupImpl : dns.promises.lookup.bind(dns.promises)
+  const requestImpl = typeof options.requestImpl === 'function' ? options.requestImpl : null
   const inFlight = new Map()
 
   async function resolveTarget(syntax) {
@@ -387,8 +352,8 @@ function createArtworkProxy(options = {}) {
         throw error instanceof ArtworkError ? error : new ArtworkError('Invalid artwork url', 400)
       }
       const target = await resolveTarget(syntax)
-      const result = await requestOnce(target, deadline)
-      if (result.buffer) return result.buffer
+      const result = requestImpl ? await requestImpl(target, deadline) : await requestOnce(target, deadline)
+      if (result && result.buffer) return result.buffer
       if (hop === MAX_REDIRECTS) throw new ArtworkError('Too many artwork redirects', 502)
       try {
         currentRaw = new URL(result.redirect, syntax.url).href

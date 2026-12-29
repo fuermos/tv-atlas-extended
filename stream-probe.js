@@ -9,7 +9,7 @@
 
 const dns = require('dns').promises
 const net = require('net')
-const { createHostLimiter, pinnedRequest, parseRetryAfterMs } = require('./network-guard.js')
+const { createHostLimiter, pinnedRequest, parseRetryAfterMs, isPublicIp } = require('./network-guard.js')
 const { redactText } = require('./renderer/url-safety.js')
 
 const DEFAULT_TIMEOUT_MS = 8000
@@ -46,21 +46,7 @@ function isPrivateAddress(address) {
   const raw = String(address || '').split('%')[0].trim().toLowerCase()
   if (!raw) return true
   if (net.isIPv4(raw)) return isPrivateIPv4(raw)
-  if (net.isIPv6(raw)) {
-    if (raw === '::' || raw === '::1') return true
-    if (raw.startsWith('64:ff9b:') || raw.startsWith('2001:db8') || raw.startsWith('ff')) return true
-    if (raw.startsWith('fe8') || raw.startsWith('fe9') || raw.startsWith('fea') || raw.startsWith('feb')) return true
-    if (raw.startsWith('fc') || raw.startsWith('fd')) return true
-    const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(raw)
-    if (mapped) return isPrivateIPv4(mapped[1])
-    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(raw)
-    if (mappedHex) {
-      const high = parseInt(mappedHex[1], 16)
-      const low = parseInt(mappedHex[2], 16)
-      return isPrivateIPv4(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`)
-    }
-    return false
-  }
+  if (net.isIPv6(raw)) return !isPublicIp(raw)
   return false
 }
 
@@ -81,7 +67,7 @@ function validateProbeUrl(rawUrl) {
   if (parsed.username || parsed.password) {
     return { ok: false, error: 'URL 不能包含用户名或密码' }
   }
-  const hostname = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  const hostname = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.+$/, '')
   if (!hostname) return { ok: false, error: 'URL 缺少主机名' }
   if (hostname === 'localhost' || hostname.endsWith('.localhost') || hostname.endsWith('.local') ||
       hostname.endsWith('.internal') || hostname.endsWith('.home.arpa')) {

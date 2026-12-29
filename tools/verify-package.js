@@ -26,7 +26,10 @@ const REQUIRED_ENTRIES = [
   '/renderer/library-tools.js',
   '/renderer/source-health.js',
   '/renderer/url-safety.js',
-  '/renderer/web-bridge.js'
+  '/renderer/web-bridge.js',
+  '/renderer/subtitle-diagnostics.js',
+  '/renderer/custom-source.js',
+  '/renderer/view-helpers.js'
 ]
 
 const FORBIDDEN_PATTERNS = [

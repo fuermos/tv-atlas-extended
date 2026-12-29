@@ -28,6 +28,89 @@ function normalizeHostKey(host) {
   return String(host === undefined || host === null ? '' : host).trim().toLowerCase()
 }
 
+function parseIPv4(value) {
+  const host = String(value || '').split('%')[0].trim()
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return null
+  const parts = host.split('.').map(Number)
+  if (parts.some(part => !Number.isInteger(part) || part < 0 || part > 255)) return null
+  return parts
+}
+
+function isPublicIPv4(value) {
+  const parts = parseIPv4(value)
+  if (!parts) return false
+  const [a, b] = parts
+  if (a === 0 || a === 10 || a === 127) return false
+  if (a === 100 && b >= 64 && b <= 127) return false
+  if (a === 169 && b === 254) return false
+  if (a === 172 && b >= 16 && b <= 31) return false
+  if (a === 192 && b === 168) return false
+  if (a === 192 && b === 0 && (parts[2] === 0 || parts[2] === 2)) return false
+  if (a === 198 && (b === 18 || b === 19)) return false
+  if (a === 198 && b === 51 && parts[2] === 100) return false
+  if (a === 203 && b === 0 && parts[2] === 113) return false
+  if (a >= 224) return false
+  return true
+}
+
+function parseIPv6(value) {
+  let text = String(value || '').split('%')[0].trim().toLowerCase()
+  if (!text || net.isIP(text) !== 6) return null
+  if (text.includes('.')) {
+    const cut = text.lastIndexOf(':')
+    if (cut < 0) return null
+    const v4 = parseIPv4(text.slice(cut + 1))
+    if (!v4) return null
+    text = text.slice(0, cut + 1) + ((v4[0] << 8) | v4[1]).toString(16) + ':' + ((v4[2] << 8) | v4[3]).toString(16)
+  }
+  const doubleIndex = text.indexOf('::')
+  let groups
+  if (doubleIndex >= 0) {
+    if (doubleIndex !== text.lastIndexOf('::')) return null
+    const head = text.slice(0, doubleIndex) ? text.slice(0, doubleIndex).split(':') : []
+    const tail = text.slice(doubleIndex + 2) ? text.slice(doubleIndex + 2).split(':') : []
+    const missing = 8 - head.length - tail.length
+    if (missing < 1) return null
+    groups = head.concat(Array(missing).fill('0'), tail)
+  } else {
+    groups = text.split(':')
+  }
+  if (groups.length !== 8) return null
+  const numbers = groups.map(group => (/^[0-9a-f]{1,4}$/.test(group) ? parseInt(group, 16) : NaN))
+  if (numbers.some(number => !Number.isFinite(number))) return null
+  return numbers
+}
+
+function isPublicIPv6(value) {
+  const g = parseIPv6(value)
+  if (!g) return false
+  const embeddedV4 = (high, low) => `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`
+  // IPv4-mapped (::ffff:a.b.c.d) and IPv4-translated (::ffff:0:a.b.c.d) forms.
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0) {
+    if (g[4] === 0 && g[5] === 0xffff) return isPublicIPv4(embeddedV4(g[6], g[7]))
+    if (g[4] === 0xffff && g[5] === 0) return isPublicIPv4(embeddedV4(g[6], g[7]))
+    return false
+  }
+  // Only global unicast (2000::/3) is eligible for public destinations.
+  if ((g[0] & 0xe000) !== 0x2000) return false
+  // 6to4 (2002::/16) can embed arbitrary IPv4 addresses, including private ones.
+  if (g[0] === 0x2002) return false
+  // Documentation (2001:db8::/32, 3fff::/20).
+  if (g[0] === 0x2001 && g[1] === 0x0db8) return false
+  if ((g[0] & 0xfff0) === 0x3ff0) return false
+  // IETF protocol assignments including Teredo (2001::/23), benchmarking, ORCHID.
+  if (g[0] === 0x2001 && g[1] <= 0x01ff) return false
+  return true
+}
+
+function isPublicIp(value) {
+  const raw = String(value || '').split('%')[0].trim().toLowerCase()
+  const version = net.isIP(raw)
+  if (version === 4) return isPublicIPv4(raw)
+  if (version === 6) return isPublicIPv6(raw)
+  return false
+}
+
 function readHeader(headers, name) {
   if (!headers) return ''
   if (typeof headers.get === 'function') return String(headers.get(name) || '')
@@ -303,6 +386,9 @@ module.exports = {
   createHostLimiter,
   pinnedRequest,
   parseRetryAfterMs,
+  isPublicIp,
+  isPublicIPv4,
+  isPublicIPv6,
   DEFAULT_MAX_CONCURRENT,
   DEFAULT_MIN_INTERVAL_MS,
   DEFAULT_MAX_ENTRIES
