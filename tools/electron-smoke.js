@@ -54,6 +54,7 @@ async function run() {
     })
     let seq = 0
     const pending = new Map()
+    let fetchPausedHandler = null
     ws.onmessage = event => {
       let message
       try { message = JSON.parse(event.data) } catch (error) { return }
@@ -66,6 +67,10 @@ async function run() {
         const details = message.params.exceptionDetails || {}
         const text = (details.exception && details.exception.description) || details.text || 'exception'
         exceptions.push(text)
+      } else if (message.method === 'Fetch.requestPaused' && fetchPausedHandler) {
+        fetchPausedHandler(message.params).catch(error => {
+          exceptions.push('Fetch handler: ' + String((error && error.message) || error))
+        })
       }
     }
     const send = (method, params = {}) => new Promise((resolve, reject) => {
@@ -123,6 +128,14 @@ async function run() {
         customSourceBtn: Boolean(document.getElementById('customSourceBtn')),
         urlSafetyModule: typeof window.TVUrlSafety,
         urlSafetyApi: typeof (window.TVUrlSafety && window.TVUrlSafety.redactUrl),
+        publicUrlApi: typeof (window.TVUrlSafety && window.TVUrlSafety.isLikelyPublicStreamUrl),
+        playbackControllerModule: typeof window.TVPlaybackController,
+        playbackControllerApi: typeof (window.TVPlaybackController && window.TVPlaybackController.createPlaybackController),
+        subtitleSettingsModule: typeof window.TVSubtitleSettings,
+        subtitleSettingsApi: typeof (window.TVSubtitleSettings && window.TVSubtitleSettings.createSubtitleSettingsController),
+        playbackTraceApi: typeof (window.__tvAtlas && window.__tvAtlas.playbackTrace),
+        rowContextMenu: Boolean(document.getElementById('rowContextMenu')),
+        rowCopyUrlBtn: Boolean(document.getElementById('rowCopyUrlBtn')),
         searchLabel: document.getElementById('searchInput') && document.getElementById('searchInput').getAttribute('aria-label'),
         listTabindex: document.getElementById('stationList') && document.getElementById('stationList').getAttribute('tabindex')
       }
@@ -150,9 +163,162 @@ async function run() {
     if (!snapshot.builtinAsrBtn) failures.push('built-in ASR self-test button missing')
     if (!snapshot.customSourceBtn) failures.push('custom source button missing')
     if (snapshot.urlSafetyModule !== 'object' || snapshot.urlSafetyApi !== 'function') failures.push('URL safety module missing')
+    if (snapshot.publicUrlApi !== 'function') failures.push('public URL hint API missing')
+    if (snapshot.playbackControllerModule !== 'object' || snapshot.playbackControllerApi !== 'function') failures.push('playback controller module missing')
+    if (snapshot.subtitleSettingsModule !== 'object' || snapshot.subtitleSettingsApi !== 'function') failures.push('subtitle settings module missing')
+    if (snapshot.playbackTraceApi !== 'function') failures.push('playback trace debug API missing')
+    if (!snapshot.rowContextMenu || !snapshot.rowCopyUrlBtn) failures.push('channel context menu missing')
     if (!snapshot.searchLabel) failures.push('search aria-label missing')
     if (snapshot.listTabindex !== '0') failures.push('station list not focusable')
-    const output = { ok: failures.length === 0, failures, snapshot, exceptions }
+
+    // ---- Local mock stream E2E (CDP Fetch interception, no external network) ----
+    const mockRequests = []
+    const fulfillMock = (requestId, responseCode, body, contentType) => {
+      const headers = [
+        { name: 'Access-Control-Allow-Origin', value: '*' },
+        { name: 'Access-Control-Allow-Methods', value: 'GET,HEAD,OPTIONS' },
+        { name: 'Access-Control-Allow-Headers', value: '*' },
+        { name: 'Cache-Control', value: 'no-store' }
+      ]
+      if (contentType) headers.push({ name: 'Content-Type', value: contentType })
+      const payload = Buffer.isBuffer(body) ? body : Buffer.from(String(body || ''), 'utf8')
+      return send('Fetch.fulfillRequest', { requestId, responseCode, responseHeaders: headers, body: payload.toString('base64') })
+    }
+    const masterPlaylist = [
+      '#EXTM3U',
+      '#EXT-X-STREAM-INF:BANDWIDTH=1280000,RESOLUTION=1280x720',
+      'https://mock-hls-2.example.com/stream.m3u8'
+    ].join('\n')
+    const mediaPlaylist = [
+      '#EXTM3U',
+      '#EXT-X-VERSION:3',
+      '#EXT-X-TARGETDURATION:10',
+      '#EXT-X-MEDIA-SEQUENCE:0',
+      '#EXTINF:10.0,',
+      'https://mock-hls-2.example.com/seg0.ts',
+      '#EXT-X-ENDLIST'
+    ].join('\n')
+    fetchPausedHandler = async params => {
+      const request = params.request || {}
+      const url = String(request.url || '')
+      const method = String(request.method || 'GET').toUpperCase()
+      const viaRelay = /^http:\/\/127\.0\.0\.1:\d+\//.test(url)
+      const host = url.includes('mock-hls-1.example.com') ? 'mock-hls-1'
+        : url.includes('mock-hls-2.example.com') ? 'mock-hls-2'
+          : url.includes('mock-direct.example.com') ? 'mock-direct' : 'other'
+      mockRequests.push({ host, viaRelay, method })
+      if (method === 'OPTIONS') return fulfillMock(params.requestId, 204, '', '')
+      if (host === 'mock-hls-1') return fulfillMock(params.requestId, 403, 'Forbidden', 'text/plain')
+      if (host === 'mock-hls-2') {
+        if (/\/live\.m3u8/i.test(url)) return fulfillMock(params.requestId, 200, masterPlaylist, 'application/vnd.apple.mpegurl')
+        if (/\/stream\.m3u8/i.test(url)) return fulfillMock(params.requestId, 200, mediaPlaylist, 'application/vnd.apple.mpegurl')
+        if (/\/seg0\.ts/i.test(url)) return fulfillMock(params.requestId, 200, Buffer.alloc(188 * 7), 'video/mp2t')
+        return fulfillMock(params.requestId, 404, 'Not found', 'text/plain')
+      }
+      if (host === 'mock-direct') {
+        return fulfillMock(params.requestId, viaRelay ? 502 : 503, viaRelay ? 'Bad gateway' : 'Service Unavailable', 'text/plain')
+      }
+      return send('Fetch.continueRequest', { requestId: params.requestId })
+    }
+    await send('Fetch.enable', {
+      patterns: [
+        { urlPattern: '*mock-hls-1.example.com*', requestStage: 'Request' },
+        { urlPattern: '*mock-hls-2.example.com*', requestStage: 'Request' },
+        { urlPattern: '*mock-direct.example.com*', requestStage: 'Request' }
+      ]
+    })
+    const waitFor = async (expression, timeoutMs) => {
+      const deadline = Date.now() + timeoutMs
+      while (Date.now() < deadline) {
+        try { if (await evaluate(expression)) return true } catch (error) { /* retry */ }
+        await sleep(150)
+      }
+      return false
+    }
+    const mockM3u = [
+      '#EXTM3U',
+      '#EXTINF:-1 tvg-id="smoke-hls" tvg-name="Smoke HLS",Smoke HLS',
+      'https://mock-hls-1.example.com/live.m3u8',
+      '#EXTINF:-1 tvg-id="smoke-hls" tvg-name="Smoke HLS",Smoke HLS',
+      'https://mock-hls-2.example.com/live.m3u8',
+      '#EXTINF:-1 tvg-id="smoke-direct" tvg-name="Smoke Direct",Smoke Direct',
+      'https://mock-direct.example.com/live.mp4'
+    ].join('\n')
+    const e2e = { imported: false, hlsFailoverOk: false, directProxyRetryOk: false, contextMenuOk: false, mockRequests }
+    try {
+      e2e.imported = await evaluate(`window.__tvAtlas.importCustomM3uText(${JSON.stringify(mockM3u)}, 'smoke-mock')`)
+      if (!e2e.imported) failures.push('mock M3U import failed')
+      const startedHls = e2e.imported && await evaluate(`(() => {
+        const st = window.__tvAtlas.state().customStations.find(s => s.tvgId === 'smoke-hls')
+        if (!st) return false
+        window.__tvAtlas.clearPlaybackTrace()
+        window.__tvAtlas.startPlayback(st)
+        return true
+      })()`)
+      e2e.hlsFailoverOk = Boolean(startedHls) && await waitFor(`(() => {
+        const trace = window.__tvAtlas.playbackTrace() || []
+        const src = window.__tvAtlas.playbackSource()
+        return trace.some(e => e.type === 'failover' && e.from === 0 && e.to === 1) &&
+          trace.some(e => e.type === 'error' && e.sourceIndex === 0 && e.regional === true) &&
+          trace.some(e => e.type === 'start' && e.sourceIndex === 1 && e.failover === true) &&
+          src.index === 1 && src.count === 2 && src.proxied === true
+      })()`, 20000)
+      if (!e2e.hlsFailoverOk) {
+        const debug = await evaluate(`({ trace: window.__tvAtlas.playbackTrace(), source: window.__tvAtlas.playbackSource(), error: window.__tvAtlas.state().streamError })`)
+        failures.push('mock HLS mirror failover E2E failed: ' + JSON.stringify(debug))
+      } else {
+        await sleep(500)
+        if (!mockRequests.some(item => item.host === 'mock-hls-2')) failures.push('mock HLS failover never requested second mirror')
+      }
+      await evaluate(`window.__tvAtlas.stopPlayer()`)
+      await sleep(150)
+
+      const directRequestOffset = mockRequests.length
+      const startedDirect = e2e.imported && await evaluate(`(() => {
+        const st = window.__tvAtlas.state().customStations.find(s => s.tvgId === 'smoke-direct')
+        if (!st) return false
+        window.__tvAtlas.clearPlaybackTrace()
+        window.__tvAtlas.startPlayback(st)
+        return true
+      })()`)
+      e2e.directProxyRetryOk = Boolean(startedDirect) && await waitFor(`(() => {
+        const trace = window.__tvAtlas.playbackTrace() || []
+        const src = window.__tvAtlas.playbackSource()
+        return trace.some(e => e.type === 'start' && e.sourceIndex === 0 && e.proxy === false) &&
+          trace.some(e => e.type === 'error' && e.sourceIndex === 0 && e.action === 'proxy-retry') &&
+          trace.some(e => e.type === 'proxy-retry' && e.sourceIndex === 0) &&
+          trace.some(e => e.type === 'start' && e.sourceIndex === 0 && e.proxy === true) &&
+          src.proxied === true && src.proxyRetried === true
+      })()`, 12000)
+      const directRequests = mockRequests.slice(directRequestOffset)
+      if (!e2e.directProxyRetryOk) {
+        const debug = await evaluate(`({ trace: window.__tvAtlas.playbackTrace(), source: window.__tvAtlas.playbackSource(), error: window.__tvAtlas.state().streamError })`)
+        failures.push('mock direct -> /stream proxy retry E2E failed: ' + JSON.stringify(debug))
+      } else if (!directRequests.some(item => item.host === 'mock-direct' && item.viaRelay === false) ||
+                 !directRequests.some(item => item.host === 'mock-direct' && item.viaRelay === true)) {
+        failures.push('mock direct proxy retry did not issue both direct and relay requests: ' + JSON.stringify(directRequests))
+      }
+      await evaluate(`window.__tvAtlas.stopPlayer()`)
+      await sleep(150)
+
+      e2e.contextMenuOk = await evaluate(`(() => {
+        const row = document.querySelector('#listRows .station-row')
+        const menu = document.getElementById('rowContextMenu')
+        const button = document.getElementById('rowCopyUrlBtn')
+        if (!row || !menu || !button) return false
+        row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 90 }))
+        const opened = !menu.hidden && button.textContent.indexOf('脱敏') >= 0
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        return opened && menu.hidden
+      })()`)
+      if (!e2e.contextMenuOk) failures.push('channel context menu E2E failed')
+    } catch (error) {
+      failures.push('mock E2E error: ' + String((error && error.message) || error))
+    }
+    if (exceptions.length && !failures.some(item => item.indexOf('renderer exceptions') === 0)) {
+      failures.push('renderer exceptions: ' + exceptions.join(' | '))
+    }
+    const output = { ok: failures.length === 0, failures, snapshot, e2e, exceptions }
     process.stdout.write(JSON.stringify(output, null, 2) + '\n')
     process.exitCode = failures.length ? 1 : 0
   } catch (error) {

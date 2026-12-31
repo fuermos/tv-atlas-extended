@@ -110,6 +110,9 @@
           <div class="list-empty" id="listEmpty" hidden></div>
           <div class="list-loading" id="listLoading" hidden>LOADING CHANNELS</div>
         </div>
+        <div class="context-menu" id="rowContextMenu" role="menu" aria-label="频道操作" hidden>
+          <button class="context-menu-item" id="rowCopyUrlBtn" type="button" role="menuitem">复制频道地址（已脱敏）</button>
+        </div>
 
         <div class="player-panel" id="playerPanel">
           <div class="player-info">
@@ -622,6 +625,8 @@
   <script src="subtitle-diagnostics.js"></script>
   <script src="custom-source.js"></script>
   <script src="view-helpers.js"></script>
+  <script src="playback-controller.js"></script>
+  <script src="subtitle-settings.js"></script>
   <script src="tts-player.js"></script>
   <script src="app.js"></script>
 </body>

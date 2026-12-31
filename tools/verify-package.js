@@ -8,9 +8,33 @@ const fs = require('fs')
 const path = require('path')
 
 const rootDir = path.resolve(__dirname, '..')
-const asarPath = process.env.ASAR_PATH
-  ? path.resolve(process.env.ASAR_PATH)
-  : path.resolve(rootDir, 'dist', 'win-unpacked', 'resources', 'app.asar')
+
+function resolveAsarPath() {
+  if (process.env.ASAR_PATH) return path.resolve(process.env.ASAR_PATH)
+  const candidates = [
+    path.resolve(rootDir, 'dist', 'win-unpacked', 'resources', 'app.asar'),
+    path.resolve(rootDir, 'dist', 'linux-unpacked', 'resources', 'app.asar'),
+    path.resolve(rootDir, 'dist', 'mac', 'TV Atlas.app', 'Contents', 'Resources', 'app.asar'),
+    path.resolve(rootDir, 'dist', 'mac-arm64', 'TV Atlas.app', 'Contents', 'Resources', 'app.asar'),
+    path.resolve(rootDir, 'dist', 'mac-x64', 'TV Atlas.app', 'Contents', 'Resources', 'app.asar')
+  ]
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate
+  }
+  const distDir = path.resolve(rootDir, 'dist')
+  if (fs.existsSync(distDir)) {
+    try {
+      for (const name of fs.readdirSync(distDir)) {
+        if (!/^mac/i.test(name)) continue
+        const candidate = path.resolve(distDir, name, 'TV Atlas.app', 'Contents', 'Resources', 'app.asar')
+        if (fs.existsSync(candidate)) return candidate
+      }
+    } catch (error) { /* fall through to default path */ }
+  }
+  return candidates[0]
+}
+
+const asarPath = resolveAsarPath()
 
 const REQUIRED_ENTRIES = [
   '/main.js',
@@ -29,7 +53,9 @@ const REQUIRED_ENTRIES = [
   '/renderer/web-bridge.js',
   '/renderer/subtitle-diagnostics.js',
   '/renderer/custom-source.js',
-  '/renderer/view-helpers.js'
+  '/renderer/view-helpers.js',
+  '/renderer/playback-controller.js',
+  '/renderer/subtitle-settings.js'
 ]
 
 const FORBIDDEN_PATTERNS = [

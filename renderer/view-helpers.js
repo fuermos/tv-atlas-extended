@@ -104,6 +104,7 @@
         { input: 'GLOBE WHEEL', action: 'Zoom' },
         { input: 'CLICK SIGNAL', action: 'Play channel' },
         { input: 'CLICK COUNTRY', action: 'Browse channels' },
+        { input: 'RIGHT-CLICK CHANNEL', action: 'Copy redacted stream URL' },
         { input: 'VIDEO TITLE', action: 'Drag video window' },
         { input: 'DOUBLE CLICK', action: 'Enlarge or restore video' },
         { input: 'EXPAND BUTTON', action: 'Enlarge or restore video' },
@@ -111,6 +112,18 @@
       ]
     }
   ]
+
+  function copyableStationUrl(station, stationSourcesFn, redactUrlFn) {
+    if (!station || typeof station !== 'object') return ''
+    let sources = []
+    if (typeof stationSourcesFn === 'function') {
+      try { sources = stationSourcesFn(station) || [] } catch (error) { sources = [] }
+    }
+    const raw = Array.isArray(sources) && sources.length ? sources[0] : (station.url || '')
+    if (!raw) return ''
+    if (typeof redactUrlFn === 'function') return redactUrlFn(raw)
+    return String(raw)
+  }
 
   function buildHelpHtml(includeSubtitles, escape) {
     const htmlEscape = typeof escape === 'function' ? escape : value => String(value == null ? '' : value)
@@ -138,6 +151,7 @@
     playerStatusText,
     countryDisplayParts,
     describeMediaError,
+    copyableStationUrl,
     buildHelpHtml,
     CONTROL_SECTIONS
   }

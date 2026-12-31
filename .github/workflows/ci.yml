@@ -92,6 +92,58 @@ jobs:
         env:
           SMOKE_EXE: dist\win-unpacked\TV Atlas.exe
 
+  package-unix:
+    name: Package + asar smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            build: npx electron-builder --linux --dir --x64
+          - os: macos-latest
+            build: npx electron-builder --mac --dir
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+          npm_config_onnxruntime_node_install_cuda: skip
+
+      - name: Build unpacked app
+        run: ${{ matrix.build }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+
+      - name: Verify packaged asar contents
+        run: node tools/verify-package.js
+
+      - name: Resolve packaged executable
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            echo "SMOKE_EXE=$PWD/dist/linux-unpacked/tv-atlas" >> "$GITHUB_ENV"
+          else
+            app=$(find "$PWD/dist" -maxdepth 3 -type d -name '*.app' | head -n 1)
+            echo "SMOKE_EXE=$app/Contents/MacOS/TV Atlas" >> "$GITHUB_ENV"
+          fi
+
+      - name: Packaged app smoke probe (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node tools/electron-smoke.js
+
+      - name: Packaged app smoke probe (macOS)
+        if: runner.os == 'macOS'
+        run: node tools/electron-smoke.js
+
   audit:
     name: Dependency audit (production)
     runs-on: ubuntu-latest
