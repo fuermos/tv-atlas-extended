@@ -6,6 +6,12 @@
 
 ## 功能特性
 
+- **多线路测速优选、外置 ASR 验收 CLI 与 Radio Browser 契约守卫（1.14.0 已发布）**
+  - **外置 ASR 验收 CLI**：新增 `tools/asr-connection-check.js` 与 `npm run asr:check`，复用字幕引擎 `testExternalAsr`，支持超时、模型、鉴权环境变量与 JSON 输出；仅输出脱敏 endpoint/耗时/HTTP 状态/错误分类，不打印 API Key、原始 URL 或响应正文；`tests/v1140-features.test.js` 用本地 HTTP mock 覆盖 200/401/缺 URL 并断言密钥不泄露。当前无真实局域网 ASR 端点，真实验收待提供端点。
+  - **多线路测速与优选**：新增 `renderer/source-quality.js`（`TVSourceQuality`：延迟/重定向评分 0–100、等级、地区受限与固定错误分类、最多 8 线路排序、脱敏会话摘要最多 200 条）与 `renderer/row-actions.js`（`TVRowActions`：右键菜单复制脱敏地址 + 多线路并发测速，完成后自动选择最佳线路、1.8s 关闭，失败保留当前线路，单线路隐藏测速）；`renderer/playback-controller.js` 新增 `normalizeSourceOrder` 保证从最佳线路起遍历全部线路且不重复。
+  - **Radio Browser 契约守卫**：新增 `server/radio-api.js` 统一生成世界/随机/国家/搜索路径，布尔参数固定小写 `true`，标签搜索保持 `/json/stations/search?tag=...&limit=80`；`server/core.js` 改为调用该模块。
+  - **渲染器继续拆分**：`renderer/app.js` 从 3,469 行 / 143,780 bytes 降至 3,421 行 / 141,564 bytes，右键菜单与测速逻辑迁入独立模块。
+  - **验证**：Windows 170 pass / 0 fail / 0 skipped、Linux Docker 169 pass / 0 fail / 1 skipped，`npm audit --omit=dev` 0 漏洞；源码/打包版 Electron smoke、UI 探针、`verify-package.js` 通过；四平台包在 `release-1.14.0/`。
 - **CI 跨平台打包校验、渲染器继续拆分与直连失败代理重试（1.13.0 已发布）**
   - **CI 打包校验**：GitHub Actions 新增 `package-unix` 矩阵 job，在 `ubuntu-latest` 与 `macos-latest` 构建解包应用，运行跨平台 `tools/verify-package.js` 校验 asar 版本/必需模块/无模型，并用 `SMOKE_EXE` 执行打包版 Electron smoke；`tools/electron-smoke.js` 新增基于 CDP `Fetch.enable` 的本地 mock HLS/direct 流 E2E，验证 HLS 403 故障切换与直连失败经同源代理重试，不依赖外网。
   - **渲染器继续拆分**：新增 `renderer/playback-controller.js`（播放控制器、故障切换、YouTube、健康记录与脱敏 trace）与 `renderer/subtitle-settings.js`（字幕弹窗、样式预览、TTS、字幕历史、内置/外置 ASR 测试与诊断复制）；`renderer/app.js` 从 4,473 行 / 199,249 bytes 降至 3,469 行 / 143,780 bytes（约 -22% 行数）。
@@ -171,7 +177,13 @@ npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux
 
 Windows 下实时字幕默认启用内置本地模型（SenseVoice / Whisper）与系统回环采集；**1.5.0 起字幕模型仅随 Windows 包打包**（`build.win.extraResources`），Linux / macOS 包不包含 `sensevoice` / `whisper` / `smart-turn` 模型，无需执行 `npm run model:fetch` 即可构建。**1.6.0 起 Linux / macOS 支持实验性实时字幕**：需在字幕设置勾选「实验性：允许 Linux/macOS 采集系统音频」并配置外置 ASR 地址（Linux 需要 PulseAudio / PipeWire loopback；macOS 13+ 需要屏幕录制权限）；默认关闭、仅外置 ASR，Web 版不启用实时字幕（1.3.0 起 TV/Radio 双源、字幕/翻译双开关、多主题自定义配色在所有桌面平台可用）。
 
-当前源码版本为 1.13.0（**已发布 GitHub Release [`v1.13.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.13.0)**；按巡检日报 P0 建议落地 CI 跨平台打包校验与 mock HLS 故障切换 E2E、渲染器继续拆分、直连失败同源代理重试与频道右键复制脱敏地址，详见 [releases/v1.13.0.md](docs/wiki/releases/v1.13.0.md)）。`release-1.13.0/` 发布包（未签名，四平台，旧 `release-1.2.0`–`release-1.12.0` 全部保留）：
+当前源码版本为 1.14.0（**已发布 GitHub Release [`v1.14.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.14.0)**；按 2027-01-01 巡检改进建议落地外置 ASR 验收 CLI、多线路测速质量评分与优选、Radio Browser API 契约守卫及继续拆分 `renderer/app.js`，详见 [releases/v1.14.0.md](docs/wiki/releases/v1.14.0.md)）。`release-1.14.0/` 发布包（未签名，四平台，旧 `release-1.2.0`–`release-1.13.0` 全部保留）：
+
+- `TV-Atlas-1.14.0-win-x64.exe`（427,763,747 bytes，SHA-256 `045122357901E075D422EEC3FC6068097FCC87DC7EE7D6AB1091F11B6F25E301`）：Windows 10/11 x64 便携单文件，含完整字幕模型；`verify-package.js` 通过（版本 1.14.0，697 files，2,308,336 bytes，无模型）；打包版探针通过（新渲染器模块、测速菜单、mock HLS/direct 故障切换与代理重试检查）。
+- `TV-Atlas-1.14.0-linux-x64.AppImage`（145,416,913 bytes，SHA-256 `1321BC95514916AD7FAB794D5B1FB4B19A0BBCDBB9DAD272D87ACB7C645593B9`）：Linux x64 AppImage，不含字幕模型；asar 核验 698 files、版本 1.14.0、含 `source-quality.js`/`row-actions.js`/`server/radio-api.js`、无模型。
+- `TV-Atlas-1.14.0-mac-x64.zip`（139,945,352 bytes，SHA-256 `2C3C4AE93BEBBD7557D47BC0776AAE4805DE27BFDDB8981B2C0064DA3CAF6043`）、`TV-Atlas-1.14.0-mac-arm64.zip`（135,794,516 bytes，SHA-256 `0AF27A70384CBD3D25293E049162AA7A6A0333F2D83977698E158A61F93D5F7C`）：macOS Intel / Apple Silicon zip，不含字幕模型，`unzip -tq` 无错误、`Info.plist` 版本 1.14.0。
+
+上一已发布版本为 1.13.0（**GitHub Release [`v1.13.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.13.0)**；按巡检日报 P0 建议落地 CI 跨平台打包校验与 mock HLS 故障切换 E2E、渲染器继续拆分、直连失败同源代理重试与频道右键复制脱敏地址，详见 [releases/v1.13.0.md](docs/wiki/releases/v1.13.0.md)）；其发布包保留在 `release-1.13.0/`：
 
 - `TV-Atlas-1.13.0-win-x64.exe`（427,757,872 bytes，SHA-256 `70DF2FA15D1140F063C604B6D14863CA53AB05EBE812F4CBF29FC53F12784F96`）：Windows 10/11 x64 便携单文件，含完整字幕模型；`verify-package.js` 通过（版本 1.13.0，694 files，2,285,426 bytes，无模型）；打包版探针通过（新渲染器模块、mock HLS/direct 故障切换与代理重试、右键菜单检查）。
 - `TV-Atlas-1.13.0-linux-x64.AppImage`（145,412,703 bytes，SHA-256 `8719FDC73E411567AC3BA4FEB6391DE47C70777205AE15BF325B71C9F580EBDC`）：Linux x64 AppImage，不含字幕模型；asar 核验 695 files、版本 1.13.0、含播放与字幕设置新模块、无模型。
