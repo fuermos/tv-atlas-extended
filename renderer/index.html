@@ -111,6 +111,7 @@
           <div class="list-loading" id="listLoading" hidden>LOADING CHANNELS</div>
         </div>
         <div class="context-menu" id="rowContextMenu" role="menu" aria-label="频道操作" hidden>
+          <button class="context-menu-item" id="rowSpeedTestBtn" type="button" role="menuitem" title="探测各线路并切换到可用且延迟最低的线路" hidden>测速并选择最佳线路</button>
           <button class="context-menu-item" id="rowCopyUrlBtn" type="button" role="menuitem">复制频道地址（已脱敏）</button>
         </div>
 
@@ -625,6 +626,8 @@
   <script src="subtitle-diagnostics.js"></script>
   <script src="custom-source.js"></script>
   <script src="view-helpers.js"></script>
+  <script src="source-quality.js"></script>
+  <script src="row-actions.js"></script>
   <script src="playback-controller.js"></script>
   <script src="subtitle-settings.js"></script>
   <script src="tts-player.js"></script>

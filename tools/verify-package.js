@@ -43,6 +43,7 @@ const REQUIRED_ENTRIES = [
   '/artwork-proxy.js',
   '/stream-probe.js',
   '/server/core.js',
+  '/server/radio-api.js',
   '/renderer/app.js',
   '/renderer/index.html',
   '/renderer/styles.css',
@@ -54,6 +55,8 @@ const REQUIRED_ENTRIES = [
   '/renderer/subtitle-diagnostics.js',
   '/renderer/custom-source.js',
   '/renderer/view-helpers.js',
+  '/renderer/source-quality.js',
+  '/renderer/row-actions.js',
   '/renderer/playback-controller.js',
   '/renderer/subtitle-settings.js'
 ]

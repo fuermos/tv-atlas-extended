@@ -104,7 +104,7 @@
         { input: 'GLOBE WHEEL', action: 'Zoom' },
         { input: 'CLICK SIGNAL', action: 'Play channel' },
         { input: 'CLICK COUNTRY', action: 'Browse channels' },
-        { input: 'RIGHT-CLICK CHANNEL', action: 'Copy redacted stream URL' },
+        { input: 'RIGHT-CLICK CHANNEL', action: 'Copy URL or test best line' },
         { input: 'VIDEO TITLE', action: 'Drag video window' },
         { input: 'DOUBLE CLICK', action: 'Enlarge or restore video' },
         { input: 'EXPAND BUTTON', action: 'Enlarge or restore video' },

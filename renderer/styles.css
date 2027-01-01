@@ -1606,3 +1606,9 @@ select:focus-visible,
   outline: none;
 }
 .context-menu-item.copied { color: var(--accent, #7c7ca8); }
+.context-menu-item:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.context-menu-item:disabled:hover,
+.context-menu-item:disabled:focus-visible { background: transparent; }

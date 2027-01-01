@@ -16,6 +16,7 @@ const net = require('net')
 const { Readable } = require('stream')
 const { createArtworkProxy } = require('../artwork-proxy')
 const { createHostLimiter, pinnedRequest, parseRetryAfterMs } = require('../network-guard.js')
+const radioApi = require('./radio-api.js')
 
 let VERSION = '1.3.0'
 try {
@@ -823,7 +824,7 @@ function createCore(options = {}) {
     const names = countryNamesCache || await readCountryNames()
     return cachedRadioFetch(
       path.join(RADIO_DIR, 'world.json'),
-      '/json/stations/search?has_geo_info=true&hidebroken=true&order=clickcount&reverse=true&limit=500',
+      radioApi.WORLD_PATH,
       names,
       500
     )
@@ -835,7 +836,7 @@ function createCore(options = {}) {
     const names = countryNamesCache || await readCountryNames()
     const rows = await cachedRadioFetch(
       path.join(RADIO_COUNTRY_DIR, `${upper}.json`),
-      `/json/stations/search?countrycode=${encodeURIComponent(upper)}&hidebroken=true&order=clickcount&reverse=true&limit=500`,
+      radioApi.countryStationsPath(upper),
       names,
       500
     )
@@ -865,10 +866,10 @@ function createCore(options = {}) {
     if (cached && cached.expires > Date.now()) return cached.rows
 
     const names = countryNamesCache || await readCountryNames()
-    const encoded = encodeURIComponent(trimmed)
+    const paths = radioApi.searchPaths(trimmed)
     const [nameRaw, tagRaw] = await Promise.all([
-      radioFetch(`/json/stations/search?name=${encoded}&hidebroken=true&order=clickcount&reverse=true&limit=120`).catch(() => null),
-      radioFetch(`/json/stations/search?tag=${encoded}&hidebroken=true&order=clickcount&reverse=true&limit=80`).catch(() => null)
+      radioFetch(paths.name).catch(() => null),
+      radioFetch(paths.tag).catch(() => null)
     ])
     let rows = []
     if (nameRaw || tagRaw) {
@@ -899,7 +900,7 @@ function createCore(options = {}) {
   async function radioRandomStations(excluded) {
     let rows = []
     try {
-      const raw = await radioFetch('/json/stations/search?has_geo_info=true&hidebroken=true&order=random&limit=160')
+      const raw = await radioFetch(radioApi.RANDOM_PATH)
       const names = countryNamesCache || await readCountryNames()
       rows = normalizeRadioRows(raw, names)
     } catch (error) {

@@ -134,8 +134,15 @@ async function run() {
         subtitleSettingsModule: typeof window.TVSubtitleSettings,
         subtitleSettingsApi: typeof (window.TVSubtitleSettings && window.TVSubtitleSettings.createSubtitleSettingsController),
         playbackTraceApi: typeof (window.__tvAtlas && window.__tvAtlas.playbackTrace),
+        sourceQualityModule: typeof window.TVSourceQuality,
+        sourceQualityApi: typeof (window.TVSourceQuality && window.TVSourceQuality.rankStation),
+        sourceQualityScore: window.TVSourceQuality ? window.TVSourceQuality.scoreProbe({ ok: true, status: 200, elapsedMs: 100 }).score : -1,
+        sourceQualityDebugApi: typeof (window.__tvAtlas && window.__tvAtlas.sourceQuality),
+        rowActionsModule: typeof window.TVRowActions,
+        rowActionsApi: typeof (window.TVRowActions && window.TVRowActions.createRowActionsController),
         rowContextMenu: Boolean(document.getElementById('rowContextMenu')),
         rowCopyUrlBtn: Boolean(document.getElementById('rowCopyUrlBtn')),
+        rowSpeedTestBtn: Boolean(document.getElementById('rowSpeedTestBtn')),
         searchLabel: document.getElementById('searchInput') && document.getElementById('searchInput').getAttribute('aria-label'),
         listTabindex: document.getElementById('stationList') && document.getElementById('stationList').getAttribute('tabindex')
       }
@@ -167,7 +174,11 @@ async function run() {
     if (snapshot.playbackControllerModule !== 'object' || snapshot.playbackControllerApi !== 'function') failures.push('playback controller module missing')
     if (snapshot.subtitleSettingsModule !== 'object' || snapshot.subtitleSettingsApi !== 'function') failures.push('subtitle settings module missing')
     if (snapshot.playbackTraceApi !== 'function') failures.push('playback trace debug API missing')
-    if (!snapshot.rowContextMenu || !snapshot.rowCopyUrlBtn) failures.push('channel context menu missing')
+    if (snapshot.sourceQualityModule !== 'object' || snapshot.sourceQualityApi !== 'function') failures.push('source quality module missing')
+    if (snapshot.sourceQualityScore !== 100) failures.push('source quality scoring returned unexpected value')
+    if (snapshot.sourceQualityDebugApi !== 'function') failures.push('source quality debug API missing')
+    if (snapshot.rowActionsModule !== 'object' || snapshot.rowActionsApi !== 'function') failures.push('row actions module missing')
+    if (!snapshot.rowContextMenu || !snapshot.rowCopyUrlBtn || !snapshot.rowSpeedTestBtn) failures.push('channel context menu missing')
     if (!snapshot.searchLabel) failures.push('search aria-label missing')
     if (snapshot.listTabindex !== '0') failures.push('station list not focusable')
 
@@ -305,7 +316,8 @@ async function run() {
         const row = document.querySelector('#listRows .station-row')
         const menu = document.getElementById('rowContextMenu')
         const button = document.getElementById('rowCopyUrlBtn')
-        if (!row || !menu || !button) return false
+        const speed = document.getElementById('rowSpeedTestBtn')
+        if (!row || !menu || !button || !speed) return false
         row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 90 }))
         const opened = !menu.hidden && button.textContent.indexOf('脱敏') >= 0
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))

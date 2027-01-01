@@ -13,6 +13,8 @@
   const SH = window.TVSourceHealth
   const US = window.TVUrlSafety
   const VH = window.TVViewHelpers
+  const SQ = window.TVSourceQuality
+  const RA = window.TVRowActions
   const SD = window.TVSubtitleDiagnostics
   const describeMediaError = VH.describeMediaError
   const radioGlowColor = VH.radioGlowColor
@@ -133,7 +135,7 @@
     videoPlayer: $('videoPlayer'), youtubeFrame: $('youtubeFrame'),
     sidebar: $('sidebar'), tabs: $('tabs'), tabMarker: $('tabMarker'),
     stationList: $('stationList'), listContent: $('listContent'), listRows: $('listRows'),
-    rowContextMenu: $('rowContextMenu'), rowCopyUrlBtn: $('rowCopyUrlBtn'),
+    rowContextMenu: $('rowContextMenu'), rowSpeedTestBtn: $('rowSpeedTestBtn'), rowCopyUrlBtn: $('rowCopyUrlBtn'),
     listEmpty: $('listEmpty'), listLoading: $('listLoading'),
     playerPanel: $('playerPanel'), stationLogo: $('stationLogo'), stationLogoImg: $('stationLogoImg'),
     nowPlaying: $('nowPlaying'), trackLine: $('trackLine'), playerStatus: $('playerStatus'),
@@ -151,6 +153,7 @@
     libraries: { tv: null, radio: null },
     customStations: [],
     sourceHealth: {},
+    sourceQuality: {},
     epgUrl: '',
     epg: { channels: [], channelNames: {}, programmes: [], byChannel: {} },
     epgLoadedAt: 0,
@@ -605,8 +608,10 @@
     if (cooling.active) classes.push('cooling')
     if (regional) classes.push('regional')
     const details = M.stationDetails(station, 2)
+    const qualityMeta = SQ ? SQ.formatQualityBadge(S.sourceQuality && S.sourceQuality[station.uuid], sourceCount) : ''
     const meta = details +
       (sourceCount > 1 ? ' · ' + sourceCount + ' 线路' : '') +
+      (qualityMeta ? ' · ' + qualityMeta : '') +
       (regional ? ' · 地区受限（Regional）' : '') +
       (cooling.active ? ' · 冷却中（' + SH.formatRemaining(cooling.remainingMs) + '）' : '')
     const logoSrc = artworkSrc(station.favicon)
@@ -680,82 +685,6 @@
       row.setAttribute('aria-selected', selected ? 'true' : 'false')
     }
     syncListActiveDescendant()
-  }
-
-  // --------------------------------------------------------- row context menu
-  let rowContextStation = null
-  let rowContextResetTimer = null
-
-  function hideRowContextMenu(restoreFocus) {
-    if (!el.rowContextMenu || el.rowContextMenu.hidden) return
-    el.rowContextMenu.hidden = true
-    if (el.rowCopyUrlBtn) {
-      el.rowCopyUrlBtn.classList.remove('copied')
-      el.rowCopyUrlBtn.textContent = '复制频道地址（已脱敏）'
-    }
-    clearTimeout(rowContextResetTimer)
-    rowContextResetTimer = null
-    rowContextStation = null
-    if (restoreFocus && el.stationList && typeof el.stationList.focus === 'function') el.stationList.focus()
-  }
-
-  function showRowContextMenuAt(station, x, y) {
-    if (!el.rowContextMenu || !el.rowCopyUrlBtn || !station) return
-    clearTimeout(rowContextResetTimer)
-    rowContextResetTimer = null
-    rowContextStation = station
-    el.rowCopyUrlBtn.classList.remove('copied')
-    el.rowCopyUrlBtn.textContent = '复制频道地址（已脱敏）'
-    el.rowContextMenu.hidden = false
-    const rect = el.rowContextMenu.getBoundingClientRect()
-    const left = Math.max(8, Math.min(Number(x) || 8, Math.max(8, window.innerWidth - rect.width - 8)))
-    const top = Math.max(8, Math.min(Number(y) || 8, Math.max(8, window.innerHeight - rect.height - 8)))
-    el.rowContextMenu.style.left = left + 'px'
-    el.rowContextMenu.style.top = top + 'px'
-    try { el.rowCopyUrlBtn.focus({ preventScroll: true }) } catch (error) { el.rowCopyUrlBtn.focus() }
-  }
-
-  function openRowContextMenuForEvent(event) {
-    const target = event.target && event.target.closest ? event.target.closest('.station-row') : null
-    if (!target) return
-    const index = Number(target.dataset.index)
-    const station = displayStations()[index]
-    if (!station) return
-    event.preventDefault()
-    showRowContextMenuAt(station, event.clientX, event.clientY)
-  }
-
-  function openRowContextMenuForSelection() {
-    if (!S.selectedStation) return
-    const uuid = String(S.selectedStation.uuid || '').replace(/"/g, '\\"')
-    const row = el.listRows && uuid ? el.listRows.querySelector(`[data-uuid="${uuid}"]`) : null
-    if (row && typeof row.getBoundingClientRect === 'function') {
-      const rect = row.getBoundingClientRect()
-      showRowContextMenuAt(S.selectedStation, rect.left + 24, rect.top + Math.min(rect.height, 44))
-    } else {
-      showRowContextMenuAt(S.selectedStation, 24, 120)
-    }
-  }
-
-  async function copyRowContextStationUrl() {
-    if (!rowContextStation || !el.rowCopyUrlBtn) return
-    const text = VH.copyableStationUrl(rowContextStation, stationSources, US.redactUrl)
-    if (!text) {
-      hideRowContextMenu(true)
-      return
-    }
-    try {
-      if (TA && typeof TA.clipboardWrite === 'function') await TA.clipboardWrite(text)
-      else if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') await navigator.clipboard.writeText(text)
-      else throw new Error('clipboard unavailable')
-      el.rowCopyUrlBtn.textContent = '已复制脱敏地址'
-      el.rowCopyUrlBtn.classList.add('copied')
-      clearTimeout(rowContextResetTimer)
-      rowContextResetTimer = setTimeout(() => hideRowContextMenu(true), 1200)
-    } catch (error) {
-      el.rowCopyUrlBtn.textContent = '复制失败，请重试'
-      el.rowCopyUrlBtn.classList.add('copied')
-    }
   }
 
   function emptyStateText() {
@@ -1280,7 +1209,7 @@
     playStation(S.selectedStation, playlistScope(), displayStations())
   }
 
-  function playStation(station, scope, stations, keepPlaylist) {
+  function playStation(station, scope, stations, keepPlaylist, options) {
     if (!station) return
     if (!keepPlaylist) {
       const source = Array.isArray(stations) && stations.length ? stations : [station]
@@ -1295,7 +1224,7 @@
         S.playlistIndex = 0
       }
     }
-    startPlayback(station)
+    startPlayback(station, options)
   }
 
   const playback = window.TVPlaybackController.createPlaybackController({
@@ -1331,6 +1260,32 @@
     startPlayback, pausePlayback, resumePaused, stopPlayer, resumeStopped, retryCurrent,
     toggleOrRetry, stepPlaylist, getSourceState, getTrace, clearTrace
   } = playback
+
+  const rowActions = RA.createRowActionsController({
+    el, SQ,
+    displayStations,
+    stationSources,
+    copyableStationUrl: VH.copyableStationUrl,
+    redactUrl: US.redactUrl,
+    writeClipboard: async text => {
+      if (TA && typeof TA.clipboardWrite === 'function') return TA.clipboardWrite(text)
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') return navigator.clipboard.writeText(text)
+      throw new Error('clipboard unavailable')
+    },
+    probe: url => {
+      if (!TA || typeof TA.radioProbe !== 'function') return Promise.reject(new Error('probe unavailable'))
+      return TA.radioProbe(url)
+    },
+    getSelectedStation: () => S.selectedStation,
+    getQuality: uuid => (S.sourceQuality && S.sourceQuality[uuid]) || null,
+    setQuality: (uuid, record) => {
+      S.sourceQuality = SQ.storeQualityRecord(S.sourceQuality, uuid, record)
+      renderList(true)
+    },
+    playBest: (station, sourceIndex) => {
+      playStation(station, playlistScope(), displayStations(), false, { sourceIndex })
+    }
+  })
 
   // ----------------------------------------------------------------- subtitles
   let subtitleActive = false
@@ -2886,12 +2841,7 @@
       syncRowClasses()
       updateGlobeSelected()
     })
-    el.listRows.addEventListener('contextmenu', openRowContextMenuForEvent)
-    if (el.rowCopyUrlBtn) el.rowCopyUrlBtn.addEventListener('click', () => { void copyRowContextStationUrl() })
-    document.addEventListener('pointerdown', event => {
-      if (!el.rowContextMenu || el.rowContextMenu.hidden) return
-      if (!el.rowContextMenu.contains(event.target)) hideRowContextMenu(false)
-    }, true)
+    rowActions.bind()
 
     // Zoom controls
     el.zoomInBtn.addEventListener('click', event => { globe.zoomIn(); event.currentTarget.blur() })
@@ -3092,15 +3042,15 @@
       if (el.rowContextMenu && !el.rowContextMenu.hidden) {
         if (event.key === 'Escape') {
           event.preventDefault()
-          hideRowContextMenu(true)
+          rowActions.hide(true)
           return
         }
-        if (event.key === 'Tab') hideRowContextMenu(false)
+        if (event.key === 'Tab') rowActions.hide(false)
       }
       if ((event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) &&
           (document.activeElement === el.stationList || el.listRows.contains(document.activeElement))) {
         event.preventDefault()
-        openRowContextMenuForSelection()
+        rowActions.openForSelection()
         return
       }
       if (el.subtitleModal && !el.subtitleModal.hidden) {
@@ -3405,6 +3355,8 @@
           return S.sourceHealth
         },
         sourceHealth: () => Object.assign({}, S.sourceHealth),
+        sourceQuality: () => Object.assign({}, S.sourceQuality),
+        speedTestStation: station => rowActions.testStation(station),
         stepPlaylist,
         customState: () => ({
           stations: S.customStations.map(station => Object.assign({}, station, {

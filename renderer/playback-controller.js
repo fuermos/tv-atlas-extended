@@ -13,10 +13,32 @@
 
   const MAX_TRACE = 80
 
+  // Build a complete failover order: caller-preferred indexes first, then any
+  // missing indexes in their original order. This lets the speed-test flow start
+  // on the best line while still falling back to every other line exactly once.
+  function normalizeSourceOrder(order, count, preferredIndex) {
+    const total = Math.max(0, Math.floor(Number(count) || 0))
+    if (!total) return []
+    const result = []
+    const seen = new Set()
+    const append = value => {
+      const index = Math.floor(Number(value))
+      if (!Number.isInteger(index) || index < 0 || index >= total || seen.has(index)) return
+      seen.add(index)
+      result.push(index)
+    }
+    if (Array.isArray(order)) {
+      for (const value of order) append(value)
+    }
+    append(preferredIndex)
+    for (let index = 0; index < total; index += 1) append(index)
+    return result
+  }
+
   // Pure decision helper used by handleStreamError. Keeps the retry order
   // explicit and unit-testable:
   //   1. direct non-HLS public TV source fails  -> same source through /stream once
-  //   2. any source fails                       -> next mirror line
+  //   2. any source fails                       -> next mirror line (respecting sourceOrder)
   //   3. last source fails                      -> final stream error
   function decidePlaybackFailure(input) {
     const s = input && typeof input === 'object' ? input : {}
@@ -26,6 +48,14 @@
     }
     const index = Math.max(0, Math.floor(Number(s.sourceIndex) || 0))
     const count = Math.max(0, Math.floor(Number(s.sourceCount) || 0))
+    if (Array.isArray(s.sourceOrder) && s.sourceOrder.length) {
+      const order = normalizeSourceOrder(s.sourceOrder, count, index)
+      const position = order.indexOf(index)
+      if (position >= 0 && position + 1 < order.length) {
+        return { action: 'failover', nextIndex: order[position + 1] }
+      }
+      return { action: 'final' }
+    }
     if (index + 1 < count) return { action: 'failover', nextIndex: index + 1 }
     return { action: 'final' }
   }
@@ -63,6 +93,7 @@
     let healthOutcomeToken = 0
     let currentSourceIndex = 0
     let currentSourceCount = 0
+    let currentSourceOrder = []
     let currentSourceUrl = ''
     let currentSourceRegional = false
     let currentSourceUsesProxy = false
@@ -165,6 +196,10 @@
       const sourceIndex = Math.max(0, Math.min(sources.length ? sources.length - 1 : 0, Math.floor(Number(opts.sourceIndex) || 0)))
       const failover = opts.failover === true
       const wantsProxy = opts.viaProxy === true
+      const requestedOrder = Array.isArray(opts.sourceOrder)
+        ? opts.sourceOrder
+        : (failover && currentSourceOrder.length ? currentSourceOrder : null)
+      currentSourceOrder = normalizeSourceOrder(requestedOrder, sources.length, sourceIndex)
       currentSourceIndex = sourceIndex
       currentSourceCount = sources.length
       if (!failover) currentSourceRegional = false
@@ -346,7 +381,8 @@
         publicUrl: isLikelyPublicStreamUrl(currentSourceUrl),
         canProxy: typeof TA.streamUrl === 'function',
         sourceIndex: currentSourceIndex,
-        sourceCount: currentSourceCount
+        sourceCount: currentSourceCount,
+        sourceOrder: currentSourceOrder
       })
       recordTrace('error', {
         sourceIndex: currentSourceIndex,
@@ -362,13 +398,22 @@
       if (decision.action === 'proxy-retry') {
         recordTrace('proxy-retry', { sourceIndex: currentSourceIndex, count: currentSourceCount })
         clearConnectTimers()
-        startPlayback(S.playingStation, { sourceIndex: currentSourceIndex, failover: true, viaProxy: true })
+        startPlayback(S.playingStation, {
+          sourceIndex: currentSourceIndex,
+          failover: true,
+          viaProxy: true,
+          sourceOrder: currentSourceOrder
+        })
         return
       }
       if (decision.action === 'failover') {
         recordTrace('failover', { from: currentSourceIndex, to: decision.nextIndex, count: currentSourceCount })
         clearConnectTimers()
-        startPlayback(S.playingStation, { sourceIndex: decision.nextIndex, failover: true })
+        startPlayback(S.playingStation, {
+          sourceIndex: decision.nextIndex,
+          failover: true,
+          sourceOrder: currentSourceOrder
+        })
         return
       }
       recordTrace('final-error', { sourceIndex: currentSourceIndex, count: currentSourceCount, regional: currentSourceRegional })
@@ -584,5 +629,5 @@
     }
   }
 
-  return { createPlaybackController, decidePlaybackFailure, youtubeId }
+  return { createPlaybackController, decidePlaybackFailure, normalizeSourceOrder, youtubeId }
 })
