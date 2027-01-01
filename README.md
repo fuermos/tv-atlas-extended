@@ -184,7 +184,7 @@ npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux
 
 Windows 下实时字幕默认启用内置本地模型（SenseVoice / Whisper）与系统回环采集；**1.5.0 起字幕模型仅随 Windows 包打包**（`build.win.extraResources`），Linux / macOS 包不包含 `sensevoice` / `whisper` / `smart-turn` 模型，无需执行 `npm run model:fetch` 即可构建。**1.6.0 起 Linux / macOS 支持实验性实时字幕**：需在字幕设置勾选「实验性：允许 Linux/macOS 采集系统音频」并配置外置 ASR 地址（Linux 需要 PulseAudio / PipeWire loopback；macOS 13+ 需要屏幕录制权限）；默认关闭、仅外置 ASR，Web 版不启用实时字幕（1.3.0 起 TV/Radio 双源、字幕/翻译双开关、多主题自定义配色在所有桌面平台可用）。
 
-当前源码版本为 1.15.0（新增 mili-tts 三款精修音色、「内置 / 本地部署」开关与「语音播报配置独立于字幕运行态」，详见 [releases/v1.15.0.md](docs/wiki/releases/v1.15.0.md)）。`release-1.15.0/` 四平台构建产物（旧 `release-1.2.0`–`release-1.14.0` 全部保留）：
+当前已发布版本为 1.15.0（**GitHub Release [`v1.15.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.15.0)**；新增 mili-tts 三款精修音色、「内置 / 本地部署」开关与「语音播报配置独立于字幕运行态」，详见 [releases/v1.15.0.md](docs/wiki/releases/v1.15.0.md)）。`release-1.15.0/` 四平台构建产物（未签名，旧 `release-1.2.0`–`release-1.14.0` 全部保留）：
 
 - `TV-Atlas-1.15.0-win-x64.exe`（438,658,357 bytes，SHA-256 `2279958E296935F3D5E3DDF81AD742A28936B3AEFF2683567422B6FA9ADFEC86`）：Windows 10/11 x64 便携单文件，含完整字幕模型与 mili-tts 内置资产；`verify-package.js` 711 files / 2,333,337 bytes，源码与打包版 Electron smoke `ok:true`。
 - `TV-Atlas-1.15.0-linux-x64.AppImage`（156,332,272 bytes，SHA-256 `7F7D21CAE6FD2649C43F5E8025CD73725700270DC39B5EB39288AC6619619914`）：Linux x64 AppImage，不含字幕模型；asar 712 files / 2,332,769 bytes，含 mili-tts 解包资产。

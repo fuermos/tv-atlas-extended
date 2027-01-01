@@ -507,7 +507,7 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
 - 构建环境与保留：复用 50 主机既有 `node:22-slim` 镜像；本轮未删除旧构建目录/旧镜像（`/tmp/tv120-build`、`/tmp/tv130-build` 等保留待确认），未执行全局 prune；`verify-1.3.2-layout.png` 保留未提交。
 - 限制：真实局域网 ASR 端点验收未执行（无可用端点）；Linux/macOS 按需字幕模型/体积裁剪、流式翻译自修订 PoC、2×2 多画面、profiles/EPG 时间线、签名公证、CI 自动测试覆盖增强未做。
 
-### 9.13 v1.15.0 mili-tts 精修音色与内置/本地部署开关（2027-01-01，四平台构建完成，待发布）
+### 9.13 v1.15.0 mili-tts 精修音色与内置/本地部署开关（2027-01-01，已发布 GitHub Release）
 - 功能：字幕朗读新增引擎 `mili-tts`，使用官方三款精修音色 `suqing`（苏晴，女声默认）、`linxi`（林溪，女声）、`luchuan`（陆川，男声）；新增「使用本地部署服务（关闭则使用应用内置 mili-tts 引擎）」开关：内置模式使用随应用打包的官方 v0.3.1 SIMD WASM 运行时离线合成（`mili-tts/` 约 12.09 MB），本地模式请求 OpenAI 兼容 `POST {server}/v1/audio/speech`（`{model:'mili-tts', input, voice, speed, response_format:'wav'}`），支持自定义地址与可选 Bearer API Key（默认地址 `http://192.168.0.50:8765`）。
 - 实现：新增 `mili-tts-shared.js`（67 行/2,202B）、`mili-tts-runtime.js`（305 行/11,108B）、`mili-tts-worker.js`（187 行/7,415B）与 `mili-tts/` 资产（含上游 LICENSE/NOTICE）；`tts-engine.js` 按 provider 分流并缓存 MIME；`subtitle.js` 新增 `ttsMiliMode/ttsMiliServerUrl/ttsMiliApiKey` 与 `ttsProvider:'mili'` 音色规范化；`main.js`/`preload.js` 接入运行时生命周期与 IPC；`renderer/index.html`、`styles.css`、`app.js`、`tts-player.js`、`subtitle-settings.js` 接入设置 UI/试听/播报；`package.json` 1.15.0，`build.files`、`asarUnpack`、`lint:syntax` 同步。
 - TTS 配置去门控：设置页「语音播报译文」可随时勾选保存，`subtitle.js` 清洗不再因 `translateEnabled:false` 清掉 `ttsEnabled`；运行时仍由 `syncTtsConfig` + `subtitleTtsGateOpen()`（字幕运行中 + 翻译开启）门控播放与 PiP 播报按钮，关闭字幕/翻译只停播不清除已保存配置；移除 `forceDisableSubtitleTts`；UI 提示改为「配置可随时保存，运行中开启字幕和翻译后自动生效」。
@@ -518,5 +518,5 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
   - macOS x64 `TV-Atlas-1.15.0-mac-x64.zip` 150,791,215 bytes `6253F849A70A0B8D64F2B0DF6BAA9F2548AA6F47499A4090530A0AD8EB18D857`
   - macOS arm64 `TV-Atlas-1.15.0-mac-arm64.zip` 146,640,379 bytes `115CD53A5D078131673B5333FAAEFAF25B2F827C537B8C6AB542BB68767EFEC9`
 - 依赖审计与清理：`npm audit --omit=dev` 0 漏洞；旧 `/tmp/tv150-build` 构建目录与既有机密/镜像未删除；`verify-1.3.2-layout.png` 保留未提交。
-- 发布：待提交/推送/tag/GitHub Release 后回填。
-- 未做/待确认：50 mili-tts 未启用 Bearer 鉴权（内网开放）；天气 App 内置 mili 未开始；旧 Release 与本地旧版本 exe 全部保留。
+- 发布：源码提交 `e59d592e36a4b2e2edef704770cda48eee2d0489` 已推送 `main`，tag `v1.15.0` 指向该提交；GitHub Release `v1.15.0` 已发布（release id `506170661`，发布时间 `2027-01-01T05:45:48Z`，<https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.15.0>）；四平台资产均 `state=uploaded` 且 API digest 与本地 SHA-256 一致：Windows `982082575`、Linux `982090450`、macOS x64 `982092822`、macOS arm64 `982095022`；GitHub Actions CI run `53096329131`（head `e59d592`）7/7 jobs success（Dependency audit、Ubuntu/Windows/macOS Test、Windows Package + asar smoke、Linux/macOS Package + asar smoke）；旧 Release 与旧产物全部保留。
+- 未做/待确认：50 mili-tts 未启用 Bearer 鉴权（内网开放）；天气 App 内置 mili 未开始；`verify-1.3.2-layout.png` 保留未提交；旧 `/tmp/tv150-build` 构建目录保留未删。

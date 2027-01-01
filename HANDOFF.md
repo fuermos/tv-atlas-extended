@@ -1,8 +1,8 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2027-01-01（1.15.0 四平台构建验证完成，**待提交/待推送/待发布**；为 TV Atlas 接入 mili-tts 三款精修音色、「内置 / 本地部署」开关与「TTS 配置独立于字幕运行态」修复，并同步文档）
+最后更新：2027-01-01（1.15.0 已发布 GitHub Release `v1.15.0`；为 TV Atlas 接入 mili-tts 三款精修音色、「内置 / 本地部署」开关与「TTS 配置独立于字幕运行态」修复，并同步文档）
 
-### 当前工作树版本：1.15.0（四平台构建验证完成，待发布）
+### 当前已发布版本：1.15.0（GitHub Release `v1.15.0`）
 - 背景：用户确认使用 mili-tts 官方三款精修音色（`suqing` / `linxi` / `luchuan`），要求 TV Atlas 同时提供「应用内置 WASM 离线合成」与「本地部署 HTTP 服务（OpenAI 兼容 `/v1/audio/speech`）」两种方式，并做成开关；保留全部 v1.14.0 及更早功能。50 共享 Docker 服务已部署，TV 本地部署默认地址已按用户要求改为 `http://192.168.0.50:8765`；OpenMAIC 路由已接入 `MiniMax -> mili-tts -> Edge TTS`。
 - 本轮变更（源码见 `docs/wiki/releases/v1.15.0.md`）：
   - **内置 mili-tts 运行时**：`mili-tts/` 打包官方 v0.3.1 SIMD WASM 资产（`simd-*.wasm` / glue、`trunk-*.gguf`、`yomi-*.gguf`、`suqing/linxi/luchuan-*.film.gguf`，约 12.09 MB，含上游 `LICENSE`/`NOTICE`）；新增 `mili-tts-worker.js`（worker_threads 分句/合成/120ms 句间静音/24kHz 单声道 16-bit WAV，限制 2000 字符、180 秒、语速 0.5–1.5，ArrayBuffer 转移）与 `mili-tts-runtime.js`（懒启动、超时 30s 终止、退出清理、`dispose()`；打包路径 `resources/app.asar.unpacked/...`）。
@@ -20,7 +20,8 @@
 - 部署记录（2027-01-01）：
   - **50 共享 mili-tts 服务**：目录 `/vol1/1000/docker-compose/mili-tts`（本地源码 `D:\code\omarchy\mili-tts-server`），镜像 `mili-tts-server:0.3.1`，容器 `mili-tts`，`0.0.0.0:8765->8765/tcp`，2 CPU / 768MB / 128 PIDs，健康状态 healthy；接口 `POST /v1/audio/speech`、`GET /v1/voices`、`GET /v1/models`、`GET /healthz`，支持 3 音色、`audio/wav`、可选 Bearer（当前未启用鉴权）；实测从 Windows 调用三音色 125–204ms 返回 3.1–3.6s 音频（约 25x 实时）。
   - **TV Atlas 默认值**：`DEFAULT_MILI_SERVER_URL`、`subtitle.js` 默认、`renderer/app.js` 初始状态与 `subtitle-settings.js` 回退全部改为 `http://192.168.0.50:8765`；`README.md`/wiki 文档同步，Windows 便携版重新构建并验证。  - **OpenMAIC 路由（13，`/home/fuermos/apps/openmaic-router`）**：`main.py` 新增 `mili_synthesize`、`map_to_mili_voice`、配置项 `MILI_TTS_*`（默认 `MILI_TTS_BASE_URL=http://192.168.0.50:8765/v1`，女声 `suqing`、男声 `luchuan`）；TTS 链路改为 **MiniMax → mili-tts → Edge TTS**（显式选择 Edge 备用音色仍直达 Edge；MiniMax 配额/超时/5xx 等可重试失败先走 mili，再失败走 Edge；返回值按提供方设置 `Content-Type`，mili 为 `audio/wav`，响应头 `X-Router-Provider` / `X-Router-Voice`）；已重建 `openmaic-router` 容器并备份原始 `main.py`/`.env` 到 `backups/20270101-tts-chain/`。实测：当前 MiniMax TTS 配额 2056 触发冷却至 2027-01-01 07:00 UTC，中文男声→mili `luchuan` WAV、女声→mili `suqing` WAV 约 0.1–0.5s；隔离临时容器禁用 MiniMax+mili 验证最终回落 Edge TTS 成功（`audio/mpeg`）。OpenMAIC 本身未改源码，支持 `audio/wav` 响应。
-- 未做/限制/TODO：git 提交/tag/GitHub Release 待执行；50 mili-tts 当前未启用 Bearer 鉴权（内网开放，后续可在 `/vol1/1000/docker-compose/mili-tts/.env` 配置 `MILI_TTS_API_KEY` 并同步 TV/路由配置）；天气 App（晴屿天气）内置 mili 未开始；`verify-1.3.2-layout.png` 未跟踪保留；`dist` 中旧版本 exe 与 `release-1.2.0`–`release-1.14.0` 全部保留；`/tmp/tv150-build` 与 `/tmp/tv150-build-r2` 构建目录保留，未删除旧镜像/目录。
+- 发布：源码提交 `e59d592e36a4b2e2edef704770cda48eee2d0489` 已推送 `main`，tag `v1.15.0` 指向该提交；GitHub Release `v1.15.0` 已发布（release id `506170661`，发布时间 `2027-01-01T05:45:48Z`，发布页 <https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.15.0>）；四平台资产均 `state=uploaded` 且 API digest 与本地 SHA-256 一致：Windows asset id `982082575`、Linux `982090450`、macOS x64 `982092822`、macOS arm64 `982095022`；GitHub Actions CI run `53096329131`（head `e59d592`）7/7 jobs success；旧 Release 与旧产物全部保留。文档同步提交在本提交之后。
+- 未做/限制/TODO：50 mili-tts 当前未启用 Bearer 鉴权（内网开放，后续可在 `/vol1/1000/docker-compose/mili-tts/.env` 配置 `MILI_TTS_API_KEY` 并同步 TV/路由配置）；天气 App（晴屿天气）内置 mili 未开始；`verify-1.3.2-layout.png` 未跟踪保留；`dist` 中旧版本 exe 与 `release-1.2.0`–`release-1.14.0` 全部保留；`/tmp/tv150-build` 与 `/tmp/tv150-build-r2` 构建目录保留，未删除旧镜像/目录。
 
 ### 上一发布版本：1.14.0（已发布 GitHub Release，2027-01-01）
 - 背景：按 2027-01-01「TV Atlas 每日上游与同类项目巡检」改进建议实施——P0 外置 ASR 连接验收 CLI 与脱敏回归（真实局域网端点待提供）；P1 多线路测速质量评分与自动优选；P2 Radio Browser API 契约守卫与继续拆分渲染器右键菜单逻辑；保留全部 v1.13.0 及更早功能。旧构建目录与旧镜像本轮保留待确认，未擅自清理。
