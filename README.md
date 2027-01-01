@@ -6,6 +6,13 @@
 
 ## 功能特性
 
+- **mili-tts 精修音色 + 内置/本地部署开关（1.15.0）**
+  - **三款精修音色**：语音朗读新增引擎 `mili-tts`，可选 `suqing`（苏晴，女声默认）、`linxi`（林溪，女声）、`luchuan`（陆川，男声）；沿用统一语速（-50..50 → 0.5–1.5x）与试听/播报链路，缓存按 provider 保存 MIME。
+  - **内置 / 本地部署开关**：关闭「使用本地部署服务」时使用随应用打包的官方 v0.3.1 SIMD WASM 运行时离线合成（约 12.09 MB 资产，worker_threads 独立线程，无需联网或 Docker）；开启后请求 OpenAI 兼容 `POST /v1/audio/speech`（`{model:'mili-tts', input, voice, speed, response_format:'wav'}`），支持自定义服务地址与可选 Bearer API Key，默认地址 `http://192.168.0.50:8765`。
+  - **实现与打包**：新增 `mili-tts-shared.js`（配置清洗/音色/语速）、`mili-tts-runtime.js`（worker 管理与本地 HTTP 客户端）、`mili-tts-worker.js`（内置 WASM 合成）及 `mili-tts/` 资产（含上游 LICENSE/NOTICE）；`tts-engine.js`/`subtitle.js`/`main.js`/`preload.js` 与字幕设置 UI 同步；`asarUnpack` 解包 worker、shared 与资产；新增 `tests/v1150-mili-tts.test.js` 6 条，Electron smoke 增加内置/本地合成与开关显示 E2E。
+  - **播报配置独立于运行态**：字幕设置中「语音播报译文」可随时勾选并保存（含 mili 模式/地址/Key/音色），不再要求实时字幕与翻译正在运行；实际播报与 PiP 播报按钮仍由运行时门控（字幕运行中且翻译开启），停止字幕/关闭翻译只停播不清除已保存偏好。
+  - **验证**：Windows `npm test` **176 pass / 0 fail / 0 skipped**；Linux Docker 175 pass / 0 fail / 1 skipped；`npm run lint:syntax` 通过；源码/打包版 Electron smoke `ok:true`（内置/本地两条链路、配置不受门控）；`verify-package.js` 通过（Windows 711 files / 2,333,337 bytes；Linux/macOS 712 files / 2,332,769 bytes）；`release-1.15.0/` 四平台包已生成并完成校验。
+  - **内网服务与联动（2027-01-01）**：50 已部署共享 mili-tts 服务 `http://192.168.0.50:8765`（Docker Compose，`/vol1/1000/docker-compose/mili-tts`，健康检查通过；三音色 125–204ms 返回 3.1–3.6s 音频）；OpenMAIC 路由已接入 `MiniMax → mili-tts → Edge TTS` 降级链（OpenMAIC 源码未改，支持 WAV 响应）。
 - **多线路测速优选、外置 ASR 验收 CLI 与 Radio Browser 契约守卫（1.14.0 已发布）**
   - **外置 ASR 验收 CLI**：新增 `tools/asr-connection-check.js` 与 `npm run asr:check`，复用字幕引擎 `testExternalAsr`，支持超时、模型、鉴权环境变量与 JSON 输出；仅输出脱敏 endpoint/耗时/HTTP 状态/错误分类，不打印 API Key、原始 URL 或响应正文；`tests/v1140-features.test.js` 用本地 HTTP mock 覆盖 200/401/缺 URL 并断言密钥不泄露。当前无真实局域网 ASR 端点，真实验收待提供端点。
   - **多线路测速与优选**：新增 `renderer/source-quality.js`（`TVSourceQuality`：延迟/重定向评分 0–100、等级、地区受限与固定错误分类、最多 8 线路排序、脱敏会话摘要最多 200 条）与 `renderer/row-actions.js`（`TVRowActions`：右键菜单复制脱敏地址 + 多线路并发测速，完成后自动选择最佳线路、1.8s 关闭，失败保留当前线路，单线路隐藏测速）；`renderer/playback-controller.js` 新增 `normalizeSourceOrder` 保证从最佳线路起遍历全部线路且不重复。
@@ -177,7 +184,13 @@ npm run dist:mac     # 生成 macOS x64 / arm64 zip（可在带 Docker 的 Linux
 
 Windows 下实时字幕默认启用内置本地模型（SenseVoice / Whisper）与系统回环采集；**1.5.0 起字幕模型仅随 Windows 包打包**（`build.win.extraResources`），Linux / macOS 包不包含 `sensevoice` / `whisper` / `smart-turn` 模型，无需执行 `npm run model:fetch` 即可构建。**1.6.0 起 Linux / macOS 支持实验性实时字幕**：需在字幕设置勾选「实验性：允许 Linux/macOS 采集系统音频」并配置外置 ASR 地址（Linux 需要 PulseAudio / PipeWire loopback；macOS 13+ 需要屏幕录制权限）；默认关闭、仅外置 ASR，Web 版不启用实时字幕（1.3.0 起 TV/Radio 双源、字幕/翻译双开关、多主题自定义配色在所有桌面平台可用）。
 
-当前源码版本为 1.14.0（**已发布 GitHub Release [`v1.14.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.14.0)**；按 2027-01-01 巡检改进建议落地外置 ASR 验收 CLI、多线路测速质量评分与优选、Radio Browser API 契约守卫及继续拆分 `renderer/app.js`，详见 [releases/v1.14.0.md](docs/wiki/releases/v1.14.0.md)）。`release-1.14.0/` 发布包（未签名，四平台，旧 `release-1.2.0`–`release-1.13.0` 全部保留）：
+当前源码版本为 1.15.0（新增 mili-tts 三款精修音色、「内置 / 本地部署」开关与「语音播报配置独立于字幕运行态」，详见 [releases/v1.15.0.md](docs/wiki/releases/v1.15.0.md)）。`release-1.15.0/` 四平台构建产物（旧 `release-1.2.0`–`release-1.14.0` 全部保留）：
+
+- `TV-Atlas-1.15.0-win-x64.exe`（438,658,357 bytes，SHA-256 `2279958E296935F3D5E3DDF81AD742A28936B3AEFF2683567422B6FA9ADFEC86`）：Windows 10/11 x64 便携单文件，含完整字幕模型与 mili-tts 内置资产；`verify-package.js` 711 files / 2,333,337 bytes，源码与打包版 Electron smoke `ok:true`。
+- `TV-Atlas-1.15.0-linux-x64.AppImage`（156,332,272 bytes，SHA-256 `7F7D21CAE6FD2649C43F5E8025CD73725700270DC39B5EB39288AC6619619914`）：Linux x64 AppImage，不含字幕模型；asar 712 files / 2,332,769 bytes，含 mili-tts 解包资产。
+- `TV-Atlas-1.15.0-mac-x64.zip`（150,791,215 bytes，SHA-256 `6253F849A70A0B8D64F2B0DF6BAA9F2548AA6F47499A4090530A0AD8EB18D857`）、`TV-Atlas-1.15.0-mac-arm64.zip`（146,640,379 bytes，SHA-256 `115CD53A5D078131673B5333FAAEFAF25B2F827C537B8C6AB542BB68767EFEC9`）：macOS Intel / Apple Silicon zip，不含字幕模型，`unzip -tq` 无错误、`Info.plist` 版本 1.15.0。
+
+上一已发布版本为 1.14.0（**GitHub Release [`v1.14.0`](https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.14.0)**；按 2027-01-01 巡检改进建议落地外置 ASR 验收 CLI、多线路测速质量评分与优选、Radio Browser API 契约守卫及继续拆分 `renderer/app.js`，详见 [releases/v1.14.0.md](docs/wiki/releases/v1.14.0.md)）。`release-1.14.0/` 发布包（未签名，四平台，旧 `release-1.2.0`–`release-1.13.0` 全部保留）：
 
 - `TV-Atlas-1.14.0-win-x64.exe`（427,763,747 bytes，SHA-256 `045122357901E075D422EEC3FC6068097FCC87DC7EE7D6AB1091F11B6F25E301`）：Windows 10/11 x64 便携单文件，含完整字幕模型；`verify-package.js` 通过（版本 1.14.0，697 files，2,308,336 bytes，无模型）；打包版探针通过（新渲染器模块、测速菜单、mock HLS/direct 故障切换与代理重试检查）。
 - `TV-Atlas-1.14.0-linux-x64.AppImage`（145,416,913 bytes，SHA-256 `1321BC95514916AD7FAB794D5B1FB4B19A0BBCDBB9DAD272D87ACB7C645593B9`）：Linux x64 AppImage，不含字幕模型；asar 核验 698 files、版本 1.14.0、含 `source-quality.js`/`row-actions.js`/`server/radio-api.js`、无模型。

@@ -80,7 +80,7 @@ contextBridge.exposeInMainWorld('tvAtlas', {
   subtitleStopCapture: () => ipcRenderer.invoke('subtitle:stop'),
   subtitleAudio: buffer => ipcRenderer.send('subtitle:audio', buffer),
   subtitleExportHistory: payload => ipcRenderer.invoke('subtitle:export-history', payload),
-  ttsVoices: targetLanguage => ipcRenderer.invoke('tts:voices', targetLanguage),
+  ttsVoices: (targetLanguage, provider) => ipcRenderer.invoke('tts:voices', targetLanguage, provider),
   ttsSynthesize: request => ipcRenderer.invoke('tts:synthesize', request),
   ttsTest: request => ipcRenderer.invoke('tts:test', request),
   ttsStats: () => ipcRenderer.invoke('tts:stats'),

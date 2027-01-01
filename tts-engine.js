@@ -7,6 +7,12 @@
 
 const crypto = require('crypto')
 const WebSocket = require('ws')
+const {
+  normalizeTtsProvider,
+  resolveMiliVoice,
+  listMiliVoices,
+  DEFAULT_MILI_VOICE
+} = require('./mili-tts-shared')
 
 const TRUSTED_CLIENT_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4'
 const EDGE_ORIGIN = 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold'
@@ -577,6 +583,7 @@ class TtsService {
     const opts = options || {}
     this.cache = opts.cache || null
     this.synthesizer = typeof opts.synthesizer === 'function' ? opts.synthesizer : synthesizeEdgeSpeech
+    this.miliSynthesizer = typeof opts.miliSynthesizer === 'function' ? opts.miliSynthesizer : null
     this.log = typeof opts.log === 'function' ? opts.log : () => {}
     this.inflight = new Map()
   }
@@ -585,10 +592,14 @@ class TtsService {
     const input = request || {}
     const text = String(input.text || '').trim()
     const targetLanguage = normalizeTargetLanguage(input.targetLanguage || input.language)
-    const voice = resolveVoice(targetLanguage, input.voice)
+    const requestedProvider = String(input.provider || '').trim().toLowerCase()
+    const provider = requestedProvider === 'mili' ? 'mili' : 'edge'
+    const voice = provider === 'mili'
+      ? resolveMiliVoice(input.voice)
+      : resolveVoice(targetLanguage, input.voice)
     const rate = clampRate(input.rate)
-    if (!text) return { ok: false, error: 'TTS 文本为空' }
-    const provider = 'edge'
+    if (!text) return { ok: false, provider, error: 'TTS 文本为空' }
+    const defaultMime = provider === 'mili' ? 'audio/wav' : 'audio/mpeg'
     const key = this.cache
       ? this.cache.keyFor({ provider, voice, rate, targetLanguage, text })
       : crypto.createHash('sha256').update(`${provider}|${voice}|${rate}|${targetLanguage}|${text}`).digest('hex')
@@ -599,10 +610,11 @@ class TtsService {
         if (hit && hit.buffer && hit.buffer.length) {
           return {
             ok: true,
+            provider,
             cached: true,
             key,
             audio: hit.buffer,
-            mime: 'audio/mpeg',
+            mime: (hit.meta && hit.meta.mime) || defaultMime,
             voice,
             targetLanguage,
             rate,
@@ -624,8 +636,26 @@ class TtsService {
       }
     }
     const task = (async () => {
-      const result = await this.synthesizer({ text, voice, rate, targetLanguage, timeoutMs: input.timeoutMs, signal: input.signal })
+      let result
+      if (provider === 'mili') {
+        if (!this.miliSynthesizer) throw new Error('mili-tts 未配置')
+        result = await this.miliSynthesizer({
+          text,
+          voice,
+          rate,
+          targetLanguage,
+          provider,
+          timeoutMs: input.timeoutMs,
+          signal: input.signal,
+          miliMode: input.miliMode,
+          miliServerUrl: input.miliServerUrl,
+          miliApiKey: input.miliApiKey
+        })
+      } else {
+        result = await this.synthesizer({ text, voice, rate, targetLanguage, timeoutMs: input.timeoutMs, signal: input.signal })
+      }
       if (!result || !result.audio || !result.audio.length) throw new Error('TTS 未返回音频')
+      const mime = result.mime || defaultMime
       if (this.cache) {
         try {
           await this.cache.put(key, result.audio, {
@@ -634,6 +664,7 @@ class TtsService {
             voice,
             rate,
             targetLanguage,
+            mime,
             durationMs: result.durationMs || 0
           })
         } catch (error) {
@@ -642,10 +673,11 @@ class TtsService {
       }
       return {
         ok: true,
+        provider,
         cached: false,
         key,
         audio: result.audio,
-        mime: result.mime || 'audio/mpeg',
+        mime,
         voice,
         targetLanguage,
         rate,
@@ -660,6 +692,7 @@ class TtsService {
     } catch (error) {
       return {
         ok: false,
+        provider,
         cached: false,
         key,
         voice,
@@ -693,6 +726,10 @@ module.exports = {
   defaultVoiceFor,
   resolveVoice,
   normalizeTargetLanguage,
+  normalizeTtsProvider,
+  resolveMiliVoice,
+  listMiliVoices,
+  DEFAULT_MILI_VOICE,
   clampRate,
   VOICE_CATALOG,
   DEFAULT_VOICE_BY_LANGUAGE,

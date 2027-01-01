@@ -5,6 +5,7 @@
 // initialised without exceptions and that key 1.8.0 / 1.9.0 surfaces are wired up.
 
 const fs = require('fs')
+const http = require('http')
 const os = require('os')
 const path = require('path')
 const { spawn } = require('child_process')
@@ -33,6 +34,7 @@ async function run() {
     windowsHide: true
   })
   let ws = null
+  let ttsLocalServer = null
   const exceptions = []
   try {
     let target = null
@@ -125,6 +127,8 @@ async function run() {
         viewHelpersModule: typeof window.TVViewHelpers,
         viewHelpersApi: typeof (window.TVViewHelpers && window.TVViewHelpers.buildHelpHtml),
         builtinAsrBtn: Boolean(document.getElementById('subtitleBuiltinAsrTestBtn')),
+        miliTtsControls: ['subtitleTtsProvider', 'subtitleTtsMiliModeRow', 'subtitleTtsMiliLocal', 'subtitleTtsMiliBuiltinHint', 'subtitleTtsMiliLocalFields', 'subtitleTtsMiliServerUrl', 'subtitleTtsMiliApiKey'].every(id => Boolean(document.getElementById(id))),
+        miliTtsOption: Boolean(document.querySelector('#subtitleTtsProvider option[value="mili"]')),
         customSourceBtn: Boolean(document.getElementById('customSourceBtn')),
         urlSafetyModule: typeof window.TVUrlSafety,
         urlSafetyApi: typeof (window.TVUrlSafety && window.TVUrlSafety.redactUrl),
@@ -168,6 +172,8 @@ async function run() {
     if (snapshot.customSourceModule !== 'object' || snapshot.customSourceApi !== 'function') failures.push('custom source module missing')
     if (snapshot.viewHelpersModule !== 'object' || snapshot.viewHelpersApi !== 'function') failures.push('view helpers module missing')
     if (!snapshot.builtinAsrBtn) failures.push('built-in ASR self-test button missing')
+    if (!snapshot.miliTtsControls) failures.push('mili-tts builtin/local switch controls missing')
+    if (!snapshot.miliTtsOption) failures.push('mili-tts provider option missing')
     if (!snapshot.customSourceBtn) failures.push('custom source button missing')
     if (snapshot.urlSafetyModule !== 'object' || snapshot.urlSafetyApi !== 'function') failures.push('URL safety module missing')
     if (snapshot.publicUrlApi !== 'function') failures.push('public URL hint API missing')
@@ -181,6 +187,100 @@ async function run() {
     if (!snapshot.rowContextMenu || !snapshot.rowCopyUrlBtn || !snapshot.rowSpeedTestBtn) failures.push('channel context menu missing')
     if (!snapshot.searchLabel) failures.push('search aria-label missing')
     if (snapshot.listTabindex !== '0') failures.push('station list not focusable')
+
+    // ---- mili-tts E2E: offline builtin runtime + self-hosted local service ----
+    const builtinTts = await evaluate(`(async () => {
+      const r = await window.tvAtlas.ttsTest({ provider: 'mili', targetLanguage: 'zh-Hans', voice: 'linxi', rate: 0, miliMode: 'builtin' })
+      return { ok: r && r.ok, provider: r && r.provider, mime: r && r.mime, voice: r && r.voice, bytes: r && r.bytes, durationMs: r && r.durationMs, error: r && r.error }
+    })()`)
+    if (!builtinTts || !builtinTts.ok) failures.push('builtin mili-tts test failed: ' + String((builtinTts && builtinTts.error) || 'unknown'))
+    else {
+      if (builtinTts.provider !== 'mili') failures.push('builtin mili-tts provider mismatch')
+      if (builtinTts.mime !== 'audio/wav') failures.push('builtin mili-tts mime mismatch')
+      if (builtinTts.voice !== 'linxi') failures.push('builtin mili-tts voice mismatch')
+      if (!(builtinTts.bytes > 44) || !(builtinTts.durationMs > 100)) failures.push('builtin mili-tts returned empty audio')
+    }
+    let localTtsSeen = null
+    const localWav = Buffer.alloc(44 + 24000 * 2 * 0.25)
+    localWav.write('RIFF', 0)
+    localWav.writeUInt32LE(36 + localWav.length - 44, 4)
+    localWav.write('WAVE', 8)
+    localWav.write('fmt ', 12)
+    localWav.writeUInt32LE(16, 16)
+    localWav.writeUInt16LE(1, 20)
+    localWav.writeUInt16LE(1, 22)
+    localWav.writeUInt32LE(24000, 24)
+    localWav.writeUInt32LE(48000, 28)
+    localWav.writeUInt16LE(2, 32)
+    localWav.writeUInt16LE(16, 34)
+    localWav.write('data', 36)
+    localWav.writeUInt32LE(localWav.length - 44, 40)
+    ttsLocalServer = http.createServer((req, res) => {
+      let body = ''
+      req.on('data', chunk => { body += chunk })
+      req.on('end', () => {
+        try { localTtsSeen = { url: req.url, auth: req.headers.authorization, body: JSON.parse(body) } } catch (error) { localTtsSeen = { url: req.url, auth: req.headers.authorization, body: null } }
+        if (req.url !== '/v1/audio/speech' || req.headers.authorization !== 'Bearer smoke-key') {
+          res.writeHead(401, { 'Content-Type': 'application/json' })
+          res.end('{"error":{"message":"unauthorized"}}')
+          return
+        }
+        res.writeHead(200, { 'Content-Type': 'audio/wav', 'Content-Length': localWav.length })
+        res.end(localWav)
+      })
+    })
+    await new Promise((resolve, reject) => {
+      ttsLocalServer.once('error', reject)
+      ttsLocalServer.listen(0, '127.0.0.1', resolve)
+    })
+    const localTtsPort = ttsLocalServer.address().port
+    const localTts = await evaluate(`(async () => {
+      const r = await window.tvAtlas.ttsTest({ provider: 'mili', targetLanguage: 'zh-Hans', voice: 'luchuan', rate: 10, miliMode: 'local', miliServerUrl: 'http://127.0.0.1:${localTtsPort}/v1', miliApiKey: 'smoke-key' })
+      return { ok: r && r.ok, provider: r && r.provider, mime: r && r.mime, voice: r && r.voice, bytes: r && r.bytes, durationMs: r && r.durationMs, error: r && r.error }
+    })()`)
+    if (!localTts || !localTts.ok) failures.push('local deployment mili-tts test failed: ' + String((localTts && localTts.error) || 'unknown'))
+    else {
+      if (localTts.provider !== 'mili' || localTts.mime !== 'audio/wav' || localTts.voice !== 'luchuan') failures.push('local deployment mili-tts response mismatch')
+      if (!(localTts.durationMs >= 240 && localTts.durationMs <= 260)) failures.push('local deployment mili-tts duration parse unexpected')
+    }
+    if (!localTtsSeen || localTtsSeen.url !== '/v1/audio/speech' || localTtsSeen.auth !== 'Bearer smoke-key' || !localTtsSeen.body || localTtsSeen.body.model !== 'mili-tts' || localTtsSeen.body.voice !== 'luchuan' || localTtsSeen.body.speed !== 1.1) {
+      failures.push('local deployment mili-tts request contract mismatch')
+    }
+    const ttsE2e = { builtinOk: Boolean(builtinTts && builtinTts.ok), localOk: Boolean(localTts && localTts.ok) }
+    const ttsSwitchUi = await evaluate(`(async () => {
+      const provider = document.getElementById('subtitleTtsProvider')
+      const modeRow = document.getElementById('subtitleTtsMiliModeRow')
+      const localToggle = document.getElementById('subtitleTtsMiliLocal')
+      const builtinHint = document.getElementById('subtitleTtsMiliBuiltinHint')
+      const localFields = document.getElementById('subtitleTtsMiliLocalFields')
+      const ttsEnabled = document.getElementById('subtitleTtsEnabled')
+      const ttsFields = document.getElementById('subtitleTtsFields')
+      const voiceSelect = document.getElementById('subtitleTtsVoice')
+      const ttsInitiallyDisabled = ttsEnabled.disabled
+      ttsEnabled.checked = true
+      ttsEnabled.dispatchEvent(new Event('change', { bubbles: true }))
+      const ttsFieldsVisible = !ttsFields.hidden
+      provider.value = 'mili'
+      provider.dispatchEvent(new Event('change', { bubbles: true }))
+      localToggle.checked = false
+      localToggle.dispatchEvent(new Event('change', { bubbles: true }))
+      const builtinState = { modeRowVisible: !modeRow.hidden, builtinHintVisible: !builtinHint.hidden, localFieldsVisible: !localFields.hidden }
+      localToggle.checked = true
+      localToggle.dispatchEvent(new Event('change', { bubbles: true }))
+      const localState = { builtinHintVisible: !builtinHint.hidden, localFieldsVisible: !localFields.hidden }
+      await new Promise(resolve => setTimeout(resolve, 150))
+      const voices = Array.from(voiceSelect.options).map(option => option.value)
+      return { builtinState, localState, voices, ttsInitiallyDisabled, ttsFieldsVisible }
+    })()`)
+    if (!ttsSwitchUi || ttsSwitchUi.ttsInitiallyDisabled || !ttsSwitchUi.ttsFieldsVisible) {
+      failures.push('subtitle TTS settings are still gated by live subtitle state')
+    }
+    if (!ttsSwitchUi || !ttsSwitchUi.builtinState.modeRowVisible || !ttsSwitchUi.builtinState.builtinHintVisible || ttsSwitchUi.builtinState.localFieldsVisible || ttsSwitchUi.localState.builtinHintVisible || !ttsSwitchUi.localState.localFieldsVisible) {
+      failures.push('mili-tts builtin/local switch UI visibility mismatch')
+    }
+    if (!ttsSwitchUi || ttsSwitchUi.voices.join(',') !== 'suqing,linxi,luchuan') {
+      failures.push('mili-tts voice list mismatch')
+    }
 
     // ---- Local mock stream E2E (CDP Fetch interception, no external network) ----
     const mockRequests = []
@@ -330,13 +430,14 @@ async function run() {
     if (exceptions.length && !failures.some(item => item.indexOf('renderer exceptions') === 0)) {
       failures.push('renderer exceptions: ' + exceptions.join(' | '))
     }
-    const output = { ok: failures.length === 0, failures, snapshot, e2e, exceptions }
+    const output = { ok: failures.length === 0, failures, snapshot, ttsE2e, ttsSwitchUi, e2e, exceptions }
     process.stdout.write(JSON.stringify(output, null, 2) + '\n')
     process.exitCode = failures.length ? 1 : 0
   } catch (error) {
     process.stdout.write(JSON.stringify({ ok: false, failures: [String(error && error.message || error)], exceptions }, null, 2) + '\n')
     process.exitCode = 1
   } finally {
+    if (ttsLocalServer) { try { ttsLocalServer.close() } catch (error) { /* ignore */ } }
     if (ws) { try { ws.close() } catch (error) { /* ignore */ } }
     try { child.kill() } catch (error) { /* ignore */ }
     await sleep(300)

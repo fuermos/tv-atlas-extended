@@ -11,6 +11,12 @@
 })(typeof window !== 'undefined' ? window : null, function () {
   'use strict'
 
+  const MILI_FALLBACK_VOICES = [
+    { id: 'suqing', label: '苏晴 · 女声（默认）' },
+    { id: 'linxi', label: '林溪 · 女声' },
+    { id: 'luchuan', label: '陆川 · 男声' }
+  ]
+
   function formatTtsCacheStats(stats) {
     const SD = typeof window !== 'undefined' && window.TVSubtitleDiagnostics
     return SD && typeof SD.formatTtsCacheStats === 'function' ? SD.formatTtsCacheStats(stats) : ''
@@ -219,8 +225,18 @@
   }
 
   function updateTtsFields() {
-    const enabled = Boolean(el.subtitleTtsEnabled && el.subtitleTtsEnabled.checked && subtitleTtsGateOpen())
+    const enabled = Boolean(el.subtitleTtsEnabled && el.subtitleTtsEnabled.checked)
     if (el.subtitleTtsFields) el.subtitleTtsFields.hidden = !enabled
+    updateTtsProviderFields()
+  }
+
+  function updateTtsProviderFields() {
+    const provider = el.subtitleTtsProvider ? String(el.subtitleTtsProvider.value || '').toLowerCase() : 'edge'
+    const isMili = provider === 'mili'
+    const local = isMili && Boolean(el.subtitleTtsMiliLocal && el.subtitleTtsMiliLocal.checked)
+    if (el.subtitleTtsMiliModeRow) el.subtitleTtsMiliModeRow.hidden = !isMili
+    if (el.subtitleTtsMiliLocalFields) el.subtitleTtsMiliLocalFields.hidden = !local
+    if (el.subtitleTtsMiliBuiltinHint) el.subtitleTtsMiliBuiltinHint.hidden = !isMili || local
   }
 
   function updateTtsControlLabels() {
@@ -247,10 +263,19 @@
       } catch (error) {
         voices = []
       }
+    } else if (prov === 'mili') {
+      try {
+        if (typeof TA.ttsVoices === 'function') {
+          voices = await TA.ttsVoices(lang, 'mili')
+        }
+      } catch (error) {
+        voices = []
+      }
+      if (!Array.isArray(voices) || !voices.length) voices = MILI_FALLBACK_VOICES.slice()
     } else {
       try {
         if (typeof TA.ttsVoices === 'function') {
-          voices = await TA.ttsVoices(lang)
+          voices = await TA.ttsVoices(lang, 'edge')
         } else if (window.TVTtsVoiceFallback && Array.isArray(window.TVTtsVoiceFallback[lang])) {
           voices = window.TVTtsVoiceFallback[lang]
         }
@@ -395,12 +420,19 @@
     const voice = el.subtitleTtsVoice ? el.subtitleTtsVoice.value : ''
     const rate = el.subtitleTtsRate ? Number(el.subtitleTtsRate.value) || 0 : 0
     const volume = el.subtitleTtsVolume ? Number(el.subtitleTtsVolume.value) || 0 : 80
+    const miliMode = provider === 'mili' && el.subtitleTtsMiliLocal && el.subtitleTtsMiliLocal.checked ? 'local' : 'builtin'
+    const miliServerUrl = el.subtitleTtsMiliServerUrl ? el.subtitleTtsMiliServerUrl.value.trim() : ''
+    const miliApiKey = el.subtitleTtsMiliApiKey ? el.subtitleTtsMiliApiKey.value.trim() : ''
     if (provider !== 'system' && typeof TA.ttsTest !== 'function') return
     const button = el.subtitleTtsTestBtn
     const originalLabel = button.textContent
     button.disabled = true
     if (el.subtitleTtsTestResult) {
-      el.subtitleTtsTestResult.textContent = provider === 'system' ? '正在调用系统本地语音…' : '正在请求 Edge TTS…'
+      el.subtitleTtsTestResult.textContent = provider === 'system'
+        ? '正在调用系统本地语音…'
+        : (provider === 'mili'
+          ? (miliMode === 'local' ? '正在请求本地 mili-tts 服务…' : '正在合成内置 mili-tts…')
+          : '正在请求 Edge TTS…')
       el.subtitleTtsTestResult.className = 'sub-engine-state'
     }
     try {
@@ -414,10 +446,19 @@
         return
       }
       button.textContent = '合成中…'
-      const result = await TA.ttsTest({ targetLanguage, voice, rate })
+      const payload = { provider, targetLanguage, voice, rate }
+      if (provider === 'mili') {
+        payload.miliMode = miliMode
+        payload.miliServerUrl = miliServerUrl
+        payload.miliApiKey = miliApiKey
+      }
+      const result = await TA.ttsTest(payload)
       if (result && result.ok) {
         if (el.subtitleTtsTestResult) {
-          el.subtitleTtsTestResult.textContent = `试听成功 · ${result.elapsedMs || 0}ms · ${result.cached ? '语料缓存命中' : '已新合成'}`
+          const engineLabel = provider === 'mili'
+            ? (miliMode === 'local' ? '本地部署 mili-tts' : '内置 mili-tts')
+            : 'Edge TTS'
+          el.subtitleTtsTestResult.textContent = `试听成功 · ${engineLabel} · ${result.elapsedMs || 0}ms · ${result.cached ? '语料缓存命中' : '已新合成'}`
           el.subtitleTtsTestResult.className = 'sub-engine-state ok'
         }
         try {
@@ -603,10 +644,16 @@
     }
     if (el.subtitleTtsEnabled) {
       const gate = subtitleTtsGateOpen()
-      const provider = subtitleConfig.ttsProvider === 'system' ? 'system' : 'edge'
+      const rawProvider = String(subtitleConfig.ttsProvider || '').trim().toLowerCase()
+      const provider = rawProvider === 'system' || rawProvider === 'mili' ? rawProvider : 'edge'
       if (el.subtitleTtsProvider) el.subtitleTtsProvider.value = provider
-      el.subtitleTtsEnabled.disabled = !gate
-      el.subtitleTtsEnabled.checked = gate && subtitleConfig.ttsEnabled === true
+      if (el.subtitleTtsMiliLocal) el.subtitleTtsMiliLocal.checked = subtitleConfig.ttsMiliMode === 'local'
+      if (el.subtitleTtsMiliServerUrl) el.subtitleTtsMiliServerUrl.value = subtitleConfig.ttsMiliServerUrl || 'http://192.168.0.50:8765'
+      if (el.subtitleTtsMiliApiKey) el.subtitleTtsMiliApiKey.value = subtitleConfig.ttsMiliApiKey || ''
+      // Configuration is independent from live subtitles/translation state; the
+      // runtime gate only controls whether playback is active.
+      el.subtitleTtsEnabled.disabled = false
+      el.subtitleTtsEnabled.checked = subtitleConfig.ttsEnabled === true
       if (el.subtitleTtsGateHint) el.subtitleTtsGateHint.hidden = gate
       updateTtsFields()
       if (el.subtitleTtsRate) {
@@ -754,8 +801,13 @@
       apiKey: el.subtitleApiKey.value.trim(),
       sourceLanguage: el.subtitleLanguage.value,
       targetLanguage: el.subtitleTargetLanguage ? el.subtitleTargetLanguage.value : 'zh-Hans',
-      ttsEnabled: subtitleTtsGateOpen() && Boolean(el.subtitleTtsEnabled && el.subtitleTtsEnabled.checked),
-      ttsProvider: el.subtitleTtsProvider && el.subtitleTtsProvider.value === 'system' ? 'system' : 'edge',
+      ttsEnabled: Boolean(el.subtitleTtsEnabled && el.subtitleTtsEnabled.checked),
+      ttsProvider: el.subtitleTtsProvider && el.subtitleTtsProvider.value === 'system'
+        ? 'system'
+        : (el.subtitleTtsProvider && el.subtitleTtsProvider.value === 'mili' ? 'mili' : 'edge'),
+      ttsMiliMode: el.subtitleTtsMiliLocal && el.subtitleTtsMiliLocal.checked ? 'local' : 'builtin',
+      ttsMiliServerUrl: el.subtitleTtsMiliServerUrl ? el.subtitleTtsMiliServerUrl.value.trim() : '',
+      ttsMiliApiKey: el.subtitleTtsMiliApiKey ? el.subtitleTtsMiliApiKey.value.trim() : '',
       ttsVoice: el.subtitleTtsVoice ? el.subtitleTtsVoice.value : '',
       ttsRate: el.subtitleTtsRate ? Number(el.subtitleTtsRate.value) || 0 : 0,
       ttsVolume: el.subtitleTtsVolume ? Number(el.subtitleTtsVolume.value) || 0 : 80,
@@ -1002,12 +1054,14 @@
       bind(el.subtitleTtsEnabled, 'change', updateTtsFields)
       bind(el.subtitleTtsProvider, 'change', () => {
         const lang = el.subtitleTargetLanguage ? el.subtitleTargetLanguage.value : 'zh-Hans'
+        updateTtsProviderFields()
         void refreshTtsVoiceOptions(lang, '', el.subtitleTtsProvider.value)
         if (el.subtitleTtsTestResult) {
           el.subtitleTtsTestResult.textContent = '—'
           el.subtitleTtsTestResult.className = 'sub-engine-state'
         }
       })
+      bind(el.subtitleTtsMiliLocal, 'change', updateTtsProviderFields)
       if (typeof window !== 'undefined' && window.speechSynthesis && typeof window.speechSynthesis.addEventListener === 'function') {
         window.speechSynthesis.addEventListener('voiceschanged', withState(() => {
           if (!el.subtitleModal || el.subtitleModal.hidden) return
@@ -1062,6 +1116,7 @@
       exportSubtitleHistory: withState(exportSubtitleHistory),
       updateSubtitleDisplayFields: withState(updateSubtitleDisplayFields),
       updateTtsFields: withState(updateTtsFields),
+      updateTtsProviderFields: withState(updateTtsProviderFields),
       updateTtsControlLabels,
       refreshTtsVoiceOptions: withState(refreshTtsVoiceOptions),
       refreshTtsCacheState: withState(refreshTtsCacheState),

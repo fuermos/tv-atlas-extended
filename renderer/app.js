@@ -91,6 +91,9 @@
     subtitleTtsBlock: $('subtitleTtsBlock'), subtitleTtsEnabled: $('subtitleTtsEnabled'),
     subtitleTtsGateHint: $('subtitleTtsGateHint'), subtitleTtsProvider: $('subtitleTtsProvider'),
     subtitleTtsFields: $('subtitleTtsFields'), subtitleTtsVoice: $('subtitleTtsVoice'),
+    subtitleTtsMiliModeRow: $('subtitleTtsMiliModeRow'), subtitleTtsMiliLocal: $('subtitleTtsMiliLocal'),
+    subtitleTtsMiliBuiltinHint: $('subtitleTtsMiliBuiltinHint'), subtitleTtsMiliLocalFields: $('subtitleTtsMiliLocalFields'),
+    subtitleTtsMiliServerUrl: $('subtitleTtsMiliServerUrl'), subtitleTtsMiliApiKey: $('subtitleTtsMiliApiKey'),
     subtitleTtsRate: $('subtitleTtsRate'), subtitleTtsRateValue: $('subtitleTtsRateValue'),
     subtitleTtsVolume: $('subtitleTtsVolume'), subtitleTtsVolumeValue: $('subtitleTtsVolumeValue'),
     subtitleOriginalVolume: $('subtitleOriginalVolume'), subtitleOriginalVolumeValue: $('subtitleOriginalVolumeValue'),
@@ -1305,7 +1308,7 @@
   let subtitleHistory = []
   let subtitleOverlayTimer = null
   let subtitleEngine = { available: false, loading: true, ready: false, error: '', active: false, engine: '', model: '', externalOnly: false }
-  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', targetLanguage: 'zh-Hans', showOriginal: true, engine: 'auto', externalAsrUrl: '', externalAsrModel: 'Qwen3-ASR-0.6B', externalAsrApiKey: '', previewMode: 'early', dictionaryEnabled: true, translateEnabled: false, displayMode: 'inline', overlayEnabled: false, overlayFontSize: 24, overlayOpacity: 0.85, inlineFontSize: 15, subtitleBackgroundOpacity: 0, subtitleOutline: 0, subtitleMaxLines: 2, crossPlatformCapture: false, ttsEnabled: false, ttsProvider: 'edge', ttsVoice: '', ttsRate: 0, ttsVolume: 80 }
+  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', targetLanguage: 'zh-Hans', showOriginal: true, engine: 'auto', externalAsrUrl: '', externalAsrModel: 'Qwen3-ASR-0.6B', externalAsrApiKey: '', previewMode: 'early', dictionaryEnabled: true, translateEnabled: false, displayMode: 'inline', overlayEnabled: false, overlayFontSize: 24, overlayOpacity: 0.85, inlineFontSize: 15, subtitleBackgroundOpacity: 0, subtitleOutline: 0, subtitleMaxLines: 2, crossPlatformCapture: false, ttsEnabled: false, ttsProvider: 'edge', ttsMiliMode: 'builtin', ttsMiliServerUrl: 'http://192.168.0.50:8765', ttsMiliApiKey: '', ttsVoice: '', ttsRate: 0, ttsVolume: 80 }
   let subtitleSession = createSubtitleSession()
   let subtitleTtsFirstSpokenAt = 0
   let ttsPlayer = null
@@ -1336,13 +1339,18 @@
     return Boolean(subtitleActive === true && subtitleTranslationEnabled === true && canUseSubtitles())
   }
 
+  function normalizeTtsProvider(value) {
+    const provider = String(value || '').trim().toLowerCase()
+    return provider === 'system' || provider === 'mili' ? provider : 'edge'
+  }
+
   function syncTtsConfig() {
     const player = ensureTtsPlayer()
     if (!player) return
     player.setConfig({
       // TTS can only be active while live subtitles and translation are both on.
       ttsEnabled: subtitleConfig.ttsEnabled === true && subtitleTtsGateOpen(),
-      provider: subtitleConfig.ttsProvider === 'system' ? 'system' : 'edge',
+      provider: normalizeTtsProvider(subtitleConfig.ttsProvider),
       targetLanguage: subtitleConfig.targetLanguage || 'zh-Hans',
       voice: subtitleConfig.ttsVoice || '',
       rate: subtitleConfig.ttsRate || 0,
@@ -1674,8 +1682,8 @@
         : (ttsOn ? '语音播报已开启：点击关闭' : '开启译文语音播报（朗读翻译后的字幕）')
     }
     if (el.subtitleTtsEnabled) {
-      el.subtitleTtsEnabled.disabled = !ttsGate
-      if (!ttsGate) el.subtitleTtsEnabled.checked = false
+      // Settings exist independently from live subtitle/translation state.
+      el.subtitleTtsEnabled.disabled = false
       if (el.subtitleTtsGateHint) el.subtitleTtsGateHint.hidden = ttsGate
       updateTtsFields()
     }
@@ -1768,9 +1776,6 @@
       subtitleTranslationEnabled = status.config.translateEnabled === true
     }
     syncTtsConfig()
-    if (subtitleConfig.ttsEnabled === true && !subtitleTtsGateOpen()) {
-      forceDisableSubtitleTts(true)
-    }
     updateSubtitleUI()
   }
 
@@ -1906,7 +1911,6 @@
     subtitleStarting = false
     subtitleError = ''
     subtitleTtsFirstSpokenAt = 0
-    forceDisableSubtitleTts(true)
     if (ttsPlayer) ttsPlayer.stop(true)
     clearSubtitleLines()
     cleanupSubtitleCapture()
@@ -1929,10 +1933,7 @@
     const seq = ++subtitleTranslationSeq
     subtitleTranslationEnabled = next
     subtitleConfig.translateEnabled = next
-    if (!next) {
-      forceDisableSubtitleTts(true)
-      if (ttsPlayer) ttsPlayer.stop(true)
-    }
+    if (!next && ttsPlayer) ttsPlayer.stop(true)
     for (const line of subtitleLines) {
       if (!line.translation) {
         line.pending = false
@@ -1958,18 +1959,6 @@
   function toggleSubtitleTranslation() {
     if (!canUseSubtitles()) return
     setSubtitleTranslationEnabled(!subtitleTranslationEnabled)
-  }
-
-  function forceDisableSubtitleTts(persist) {
-    if (subtitleConfig.ttsEnabled !== true) return
-    subtitleConfig.ttsEnabled = false
-    if (ttsPlayer) ttsPlayer.stop(true)
-    if (persist !== false && typeof TA.subtitleSetConfig === 'function') {
-      TA.subtitleSetConfig({ ttsEnabled: false }).then(saved => {
-        if (saved && typeof saved === 'object') subtitleConfig = Object.assign({}, subtitleConfig, saved)
-        updateSubtitleUI()
-      }).catch(() => {})
-    }
   }
 
   function setSubtitleTtsEnabled(enabled) {
@@ -3332,7 +3321,6 @@
             } catch (error) { /* debug helper */ }
           }
           if (typeof r.active === 'boolean') subtitleActive = r.active
-          if (!subtitleTtsGateOpen()) forceDisableSubtitleTts(false)
           updateSubtitleUI()
           return { active: subtitleActive, translationEnabled: subtitleTranslationEnabled, ttsEnabled: subtitleConfig.ttsEnabled === true, gate: subtitleTtsGateOpen() }
         },

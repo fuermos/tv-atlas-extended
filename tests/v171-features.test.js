@@ -94,8 +94,8 @@ test('v1.7.1 TTS provider sanitization and translation gate', () => {
   assert.equal(subtitle.sanitizeSubtitleConfig({ translateEnabled: true, ttsEnabled: true, ttsProvider: 'system' }).ttsProvider, 'system')
   assert.equal(subtitle.sanitizeSubtitleConfig({ translateEnabled: true, ttsEnabled: true, ttsProvider: 'edge' }).ttsProvider, 'edge')
   assert.equal(subtitle.sanitizeSubtitleConfig({ translateEnabled: true, ttsProvider: 'bogus' }).ttsProvider, 'edge')
-  // TTS cannot stay enabled once translation is off.
-  assert.equal(subtitle.sanitizeSubtitleConfig({ translateEnabled: false, ttsEnabled: true }).ttsEnabled, false)
+  // TTS preference is independent from translation state; runtime gating happens in the renderer.
+  assert.equal(subtitle.sanitizeSubtitleConfig({ translateEnabled: false, ttsEnabled: true }).ttsEnabled, true)
 })
 
 test('v1.7.2 Whisper zh misdetection falls back to SenseVoice ja/ko/en/yue text and language', () => {

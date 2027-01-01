@@ -18,6 +18,13 @@ const {
 const { createTranslationDictionary } = require('./translation-dictionary.js')
 const { createSmartTurnDetector } = require('./smart-turn.js')
 const { redactText, redactUrl } = require('./renderer/url-safety.js')
+const {
+  normalizeTtsProvider,
+  normalizeMiliMode,
+  normalizeMiliServerUrl,
+  resolveMiliVoice,
+  DEFAULT_MILI_SERVER_URL
+} = require('./mili-tts-shared')
 
 const SAMPLE_RATE = 16000
 const FRAME_MS = 32
@@ -227,6 +234,9 @@ const DEFAULT_SUBTITLE_CONFIG = {
   targetLanguage: 'zh-Hans',
   ttsEnabled: false,
   ttsProvider: 'edge',
+  ttsMiliMode: 'builtin',
+  ttsMiliServerUrl: DEFAULT_MILI_SERVER_URL,
+  ttsMiliApiKey: '',
   ttsVoice: '',
   ttsRate: 0,
   ttsVolume: 80
@@ -389,17 +399,26 @@ function sanitizeSubtitleConfig(input, base) {
   const requestedTarget = typeof source.targetLanguage === 'string' ? source.targetLanguage.trim() : ''
   const fallbackTarget = fallback.targetLanguage && TARGET_LANGUAGES[fallback.targetLanguage] ? fallback.targetLanguage : 'zh-Hans'
   const targetLanguage = TARGET_LANGUAGES[requestedTarget] ? requestedTarget : fallbackTarget
-  // 1.7.1: TTS is gated by translation; subtitle-active gating stays in the renderer.
-  const ttsEnabled = translateEnabled && (source.ttsEnabled !== undefined
+  // 1.7.1→1.15.0: TTS preference is saved independently from runtime gating;
+  // playback still requires subtitles + translation active (gated in renderer).
+  const ttsEnabled = source.ttsEnabled !== undefined
     ? source.ttsEnabled === true
-    : fallback.ttsEnabled === true)
+    : fallback.ttsEnabled === true
   const requestedProvider = source.ttsProvider !== undefined
     ? String(source.ttsProvider || '').trim().toLowerCase()
     : String(fallback.ttsProvider || '').trim().toLowerCase()
-  const ttsProvider = requestedProvider === 'system' ? 'system' : 'edge'
-  const ttsVoice = source.ttsVoice !== undefined
+  const ttsProvider = normalizeTtsProvider(requestedProvider)
+  const ttsMiliMode = normalizeMiliMode(source.ttsMiliMode !== undefined ? source.ttsMiliMode : fallback.ttsMiliMode)
+  const ttsMiliServerUrl = source.ttsMiliServerUrl !== undefined
+    ? normalizeMiliServerUrl(source.ttsMiliServerUrl)
+    : (normalizeMiliServerUrl(fallback.ttsMiliServerUrl) || DEFAULT_MILI_SERVER_URL)
+  const ttsMiliApiKey = source.ttsMiliApiKey !== undefined
+    ? String(source.ttsMiliApiKey || '').trim().slice(0, 400)
+    : String(fallback.ttsMiliApiKey || '').trim().slice(0, 400)
+  const rawTtsVoice = source.ttsVoice !== undefined
     ? String(source.ttsVoice || '').trim().slice(0, 80)
     : String(fallback.ttsVoice || '').trim().slice(0, 80)
+  const ttsVoice = ttsProvider === 'mili' ? resolveMiliVoice(rawTtsVoice) : rawTtsVoice
   const ttsRateRaw = Number(source.ttsRate !== undefined ? source.ttsRate : fallback.ttsRate)
   const ttsRate = Number.isFinite(ttsRateRaw) ? Math.max(-50, Math.min(50, Math.round(ttsRateRaw))) : 0
   const ttsVolumeRaw = Number(source.ttsVolume !== undefined ? source.ttsVolume : fallback.ttsVolume)
@@ -433,6 +452,9 @@ function sanitizeSubtitleConfig(input, base) {
     targetLanguage,
     ttsEnabled,
     ttsProvider,
+    ttsMiliMode,
+    ttsMiliServerUrl,
+    ttsMiliApiKey,
     ttsVoice,
     ttsRate,
     ttsVolume

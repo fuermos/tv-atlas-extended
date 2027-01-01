@@ -349,18 +349,35 @@
           </div>
           <div id="subtitleTtsBlock" class="sub-external-fields">
             <label class="sub-check">
-              <input id="subtitleTtsEnabled" type="checkbox" disabled>
-              <span>语音播报译文（需先开启字幕和翻译；自动跳过纯音乐与重复词语）</span>
+              <input id="subtitleTtsEnabled" type="checkbox">
+              <span>语音播报译文（可先配置；自动跳过纯音乐与重复词语）</span>
             </label>
-            <div id="subtitleTtsGateHint" class="sub-hint">语音播报需先开启「字幕」和「翻译」后才能开启。</div>
+            <div id="subtitleTtsGateHint" class="sub-hint">语音播报配置可随时保存；实际播报需在运行中开启「字幕」和「翻译」后自动生效。</div>
             <div id="subtitleTtsFields" hidden>
               <label class="sub-field">
                 <span class="sub-label">语音引擎</span>
                 <select id="subtitleTtsProvider" class="sub-input">
                   <option value="edge">Edge 在线语音（更自然，需要网络）</option>
                   <option value="system">系统本地语音（更快、离线，音色取决于系统）</option>
+                  <option value="mili">mili-tts 精修音色（内置 / 本地部署）</option>
                 </select>
               </label>
+              <label id="subtitleTtsMiliModeRow" class="sub-check" hidden>
+                <input id="subtitleTtsMiliLocal" type="checkbox">
+                <span>使用本地部署服务（关闭则使用应用内置 mili-tts 引擎）</span>
+              </label>
+              <div id="subtitleTtsMiliBuiltinHint" class="sub-hint" hidden>内置模式：使用随应用打包的 3 个 mili-tts 精修音色（苏晴 / 林溪 / 陆川），无需 Docker 服务，完全离线。</div>
+              <div id="subtitleTtsMiliLocalFields" hidden>
+                <label class="sub-field">
+                  <span class="sub-label">本地服务地址</span>
+                  <input id="subtitleTtsMiliServerUrl" class="sub-input" type="text" spellcheck="false" autocomplete="off" placeholder="http://192.168.0.50:8765">
+                </label>
+                <label class="sub-field">
+                  <span class="sub-label">访问密钥（可选）</span>
+                  <input id="subtitleTtsMiliApiKey" class="sub-input" type="password" spellcheck="false" autocomplete="new-password" placeholder="留空表示本地服务未启用鉴权">
+                </label>
+                <div class="sub-hint">本地部署模式连接自建 mili-tts 服务（POST /v1/audio/speech），适合内网多设备共享；地址可填 http://host:port 或 http://host:port/v1。</div>
+              </div>
               <label class="sub-field">
                 <span class="sub-label">语音音色</span>
                 <select id="subtitleTtsVoice" class="sub-input"></select>
@@ -391,7 +408,7 @@
                 <span id="subtitleTtsCacheState" class="sub-engine-state">—</span>
                 <button id="subtitleTtsClearCacheBtn" class="sub-btn sub-cache-clear" type="button">清空语音缓存</button>
               </div>
-              <div class="sub-hint">Edge TTS 为微软在线免费接口，需要网络；失败会自动跳过本次播报且不影响字幕。语料缓存按“目标语言 + 音色 + 语速 + 文本”命中，默认上限 100MB。</div>
+              <div class="sub-hint">Edge TTS 为微软在线免费接口，需要网络；系统语音离线但音色取决于系统；mili-tts 为中文/英文精修音色，支持应用内置离线或连接本地部署服务。失败会自动跳过本次播报且不影响字幕。语料缓存按“引擎 + 音色 + 语速 + 文本”命中，默认上限 100MB。</div>
             </div>
           </div>
           <label class="sub-field">

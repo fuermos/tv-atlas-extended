@@ -42,6 +42,15 @@ const REQUIRED_ENTRIES = [
   '/subtitle.js',
   '/artwork-proxy.js',
   '/stream-probe.js',
+  '/tts-engine.js',
+  '/tts-cache-store.js',
+  '/mili-tts-shared.js',
+  '/mili-tts-runtime.js',
+  '/mili-tts-worker.js',
+  '/mili-tts/assets/files.json',
+  '/mili-tts/assets/package.json',
+  '/mili-tts/LICENSE',
+  '/mili-tts/NOTICE',
   '/server/core.js',
   '/server/radio-api.js',
   '/renderer/app.js',
@@ -136,6 +145,37 @@ function main() {
   }
   const forbidden = files.filter(file => FORBIDDEN_PATTERNS.some(pattern => pattern.test(file)))
   if (forbidden.length) failures.push(`forbidden model files inside asar: ${forbidden.slice(0, 5).join(', ')}`)
+
+  const miliFiles = files.filter(file => /^\/mili-tts\//i.test(file))
+  const hasMiliWasm = miliFiles.some(file => /^\/mili-tts\/assets\/bin\/.*\.wasm$/i.test(file))
+  const hasMiliTrunk = miliFiles.some(file => /^\/mili-tts\/assets\/bin\/trunk-.*\.gguf$/i.test(file))
+  const hasMiliYomi = miliFiles.some(file => /^\/mili-tts\/assets\/bin\/yomi-.*\.gguf$/i.test(file))
+  const filmVoices = ['suqing', 'linxi', 'luchuan'].filter(voice => miliFiles.some(file => new RegExp(`^/mili-tts/assets/bin/${voice}-.*\\.film\\.gguf$`, 'i').test(file)))
+  if (!hasMiliWasm) failures.push('missing bundled mili-tts wasm runtime')
+  if (!hasMiliTrunk || !hasMiliYomi) failures.push('missing bundled mili-tts trunk/yomi models')
+  if (filmVoices.length !== 3) failures.push(`missing bundled mili-tts voices: ${filmVoices.join(',') || 'none'}`)
+
+  const unpackedDir = asarPath + '.unpacked'
+  const expectedUnpacked = ['mili-tts-worker.js', 'mili-tts-shared.js', 'mili-tts/assets/files.json', 'mili-tts/assets/package.json', 'mili-tts/assets/bin']
+  for (const relative of expectedUnpacked) {
+    if (!fs.existsSync(path.join(unpackedDir, relative))) failures.push(`missing asar-unpacked mili-tts file: ${relative}`)
+  }
+  if (fs.existsSync(unpackedDir)) {
+    try {
+      const unpackedBin = path.join(unpackedDir, 'mili-tts', 'assets', 'bin')
+      if (fs.existsSync(unpackedBin)) {
+        const binNames = fs.readdirSync(unpackedBin)
+        if (!binNames.some(name => /\.wasm$/i.test(name)) || !binNames.some(name => /trunk-.*\.gguf$/i.test(name)) || !binNames.some(name => /yomi-.*\.gguf$/i.test(name))) {
+          failures.push('asar-unpacked mili-tts runtime assets incomplete')
+        }
+        for (const voice of ['suqing', 'linxi', 'luchuan']) {
+          if (!binNames.some(name => new RegExp(`^${voice}-.*\\.film\\.gguf$`, 'i').test(name))) failures.push(`asar-unpacked mili-tts voice missing: ${voice}`)
+        }
+      }
+    } catch (error) {
+      failures.push('failed to inspect asar-unpacked mili-tts assets: ' + String((error && error.message) || error))
+    }
+  }
 
   const result = {
     ok: failures.length === 0,

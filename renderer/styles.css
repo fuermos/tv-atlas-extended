@@ -1399,6 +1399,10 @@ body.web #updateBtn { display: none; }
 }
 #subtitleTtsFields { display: flex; flex-direction: column; gap: 10px; }
 #subtitleTtsFields[hidden] { display: none; }
+#subtitleTtsMiliModeRow[hidden],
+#subtitleTtsMiliBuiltinHint[hidden],
+#subtitleTtsMiliLocalFields[hidden] { display: none; }
+#subtitleTtsMiliLocalFields { display: flex; flex-direction: column; gap: 10px; }
 .history-dialog { width: min(760px, 100%); }
 .history-editor-list { display: flex; flex-direction: column; gap: 8px; max-height: 52vh; overflow-y: auto; }
 .history-row {

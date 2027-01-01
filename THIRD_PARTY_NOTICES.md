@@ -34,6 +34,7 @@
 | Whisper base ONNX 模型（onnx-community/whisper-base） | 本地语音识别（准确模式 / 多语言回退） | Apache-2.0（转换自 openai/whisper-base，模型卡标注 Apache-2.0） |
 | sherpa-onnx / sherpa-onnx-node | 本地 SenseVoice 推理引擎（1.2.0+） | Apache-2.0（https://github.com/k2-fsa/sherpa-onnx） |
 | ioredis | 可选 Redis 翻译缓存客户端（1.2.4+，仅 Redis 模式懒加载） | MIT（https://github.com/redis/ioredis） |
+| mili-tts（v0.3.1 官方 SIMD WASM 运行时与 `suqing`/`linxi`/`luchuan` 精修音色资产） | TV Atlas 字幕朗读的离线内置 TTS（1.15.0+） | Apache-2.0（Copyright 2026 Kevin Zhou and contributors，https://github.com/kevinzhow/mili-tts；许可与第三方声明全文见 `mili-tts/LICENSE` 与 `mili-tts/NOTICE`；训练/声线涉及 AISHELL-3、Qwen3-TTS 等，详见 NOTICE） |
 | SenseVoiceSmall 模型（sherpa-onnx 转换版 `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17`） | 本地实时语音识别（中 / 英 / 日 / 韩 / 粤，1.2.0+） | 模型权重遵循 FunASR Model Open Source License Agreement v1.1（FunAudioLLM / SenseVoiceSmall 官方权重，Alibaba Group 版权所有）；ONNX 转换产物来自 https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17 |
 | Smart Turn v3.2 ONNX 模型（`soniqo/Smart-Turn-v3.2-ONNX` int8；上游 `pipecat-ai/smart-turn-v3`） | 语义断句 / 句末完整度判断（1.2.8+） | BSD-2-Clause（许可全文见 [`licenses/Smart-Turn-BSD-2-Clause.txt`](licenses/Smart-Turn-BSD-2-Clause.txt)，并随模型打包到 `resources/smart-turn/models/LICENSE`；模型页 https://huggingface.co/soniqo/Smart-Turn-v3.2-ONNX，上游 https://github.com/pipecat-ai/smart-turn） |
 

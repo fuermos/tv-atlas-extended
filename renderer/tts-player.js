@@ -31,6 +31,11 @@
     pt: 'pt-BR'
   }
 
+  function normalizeProvider(value) {
+    const provider = String(value || '').trim().toLowerCase()
+    return provider === 'system' || provider === 'mili' ? provider : 'edge'
+  }
+
   function isCjkChar(ch) {
     return /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/.test(ch)
   }
@@ -352,7 +357,7 @@
     function setConfig(next) {
       const source = next || {}
       const previous = config
-      const provider = (source.provider || source.ttsProvider) === 'system' ? 'system' : 'edge'
+      const provider = normalizeProvider(source.provider || source.ttsProvider)
       const changedSynthesis = previous.provider !== provider ||
         previous.targetLanguage !== (source.targetLanguage || 'zh-Hans') ||
         previous.voice !== String(source.voice || '') ||
@@ -390,6 +395,7 @@
       const request = {
         text: minTextForSynth(item.text),
         targetLanguage: item.targetLanguage,
+        provider: config.provider,
         voice: item.voice,
         rate: item.rate
       }
@@ -457,9 +463,9 @@
         generation
       }
       dropOverflow()
-      // Edge starts synthesizing immediately (prefetch) even while another
+      // Edge/mili start synthesizing immediately (prefetch) even while another
       // line is playing; system speech is synthesized inline by pump().
-      item.ready = config.provider === 'edge' ? requestSynthesis(item) : Promise.resolve({ ok: true, system: true })
+      item.ready = config.provider !== 'system' ? requestSynthesis(item) : Promise.resolve({ ok: true, system: true })
       queue.push(item)
       emit()
       pump()
@@ -470,7 +476,7 @@
     // is still speaking; final results become a persistent cache hit. One
     // request in flight, throttled to avoid hammering the free Edge endpoint.
     function prefetchTranslation(payload) {
-      if (!config.enabled || !synthesize || config.provider !== 'edge') return false
+      if (!config.enabled || !synthesize || config.provider === 'system') return false
       const p = payload || {}
       if (!p.translation || p.music === true) return false
       const text = collapseRepeatedSpeech(String(p.translation).trim())

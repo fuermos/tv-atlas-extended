@@ -33,7 +33,7 @@ test('v1.7 target languages default to zh-Hans and clamp TTS settings', () => {
   assert.equal(clamped.ttsVolume, 0)
   assert.equal(clamped.ttsVoice, 'ja-JP-NanamiNeural')
   assert.equal(clamped.ttsProvider, 'edge')
-  assert.equal(subtitle.sanitizeSubtitleConfig({ translateEnabled: false, ttsEnabled: true }).ttsEnabled, false)
+  assert.equal(subtitle.sanitizeSubtitleConfig({ translateEnabled: false, ttsEnabled: true }).ttsEnabled, true)
   assert.equal(subtitle.sanitizeSubtitleConfig({ translateEnabled: true, ttsProvider: 'system' }).ttsProvider, 'system')
   assert.equal(subtitle.sanitizeSubtitleConfig({ translateEnabled: true, ttsProvider: 'unknown' }).ttsProvider, 'edge')
 

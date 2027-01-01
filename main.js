@@ -33,6 +33,15 @@ const {
 const { formatSubtitleHistory, subtitleExportExtension } = require(path.join(__dirname, 'subtitle-export.js'))
 const { TtsCacheStore } = require(path.join(__dirname, 'tts-cache-store.js'))
 const { TtsService, getVoices, resolveVoice, normalizeTargetLanguage, clampRate } = require(path.join(__dirname, 'tts-engine.js'))
+const {
+  normalizeTtsProvider,
+  normalizeMiliMode,
+  normalizeMiliServerUrl,
+  resolveMiliVoice,
+  listMiliVoices,
+  DEFAULT_MILI_SERVER_URL
+} = require(path.join(__dirname, 'mili-tts-shared.js'))
+const { MiliTtsRuntime, synthesizeMiliLocal } = require(path.join(__dirname, 'mili-tts-runtime.js'))
 const { probeStreamUrl, fetchPublicText } = require(path.join(__dirname, 'stream-probe.js'))
 const sourceHealth = require(path.join(__dirname, 'renderer', 'source-health.js'))
 const { redactText: redactLogText } = require(path.join(__dirname, 'renderer', 'url-safety.js'))
@@ -286,10 +295,38 @@ const subtitleEngine = createSubtitleEngine({
 })
 
 // 1.7.0: Edge TTS speech synthesis with a persistent audio phrase cache.
+// 1.15.0: mili-tts refined voices with a switch between bundled WASM runtime
+// (builtin, offline) and a self-hosted /v1/audio/speech service (local).
 const ttsCacheStore = new TtsCacheStore({ dir: TTS_CACHE_DIR })
+const miliRuntime = new MiliTtsRuntime({
+  appDir: __dirname,
+  resourcesPath: process.resourcesPath,
+  isPackaged: app.isPackaged,
+  log: (message) => { try { console.log('[mili-tts]', message) } catch (error) { /* ignore */ } }
+})
 const ttsService = new TtsService({
   cache: ttsCacheStore,
-  log: (message) => { try { console.log('[tts]', message) } catch (error) { /* ignore */ } }
+  log: (message) => { try { console.log('[tts]', message) } catch (error) { /* ignore */ } },
+  miliSynthesizer: async (request) => {
+    const mode = normalizeMiliMode(request.miliMode)
+    if (mode === 'local') {
+      return synthesizeMiliLocal({
+        text: request.text,
+        voice: request.voice,
+        rate: request.rate,
+        serverUrl: request.miliServerUrl,
+        apiKey: request.miliApiKey,
+        timeoutMs: request.timeoutMs,
+        signal: request.signal
+      })
+    }
+    return miliRuntime.synthesize({
+      text: request.text,
+      voice: request.voice,
+      rate: request.rate,
+      timeoutMs: request.timeoutMs
+    })
+  }
 })
 
 function ttsSampleText(targetLanguage) {
@@ -311,13 +348,33 @@ function ttsSampleText(targetLanguage) {
 function buildTtsRequest(input) {
   const source = input && typeof input === 'object' ? input : {}
   const targetLanguage = normalizeTargetLanguage(source.targetLanguage || state.settings.subtitles.targetLanguage)
+  const provider = normalizeTtsProvider(source.provider !== undefined ? source.provider : state.settings.subtitles.ttsProvider)
   const text = String(source.text || '').trim().slice(0, 2000)
+  const requestedVoice = source.voice !== undefined ? source.voice : state.settings.subtitles.ttsVoice
+  const voice = provider === 'mili'
+    ? resolveMiliVoice(requestedVoice)
+    : resolveVoice(targetLanguage, requestedVoice)
+  const miliMode = normalizeMiliMode(source.miliMode !== undefined ? source.miliMode : state.settings.subtitles.ttsMiliMode)
+  const rawServerUrl = source.miliServerUrl !== undefined ? source.miliServerUrl : state.settings.subtitles.ttsMiliServerUrl
+  const miliServerUrl = normalizeMiliServerUrl(rawServerUrl) || (rawServerUrl ? '' : DEFAULT_MILI_SERVER_URL)
+  const miliApiKey = String(source.miliApiKey !== undefined ? source.miliApiKey : (state.settings.subtitles.ttsMiliApiKey || '')).trim().slice(0, 400)
   return {
     text,
     targetLanguage,
-    voice: resolveVoice(targetLanguage, source.voice !== undefined ? source.voice : state.settings.subtitles.ttsVoice),
-    rate: clampRate(source.rate !== undefined ? source.rate : state.settings.subtitles.ttsRate)
+    provider,
+    voice,
+    rate: clampRate(source.rate !== undefined ? source.rate : state.settings.subtitles.ttsRate),
+    miliMode,
+    miliServerUrl,
+    miliApiKey
   }
+}
+
+function ttsSampleTextForRequest(provider, targetLanguage) {
+  if (provider === 'mili') {
+    return targetLanguage === 'en' ? ttsSampleText('en') : '你好，这是电视字幕语音播报试听。'
+  }
+  return ttsSampleText(targetLanguage)
 }
 
 function saveStateNow() {
@@ -1501,15 +1558,20 @@ ipcMain.handle('subtitle:test-asr', (_event, config) => subtitleEngine.testExter
 ipcMain.handle('subtitle:test-builtin-asr', (_event, options) => subtitleEngine.testBuiltinAsr(options))
 ipcMain.handle('subtitle:cache-stats', () => subtitleEngine.getCacheStats())
 ipcMain.handle('subtitle:cache-clear', () => subtitleEngine.clearTranslationCache())
-ipcMain.handle('tts:voices', (_event, targetLanguage) => getVoices(normalizeTargetLanguage(targetLanguage)))
+ipcMain.handle('tts:voices', (_event, targetLanguage, provider) => {
+  const requestedProvider = String(provider || '').trim().toLowerCase()
+  if (requestedProvider === 'mili') return listMiliVoices()
+  return getVoices(normalizeTargetLanguage(targetLanguage))
+})
 ipcMain.handle('tts:synthesize', async (_event, input) => {
   try {
     const request = buildTtsRequest(input)
     if (!request.text) return { ok: false, error: 'TTS 文本为空' }
     const result = await ttsService.synthesize(request)
-    if (!result || !result.ok) return { ok: false, error: (result && result.error) || 'TTS 失败' }
+    if (!result || !result.ok) return { ok: false, provider: request.provider, error: (result && result.error) || 'TTS 失败' }
     return {
       ok: true,
+      provider: result.provider || request.provider,
       cached: result.cached === true,
       key: result.key,
       audio: result.audio,
@@ -1529,16 +1591,22 @@ ipcMain.handle('tts:test', async (_event, input) => {
   try {
     const source = input && typeof input === 'object' ? input : {}
     const targetLanguage = normalizeTargetLanguage(source.targetLanguage || state.settings.subtitles.targetLanguage)
+    const provider = normalizeTtsProvider(source.provider !== undefined ? source.provider : state.settings.subtitles.ttsProvider)
     const request = buildTtsRequest({
-      text: ttsSampleText(targetLanguage),
+      text: ttsSampleTextForRequest(provider, targetLanguage),
+      provider,
       targetLanguage,
       voice: source.voice !== undefined ? source.voice : state.settings.subtitles.ttsVoice,
-      rate: source.rate !== undefined ? source.rate : state.settings.subtitles.ttsRate
+      rate: source.rate !== undefined ? source.rate : state.settings.subtitles.ttsRate,
+      miliMode: source.miliMode,
+      miliServerUrl: source.miliServerUrl,
+      miliApiKey: source.miliApiKey
     })
     const result = await ttsService.synthesize(request)
-    if (!result || !result.ok) return { ok: false, error: (result && result.error) || 'TTS 试听失败' }
+    if (!result || !result.ok) return { ok: false, provider, error: (result && result.error) || 'TTS 试听失败' }
     return {
       ok: true,
+      provider: result.provider || provider,
       cached: result.cached === true,
       key: result.key,
       audio: result.audio,
@@ -1709,6 +1777,7 @@ if (!gotLock) {
   app.on('before-quit', () => {
     quitting = true
     subtitleEngine.stop()
+    miliRuntime.dispose()
     if (overlayWin && !overlayWin.isDestroyed()) {
       try { overlayWin.destroy() } catch (error) { /* ignore */ }
       overlayWin = null
