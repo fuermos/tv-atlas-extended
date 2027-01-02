@@ -6,7 +6,7 @@
 
 ## 功能特性
 
-- **Docker Web 安全加固 + 翻译多端点级联熔断（1.16.0）**
+- **Docker Web 安全加固 + 翻译多端点级联熔断（1.16.0 已发布）**
   - **Web 监听与鉴权边界**：`server/server.js` 重构为可测试工厂 `createTvAtlasServer(options)`，默认监听 `127.0.0.1:7094`；`docker-compose.yml` 默认仅映射 `127.0.0.1:7094:7094` 并设置 `HOST=0.0.0.0`（容器内）、`security_opt: no-new-privileges:true`、`cap_drop: ALL`。设置 `TV_ATLAS_TOKEN` 即开启全站鉴权（除 `/api/health`）：支持浏览器 Basic 弹窗（用户名 `TV_ATLAS_AUTH_USER`，默认 `tv-atlas`，密码为 token）或 `Authorization: Bearer <token>`；未授权返回 401 + `WWW-Authenticate`，常量时间比较；`/api/health` 仅返回 `{ok,version,authRequired}`，不再暴露目录源；全站附加 `X-Content-Type-Options`、`Referrer-Policy`、`X-Frame-Options`、`Permissions-Policy` 安全头；`POST` 请求体上限 64KB（超限 413）。
   - **CORS 默认关闭、显式 opt-in**：Web 端不再默认返回 `Access-Control-Allow-Origin: *`，仅当设置 `TV_ATLAS_CORS_ORIGIN`（具体 origin 或 `*`）才启用并校验 Origin 预检，不合法 origin 返回 403；`server/core.js` 与 `artwork-proxy.js` 支持 `corsOrigin` 参数，Electron 本机中继保持原有回环访问兼容。
   - **Docker 构建修复**：`Dockerfile` 改用 `node:22-slim`，补齐根目录 `package.json`、`artwork-proxy.js`、`network-guard.js` 拷贝，修复容器启动缺依赖；`docker-compose.yml` 镜像标签更新为 `tv-atlas-web:1.16.0`。

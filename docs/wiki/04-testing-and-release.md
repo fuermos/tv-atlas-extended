@@ -531,4 +531,5 @@ macOS 包在 Linux 上可做结构验证：`unzip -t`、`Info.plist` 的 `CFBund
   - Linux `TV-Atlas-1.16.0-linux-x64.AppImage` 156,336,465 bytes `CDA1601DCF42CAB9B21F2B4971F9EC1DCE41A5B0485D15DCCECD2DF47625FA04`
   - macOS x64 `TV-Atlas-1.16.0-mac-x64.zip` 150,793,622 bytes `398D2E0F3890A6A2E10605483FF345DC8EF437FF441BC1B63FBD96D8CDB06882`
   - macOS arm64 `TV-Atlas-1.16.0-mac-arm64.zip` 146,642,786 bytes `C2B4847C1968B5AF19541F7BCCA2C95E9BB707444299B31808A760135F8FD069`
-- 清理：完成构建后清理 50 主机 `/tmp/tv120-build`–`/tmp/tv150-build*`、`/tmp/tv160-build`、本次源码包/脚本/日志与 `tv-atlas-web:1.16.0-test` 镜像；保留 `node:22-slim`、其他项目容器/镜像、mili-tts 服务与 OpenMAIC 备份；不执行全局 prune。
+- 清理：完成构建后清理 50 主机 `/tmp/tv120-build`–`/tmp/tv150-build*`、`/tmp/tv160-build`、本次源码包/脚本/日志与 `tv-atlas-web:1.16.0-test` 镜像；保留 `node:22-slim`、其他项目容器/镜像、mili-tts 服务与 OpenMAIC 备份；不执行全局 prune；本地 `%TEMP%` 中 251 个 TV Atlas 临时构建/测试目录与文件已清理。
+- 发布：源码提交 `5a0f0a548254df13a104ed09ec103663fc05efec` 已推送 `main`，tag `v1.16.0` 指向该提交；GitHub Release `v1.16.0` 已发布（release id `507098047`，发布时间 `2027-01-02T01:10:46Z`，<https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.16.0>）；四平台资产均 `state=uploaded` 且 API digest 与本地 SHA-256 一致：Windows `986873578`、Linux `986879442`、macOS x64 `986881678`、macOS arm64 `986883679`；GitHub Actions CI run `53227624686`（head `5a0f0a5`）7/7 jobs success；旧 Release 与旧产物全部保留。

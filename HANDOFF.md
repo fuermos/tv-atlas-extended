@@ -1,8 +1,8 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2027-01-02（1.16.0 已完成构建与验证：Docker Web 监听/鉴权/CORS 安全加固、字幕翻译多端点级联与熔断、Docker 镜像依赖修复；四平台产物在 `release-1.16.0/`）
+最后更新：2027-01-02（1.16.0 已发布 GitHub Release `v1.16.0`：Docker Web 监听/鉴权/CORS 安全加固、字幕翻译多端点级联与熔断、Docker 镜像依赖修复；四平台产物在 `release-1.16.0/`；CI 7/7 success；旧构建临时目录已清理）
 
-### 当前版本：1.16.0
+### 当前已发布版本：1.16.0（GitHub Release `v1.16.0`）
 - 背景：按 2027-01-02「TV Atlas 每日上游与同类项目巡检」建议实施——P0 Docker Web 监听/鉴权/CORS 安全加固；P1 字幕翻译多端点级联与熔断；同时修复 Docker 镜像缺少根目录 `package.json`/`artwork-proxy.js`/`network-guard.js` 的启动问题。保留 v1.15.0 及更早全部功能。
 - 本轮变更（源码见 `docs/wiki/releases/v1.16.0.md`）：
   - **Docker Web 加固**：`server/server.js` 重构为可测试工厂 `createTvAtlasServer(options)`，保留 `require.main` 启动；默认 `HOST=127.0.0.1`、`PORT=7094`；`TV_ATLAS_TOKEN`（空=关闭）开启除 `/api/health` 外全站鉴权，支持 Basic（`TV_ATLAS_AUTH_USER` 默认 `tv-atlas`，密码为 token）与 `Authorization: Bearer`，常量时间比较，401 带 `WWW-Authenticate`；`/api/health` 仅返回 `{ok,version,authRequired}`；全站加 `X-Content-Type-Options`/`Referrer-Policy`/`X-Frame-Options`/`Permissions-Policy`；默认关闭 CORS，仅 `TV_ATLAS_CORS_ORIGIN` opt-in 并校验 Origin 预检（非法 403）；POST 请求体上限 64KB（超限 413）。
@@ -18,7 +18,7 @@
   - `TV-Atlas-1.16.0-mac-arm64.zip` 146,642,786 bytes，SHA-256 `C2B4847C1968B5AF19541F7BCCA2C95E9BB707444299B31808A760135F8FD069`
 - 验证：Windows `npm run lint:syntax` 通过、`npm test` **182 pass / 0 fail / 0 skipped**、`npm audit --omit=dev` 0 漏洞；Linux Docker `node:22-slim`（`/tmp/tv160-build/proj-1.16.0`）`lint:syntax` 通过、`npm test` **181 pass / 0 fail / 1 skipped**，AppImage 与 macOS x64/arm64 zip 构建成功；三份 asar `verify-package.js` 均 `ok:true`（1.16.0、712 files、2,357,240 bytes、无模型），Windows `ok:true`（1.16.0、711 files、2,343,450 bytes）；macOS 两 zip `unzip -tq` 无错误、`Info.plist=1.16.0`；源码与 Windows 打包版 Electron smoke 均 `ok:true`、`failures:[]`、`exceptions:[]`、`translationFallbackControls:true`、`ttsE2e:{builtinOk:true,localOk:true}`；Docker 实机 `tv-atlas-web:1.16.0-test` 构建成功，健康检查 200（安全头）、未认证 `/` 与 `/api` 401、Bearer `/api` 200、Basic `/` 200。
 - 清理：已清理 50 主机旧 `/tmp/tv120-build`–`/tmp/tv150-build*`、`/tmp/tv160-build`、本次源码包/脚本/日志及 `tv-atlas-web:1.16.0-test` 镜像；保留 `node:22-slim`、其他项目容器/镜像、mili-tts 服务与 OpenMAIC 备份；不执行全局 prune。
-- 发布：待回填（提交、tag、GitHub Release、资产 ID、API digest 与 CI run）。
+- 发布：源码提交 `5a0f0a548254df13a104ed09ec103663fc05efec` 已推送 `main`，tag `v1.16.0` 指向该提交；GitHub Release `v1.16.0` 已发布（release id `507098047`，发布时间 `2027-01-02T01:10:46Z`，发布页 <https://github.com/fuermos/tv-atlas-extended/releases/tag/v1.16.0>）；四平台资产均 `state=uploaded` 且 API digest 与本地 SHA-256 一致：Windows asset id `986873578`、Linux `986879442`、macOS x64 `986881678`、macOS arm64 `986883679`；GitHub Actions CI run `53227624686`（head `5a0f0a5`）7/7 jobs success；旧 Release 与旧产物全部保留。
 - 未做/限制/TODO：外置 ASR 真实局域网端点验收（仍缺真实端点）、Linux/macOS 真机采集验收、EPG 节目时间线、播放器偏好统一与重置、`renderer/app.js` 拆分（约 3,214 行）、2×2 多画面/家庭 profiles、包体剖析；50 mili-tts 未启用 Bearer；晴屿天气内置 mili 未开始；`verify-1.3.2-layout.png` 未跟踪保留。
 
 ### 上一发布版本：1.15.0（GitHub Release `v1.15.0`）
