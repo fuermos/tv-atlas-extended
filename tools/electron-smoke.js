@@ -129,6 +129,7 @@ async function run() {
         builtinAsrBtn: Boolean(document.getElementById('subtitleBuiltinAsrTestBtn')),
         miliTtsControls: ['subtitleTtsProvider', 'subtitleTtsMiliModeRow', 'subtitleTtsMiliLocal', 'subtitleTtsMiliBuiltinHint', 'subtitleTtsMiliLocalFields', 'subtitleTtsMiliServerUrl', 'subtitleTtsMiliApiKey'].every(id => Boolean(document.getElementById(id))),
         miliTtsOption: Boolean(document.querySelector('#subtitleTtsProvider option[value="mili"]')),
+        translationFallbackControls: ['subtitleFallbackBaseUrl', 'subtitleFallbackModel', 'subtitleFallbackApiKey'].every(id => Boolean(document.getElementById(id))),
         customSourceBtn: Boolean(document.getElementById('customSourceBtn')),
         urlSafetyModule: typeof window.TVUrlSafety,
         urlSafetyApi: typeof (window.TVUrlSafety && window.TVUrlSafety.redactUrl),
@@ -174,6 +175,7 @@ async function run() {
     if (!snapshot.builtinAsrBtn) failures.push('built-in ASR self-test button missing')
     if (!snapshot.miliTtsControls) failures.push('mili-tts builtin/local switch controls missing')
     if (!snapshot.miliTtsOption) failures.push('mili-tts provider option missing')
+    if (!snapshot.translationFallbackControls) failures.push('translation fallback controls missing')
     if (!snapshot.customSourceBtn) failures.push('custom source button missing')
     if (snapshot.urlSafetyModule !== 'object' || snapshot.urlSafetyApi !== 'function') failures.push('URL safety module missing')
     if (snapshot.publicUrlApi !== 'function') failures.push('public URL hint API missing')

@@ -86,7 +86,9 @@
     subtitleExternalAsrApiKey: $('subtitleExternalAsrApiKey'),
     subtitleModal: $('subtitleModal'), subtitleModalCloseBtn: $('subtitleModalCloseBtn'),
     subtitleBaseUrl: $('subtitleBaseUrl'), subtitleModel: $('subtitleModel'),
-    subtitleApiKey: $('subtitleApiKey'), subtitleLanguage: $('subtitleLanguage'),
+    subtitleApiKey: $('subtitleApiKey'),
+    subtitleFallbackBaseUrl: $('subtitleFallbackBaseUrl'), subtitleFallbackModel: $('subtitleFallbackModel'),
+    subtitleFallbackApiKey: $('subtitleFallbackApiKey'), subtitleLanguage: $('subtitleLanguage'),
     subtitleTargetLanguage: $('subtitleTargetLanguage'),
     subtitleTtsBlock: $('subtitleTtsBlock'), subtitleTtsEnabled: $('subtitleTtsEnabled'),
     subtitleTtsGateHint: $('subtitleTtsGateHint'), subtitleTtsProvider: $('subtitleTtsProvider'),
@@ -1308,7 +1310,7 @@
   let subtitleHistory = []
   let subtitleOverlayTimer = null
   let subtitleEngine = { available: false, loading: true, ready: false, error: '', active: false, engine: '', model: '', externalOnly: false }
-  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', sourceLanguage: 'auto', targetLanguage: 'zh-Hans', showOriginal: true, engine: 'auto', externalAsrUrl: '', externalAsrModel: 'Qwen3-ASR-0.6B', externalAsrApiKey: '', previewMode: 'early', dictionaryEnabled: true, translateEnabled: false, displayMode: 'inline', overlayEnabled: false, overlayFontSize: 24, overlayOpacity: 0.85, inlineFontSize: 15, subtitleBackgroundOpacity: 0, subtitleOutline: 0, subtitleMaxLines: 2, crossPlatformCapture: false, ttsEnabled: false, ttsProvider: 'edge', ttsMiliMode: 'builtin', ttsMiliServerUrl: 'http://192.168.0.50:8765', ttsMiliApiKey: '', ttsVoice: '', ttsRate: 0, ttsVolume: 80 }
+  let subtitleConfig = { baseUrl: '', model: '', apiKey: '', fallbackBaseUrl: '', fallbackModel: '', fallbackApiKey: '', sourceLanguage: 'auto', targetLanguage: 'zh-Hans', showOriginal: true, engine: 'auto', externalAsrUrl: '', externalAsrModel: 'Qwen3-ASR-0.6B', externalAsrApiKey: '', previewMode: 'early', dictionaryEnabled: true, translateEnabled: false, displayMode: 'inline', overlayEnabled: false, overlayFontSize: 24, overlayOpacity: 0.85, inlineFontSize: 15, subtitleBackgroundOpacity: 0, subtitleOutline: 0, subtitleMaxLines: 2, crossPlatformCapture: false, ttsEnabled: false, ttsProvider: 'edge', ttsMiliMode: 'builtin', ttsMiliServerUrl: 'http://192.168.0.50:8765', ttsMiliApiKey: '', ttsVoice: '', ttsRate: 0, ttsVolume: 80 }
   let subtitleSession = createSubtitleSession()
   let subtitleTtsFirstSpokenAt = 0
   let ttsPlayer = null

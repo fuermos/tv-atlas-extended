@@ -1,18 +1,33 @@
 services:
   tv-atlas:
     build: .
-    image: tv-atlas-web:1.1.0
+    image: tv-atlas-web:1.16.0
     container_name: tv-atlas
     restart: unless-stopped
+    # 1.16.0: publish to host loopback by default. To share on the LAN,
+    # change the left side to "7094:7094" AND set TV_ATLAS_TOKEN below.
     ports:
-      - "7094:7094"
+      - "127.0.0.1:7094:7094"
     environment:
       - PORT=7094
+      # Inside the container the app must listen on 0.0.0.0; exposure is
+      # controlled by the host port mapping above and the token below.
+      - HOST=0.0.0.0
       - DATA_DIR=/data
+      # Optional HTTP Basic / Bearer auth (recommended whenever published on LAN).
+      # TV_ATLAS_AUTH_USER defaults to tv-atlas.
+      # - TV_ATLAS_AUTH_USER=tv-atlas
+      # - TV_ATLAS_TOKEN=replace-with-a-long-random-token
+      # Optional CORS allowlist; wildcard is intentionally off by default.
+      # - TV_ATLAS_CORS_ORIGIN=https://tv.example.internal
       # Optional: override Famelack data mirrors (comma separated, tried in order).
       # - FAMELACK_DATA_ROOT=https://fastly.jsdelivr.net/gh/famelack/famelack-data@main/tv,https://data.famelack.com/tv
     volumes:
       - ./data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||7094)+'/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s

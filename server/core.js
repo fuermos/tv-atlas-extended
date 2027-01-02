@@ -231,16 +231,16 @@ function extractFirstPlaylistUrl(text, baseUrl) {
   return ''
 }
 
-function sendText(res, status, text, contentType) {
+function sendText(res, status, text, contentType, corsOrigin) {
   const type = contentType || 'text/plain; charset=utf-8'
   const headers = {
     'Content-Type': type,
     'Content-Length': Buffer.byteLength(text),
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*',
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer'
   }
+  if (corsOrigin) headers['Access-Control-Allow-Origin'] = corsOrigin
   if (/mpegurl|text\/plain/i.test(type)) {
     headers['Content-Security-Policy'] = "default-src 'none'; sandbox"
   }
@@ -311,6 +311,11 @@ function createCore(options = {}) {
   // synthetic 198.18.0.0/15 "fake-IP" addresses. Allow those only when they came
   // from resolving a hostname, never for an IP literal typed into the URL.
   const allowDnsFakeIp = options.allowDnsFakeIp === true
+  // Desktop's file:// renderer needs CORS on its loopback relay; the web
+  // server passes null by default and opts in only via TV_ATLAS_CORS_ORIGIN.
+  const corsOrigin = Object.prototype.hasOwnProperty.call(options, 'corsOrigin')
+    ? options.corsOrigin
+    : '*'
 
   const SOURCES = (options.sources && options.sources.length
     ? options.sources
@@ -331,6 +336,7 @@ function createCore(options = {}) {
   const artworkProxy = createArtworkProxy({
     cacheDir: path.join(CACHE_DIR, 'artwork'),
     allowDnsFakeIp,
+    corsOrigin,
     userAgent: USER_AGENT
   })
 
@@ -1080,8 +1086,10 @@ function createCore(options = {}) {
   }
 
   async function handleStream(req, res, url) {
+    const sendStreamText = (status, text, contentType) => sendText(res, status, text, contentType, corsOrigin)
+    const corsHeaders = corsOrigin ? { 'Access-Control-Allow-Origin': corsOrigin } : {}
     if (req.method !== 'GET' && req.method !== 'HEAD') {
-      sendText(res, 405, 'Method not allowed')
+      sendStreamText(405, 'Method not allowed')
       return
     }
     const raw = url.searchParams.get('url') || ''
@@ -1096,7 +1104,7 @@ function createCore(options = {}) {
     } catch (error) {
       const message = error && error.message === 'Destination is not public'
         ? 'Forbidden' : 'Bad gateway'
-      sendText(res, message === 'Forbidden' ? 403 : 502, message)
+      sendStreamText(message === 'Forbidden' ? 403 : 502, message)
       return
     }
 
@@ -1114,7 +1122,7 @@ function createCore(options = {}) {
         if (isHlsPlaylistText(text)) {
           if (!text.includes('#EXTM3U')) throw new Error('invalid playlist')
           const rewritten = rewritePlaylist(text, upstream.finalUrl)
-          sendText(res, 200, rewritten, 'application/vnd.apple.mpegurl; charset=utf-8')
+          sendStreamText(200, rewritten, 'application/vnd.apple.mpegurl; charset=utf-8')
           return
         }
         const firstUrl = extractFirstPlaylistUrl(text, upstream.finalUrl)
@@ -1122,7 +1130,7 @@ function createCore(options = {}) {
           res.writeHead(302, {
             'Location': `/stream?url=${encodeURIComponent(firstUrl)}`,
             'Cache-Control': 'no-store',
-            'Access-Control-Allow-Origin': '*',
+            ...corsHeaders,
             'X-Content-Type-Options': 'nosniff',
             'Referrer-Policy': 'no-referrer'
           })
@@ -1134,7 +1142,7 @@ function createCore(options = {}) {
             'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
             'Content-Length': buffer.length,
             'Cache-Control': 'no-store',
-            'Access-Control-Allow-Origin': '*',
+            ...corsHeaders,
             'X-Content-Type-Options': 'nosniff',
             'Referrer-Policy': 'no-referrer'
           })
@@ -1142,14 +1150,14 @@ function createCore(options = {}) {
           else res.end()
           return
         }
-        sendText(res, 502, 'Empty playlist')
+        sendStreamText(502, 'Empty playlist')
         return
       }
 
       const outHeaders = {
         'Content-Type': upstream.headers.get('content-type') || 'application/octet-stream',
         'Cache-Control': 'no-store',
-        'Access-Control-Allow-Origin': '*',
+        ...corsHeaders,
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer'
       }
@@ -1165,7 +1173,7 @@ function createCore(options = {}) {
       nodeStream.on('error', () => { try { res.destroy() } catch (error) { /* ignore */ } })
       nodeStream.pipe(res)
     } catch (error) {
-      if (!res.headersSent) sendText(res, 502, 'Bad gateway')
+      if (!res.headersSent) sendStreamText(502, 'Bad gateway')
       else try { res.destroy() } catch (e) { /* ignore */ }
     }
   }

@@ -208,6 +208,12 @@ const DEFAULT_SUBTITLE_CONFIG = {
   baseUrl: 'http://192.168.0.3:1234/v1',
   apiKey: '',
   model: 'hy-mt3-1.8b',
+  // 1.16.0: optional backup OpenAI-compatible translation endpoint. Used in
+  // order after the primary fails (network / timeout / HTTP error / empty
+  // translation); an empty fallbackBaseUrl disables failover.
+  fallbackBaseUrl: '',
+  fallbackModel: '',
+  fallbackApiKey: '',
   defaultsVersion: SUBTITLE_CONFIG_VERSION,
   sourceLanguage: 'auto',
   showOriginal: true,
@@ -298,6 +304,24 @@ function sanitizeSubtitleConfig(input, base) {
   const model = typeof source.model === 'string' && source.model.trim()
     ? source.model.trim().slice(0, 160)
     : fallback.model
+  let fallbackBaseUrl = source.fallbackBaseUrl !== undefined
+    ? String(source.fallbackBaseUrl || '').trim().slice(0, 500)
+    : String(fallback.fallbackBaseUrl || '').trim().slice(0, 500)
+  if (fallbackBaseUrl) {
+    try {
+      const parsed = new URL(fallbackBaseUrl)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') fallbackBaseUrl = ''
+    } catch (error) {
+      fallbackBaseUrl = ''
+    }
+  }
+  fallbackBaseUrl = fallbackBaseUrl.replace(/\/+$/, '')
+  const fallbackModel = source.fallbackModel !== undefined
+    ? String(source.fallbackModel || '').trim().slice(0, 160)
+    : String(fallback.fallbackModel || '').trim().slice(0, 160)
+  const fallbackApiKey = source.fallbackApiKey !== undefined
+    ? String(source.fallbackApiKey || '').trim().slice(0, 400)
+    : String(fallback.fallbackApiKey || '').trim().slice(0, 400)
   const versionRaw = Number(source.defaultsVersion !== undefined ? source.defaultsVersion : fallback.defaultsVersion)
   const defaultsVersion = Number.isFinite(versionRaw) && versionRaw >= 1
     ? Math.round(versionRaw)
@@ -428,6 +452,9 @@ function sanitizeSubtitleConfig(input, base) {
     baseUrl,
     apiKey,
     model,
+    fallbackBaseUrl,
+    fallbackModel,
+    fallbackApiKey,
     defaultsVersion,
     sourceLanguage,
     showOriginal,
@@ -1149,7 +1176,71 @@ function waitAbortable(ms, externalSignal) {
   })
 }
 
-async function translateWithQwen(text, config, previousPair, timeoutMs) {
+const TRANSLATION_ENDPOINT_COOLDOWN_MS = 30 * 1000
+const translationEndpointHealth = new Map()
+let translationLogger = () => {}
+
+function translationEndpointKey(endpoint) {
+  return `${endpoint.baseUrl}|${endpoint.model}`
+}
+
+function noteTranslationEndpointFailure(endpoint) {
+  if (!endpoint) return
+  translationEndpointHealth.set(translationEndpointKey(endpoint), {
+    cooldownUntil: Date.now() + TRANSLATION_ENDPOINT_COOLDOWN_MS
+  })
+}
+
+function noteTranslationEndpointSuccess(endpoint) {
+  if (!endpoint) return
+  translationEndpointHealth.delete(translationEndpointKey(endpoint))
+}
+
+function resetTranslationFailoverState() {
+  translationEndpointHealth.clear()
+}
+
+function translationEndpointList(config) {
+  const source = config || {}
+  const primaryBaseUrl = String(source.baseUrl || '').trim().replace(/\/+$/, '')
+  const primaryModel = String(source.model || '').trim()
+  if (!primaryBaseUrl || !primaryModel) return []
+  const endpoints = [{
+    baseUrl: primaryBaseUrl,
+    model: primaryModel,
+    apiKey: String(source.apiKey || '').trim()
+  }]
+  const fallbackBaseUrl = String(source.fallbackBaseUrl || '').trim().replace(/\/+$/, '')
+  if (!fallbackBaseUrl) return endpoints
+  const fallbackModel = String(source.fallbackModel || '').trim() || primaryModel
+  const fallbackApiKey = String(source.fallbackApiKey || '').trim()
+  if (fallbackBaseUrl === primaryBaseUrl && fallbackModel === primaryModel) return endpoints
+  endpoints.push({ baseUrl: fallbackBaseUrl, model: fallbackModel, apiKey: fallbackApiKey })
+  return endpoints
+}
+
+function orderTranslationEndpoints(endpoints) {
+  if (!Array.isArray(endpoints) || endpoints.length < 2) return endpoints || []
+  const now = Date.now()
+  const isCooling = endpoint => {
+    const state = translationEndpointHealth.get(translationEndpointKey(endpoint))
+    return Boolean(state && state.cooldownUntil > now)
+  }
+  const primary = endpoints[0]
+  const fallback = endpoints[1]
+  if (isCooling(primary) && !isCooling(fallback)) return [fallback, primary]
+  return endpoints.slice()
+}
+
+function endpointConfigFor(config, endpoint) {
+  return Object.assign({}, config, {
+    baseUrl: endpoint.baseUrl,
+    model: endpoint.model,
+    apiKey: endpoint.apiKey
+  })
+}
+
+async function translateWithQwenEndpoint(text, config, previousPair, timeoutMs) {
   const url = chatCompletionsUrl(config.baseUrl)
   const body = buildTranslationBody(config, text, previousPair, false)
   const controller = new AbortController()
@@ -1176,7 +1267,7 @@ async function translateWithQwen(text, config, previousPair, timeoutMs) {
       if (TRANSLATION_RETRYABLE_STATUS.has(response.status) && attempt < TRANSLATION_MAX_RETRIES) {
         const delay = retryAfterMsFromHeader(response.headers.get('retry-after'), attempt)
         attempt += 1
-        log(`translate HTTP ${response.status} retry ${attempt}/${TRANSLATION_MAX_RETRIES} in ${delay}ms`)
+        translationLogger(`translate HTTP ${response.status} retry ${attempt}/${TRANSLATION_MAX_RETRIES} in ${delay}ms`)
         await waitAbortable(delay, controller.signal)
         continue
       }
@@ -1194,7 +1285,48 @@ async function translateWithQwen(text, config, previousPair, timeoutMs) {
   }
 }
 
-async function translateStreamWithQwen(text, config, previousPair, timeoutMs, options) {
+// 1.16.0: try primary -> optional backup endpoint. Failures put the endpoint
+// into a 30s cooldown so subsequent subtitle lines go straight to the healthy
+// backup instead of paying the primary timeout again. API keys are never
+// shared across endpoints; logs only mention endpoint indexes.
+async function translateWithQwenDetailed(text, config, previousPair, timeoutMs) {
+  const configured = translationEndpointList(config)
+  if (!configured.length) throw new Error('未配置翻译接口')
+  const primary = configured[0]
+  const ordered = orderTranslationEndpoints(configured)
+  let lastError = null
+  for (let index = 0; index < ordered.length; index += 1) {
+    const endpoint = ordered[index]
+    try {
+      const translation = await translateWithQwenEndpoint(
+        text,
+        endpointConfigFor(config, endpoint),
+        previousPair,
+        timeoutMs
+      )
+      noteTranslationEndpointSuccess(endpoint)
+      const usedFallback = endpoint.baseUrl !== primary.baseUrl || endpoint.model !== primary.model
+      if (usedFallback) translationLogger('translate backup endpoint succeeded')
+      return { translation, model: endpoint.model, usedFallback }
+    } catch (error) {
+      lastError = error
+      noteTranslationEndpointFailure(endpoint)
+      if (index < ordered.length - 1) {
+        translationLogger(`translate endpoint ${index + 1}/${ordered.length} failed, trying next`)
+        continue
+      }
+      throw error
+    }
+  }
+  throw lastError || new Error('翻译接口不可用')
+}
+
+async function translateWithQwen(text, config, previousPair, timeoutMs) {
+  const result = await translateWithQwenDetailed(text, config, previousPair, timeoutMs)
+  return result.translation
+}
+
+async function translateStreamWithQwenEndpoint(text, config, previousPair, timeoutMs, options) {
   const opts = options || {}
   const onDelta = typeof opts.onDelta === 'function' ? opts.onDelta : () => {}
   const externalSignal = opts.signal || null
@@ -1261,7 +1393,7 @@ async function translateStreamWithQwen(text, config, previousPair, timeoutMs, op
       if (TRANSLATION_RETRYABLE_STATUS.has(response.status) && attempt < TRANSLATION_MAX_RETRIES && !externalSignal?.aborted) {
         const delay = retryAfterMsFromHeader(response.headers.get('retry-after'), attempt)
         attempt += 1
-        log(`translate-stream HTTP ${response.status} retry ${attempt}/${TRANSLATION_MAX_RETRIES} in ${delay}ms`)
+        translationLogger(`translate-stream HTTP ${response.status} retry ${attempt}/${TRANSLATION_MAX_RETRIES} in ${delay}ms`)
         await waitAbortable(delay, controller.signal)
         accumulated = ''
         emitted = ''
@@ -1328,6 +1460,46 @@ async function translateStreamWithQwen(text, config, previousPair, timeoutMs, op
     clearTimeout(timer)
     if (externalSignal) externalSignal.removeEventListener('abort', handleExternalAbort)
   }
+}
+
+async function translateStreamWithQwen(text, config, previousPair, timeoutMs, options) {
+  const opts = options || {}
+  const configured = translationEndpointList(config)
+  if (!configured.length) throw new Error('未配置翻译接口')
+  const primary = configured[0]
+  const ordered = orderTranslationEndpoints(configured)
+  let lastError = null
+  for (let index = 0; index < ordered.length; index += 1) {
+    const endpoint = ordered[index]
+    if (opts.signal && opts.signal.aborted) {
+      const aborted = new Error('翻译已取消')
+      aborted.name = 'AbortError'
+      throw aborted
+    }
+    try {
+      const translation = await translateStreamWithQwenEndpoint(
+        text,
+        endpointConfigFor(config, endpoint),
+        previousPair,
+        timeoutMs,
+        opts
+      )
+      noteTranslationEndpointSuccess(endpoint)
+      const usedFallback = endpoint.baseUrl !== primary.baseUrl || endpoint.model !== primary.model
+      if (usedFallback) translationLogger('translate-stream backup endpoint succeeded')
+      return translation
+    } catch (error) {
+      if (error && error.name === 'AbortError') throw error
+      lastError = error
+      noteTranslationEndpointFailure(endpoint)
+      if (index < ordered.length - 1) {
+        translationLogger(`translate-stream endpoint ${index + 1}/${ordered.length} failed, trying next`)
+        continue
+      }
+      throw error
+    }
+  }
+  throw lastError || new Error('翻译接口不可用')
 }
 
 // 1.2.8: coalesce concurrent translation requests for the same cache key
@@ -1613,6 +1785,7 @@ function createSubtitleEngine(options) {
       fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${message}\n`)
     } catch (error) { /* ignore log errors */ }
   }
+  translationLogger = log
 
   function emit(event, payload) {
     try {
@@ -3314,13 +3487,20 @@ function createSubtitleEngine(options) {
     const config = sanitizeSubtitleConfig(rawConfig || getConfig(), DEFAULT_SUBTITLE_CONFIG)
     const startedAt = Date.now()
     try {
-      const translation = await translateWithQwen(
+      const result = await translateWithQwenDetailed(
         'Hello everyone, welcome to the live broadcast.',
         config,
         null,
         15000
       )
-      return { ok: true, ms: Date.now() - startedAt, translation, model: config.model }
+      return {
+        ok: true,
+        ms: Date.now() - startedAt,
+        translation: result.translation,
+        model: result.model,
+        usedFallback: result.usedFallback === true,
+        endpointCount: translationEndpointList(config).length
+      }
     } catch (error) {
       return { ok: false, error: String((error && error.message) || error), ms: Date.now() - startedAt }
     }
@@ -3788,6 +3968,11 @@ module.exports = {
   TRANSLATION_PROMPT_VERSION,
   TRANSLATION_RETRYABLE_STATUS,
   TRANSLATION_MAX_RETRIES,
+  TRANSLATION_ENDPOINT_COOLDOWN_MS,
+  translationEndpointList,
+  translateWithQwenDetailed,
+  translateStreamWithQwen,
+  resetTranslationFailoverState,
   retryAfterMsFromHeader,
   cleanTranslation,
   externalAsrEndpoint,

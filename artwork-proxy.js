@@ -226,6 +226,9 @@ function isAllowedContentType(value) {
 function createArtworkProxy(options = {}) {
   const cacheDir = options.cacheDir || ''
   const allowDnsFakeIp = options.allowDnsFakeIp === true
+  const corsOrigin = Object.prototype.hasOwnProperty.call(options, 'corsOrigin')
+    ? options.corsOrigin
+    : '*'
   const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : DEFAULT_TIMEOUT_MS
   const ttlMs = Number(options.ttlMs) > 0 ? Number(options.ttlMs) : DEFAULT_TTL_MS
   const maxCacheBytes = Number(options.maxCacheBytes) > 0 ? Number(options.maxCacheBytes) : DEFAULT_MAX_CACHE_BYTES
@@ -490,15 +493,16 @@ function createArtworkProxy(options = {}) {
       send(status, status === 403 ? 'Forbidden' : (status === 400 ? 'Bad request' : 'Bad gateway'))
       return
     }
-    res.writeHead(200, {
+    const headers = {
       'Content-Type': result.info.mime,
       'Content-Length': result.buffer.length,
       'Cache-Control': 'public, max-age=86400',
-      'Access-Control-Allow-Origin': '*',
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'; sandbox",
       'Cross-Origin-Resource-Policy': 'cross-origin'
-    })
+    }
+    if (corsOrigin) headers['Access-Control-Allow-Origin'] = corsOrigin
+    res.writeHead(200, headers)
     if (req.method === 'HEAD') res.end()
     else res.end(result.buffer)
   }

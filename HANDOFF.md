@@ -1,8 +1,27 @@
 # HANDOFF — TV Atlas Extended 维护交接
 
-最后更新：2027-01-01（1.15.0 已发布 GitHub Release `v1.15.0`；为 TV Atlas 接入 mili-tts 三款精修音色、「内置 / 本地部署」开关与「TTS 配置独立于字幕运行态」修复，并同步文档）
+最后更新：2027-01-02（1.16.0 已完成构建与验证：Docker Web 监听/鉴权/CORS 安全加固、字幕翻译多端点级联与熔断、Docker 镜像依赖修复；四平台产物在 `release-1.16.0/`）
 
-### 当前已发布版本：1.15.0（GitHub Release `v1.15.0`）
+### 当前版本：1.16.0
+- 背景：按 2027-01-02「TV Atlas 每日上游与同类项目巡检」建议实施——P0 Docker Web 监听/鉴权/CORS 安全加固；P1 字幕翻译多端点级联与熔断；同时修复 Docker 镜像缺少根目录 `package.json`/`artwork-proxy.js`/`network-guard.js` 的启动问题。保留 v1.15.0 及更早全部功能。
+- 本轮变更（源码见 `docs/wiki/releases/v1.16.0.md`）：
+  - **Docker Web 加固**：`server/server.js` 重构为可测试工厂 `createTvAtlasServer(options)`，保留 `require.main` 启动；默认 `HOST=127.0.0.1`、`PORT=7094`；`TV_ATLAS_TOKEN`（空=关闭）开启除 `/api/health` 外全站鉴权，支持 Basic（`TV_ATLAS_AUTH_USER` 默认 `tv-atlas`，密码为 token）与 `Authorization: Bearer`，常量时间比较，401 带 `WWW-Authenticate`；`/api/health` 仅返回 `{ok,version,authRequired}`；全站加 `X-Content-Type-Options`/`Referrer-Policy`/`X-Frame-Options`/`Permissions-Policy`；默认关闭 CORS，仅 `TV_ATLAS_CORS_ORIGIN` opt-in 并校验 Origin 预检（非法 403）；POST 请求体上限 64KB（超限 413）。
+  - **共享中继 CORS 选项**：`server/core.js` 与 `artwork-proxy.js` 新增 `corsOrigin` 选项（Electron 中继默认 `*` 保持兼容，Web 传配置值或 `null`）；`handleStream`/台标响应不再硬编码通配 CORS。
+  - **Docker 配置**：`docker-compose.yml` 镜像 `tv-atlas-web:1.16.0`、默认映射 `127.0.0.1:7094:7094`、容器内 `HOST=0.0.0.0`、注释 `TV_ATLAS_TOKEN`/`TV_ATLAS_AUTH_USER`/`TV_ATLAS_CORS_ORIGIN`、`security_opt: no-new-privileges:true`、`cap_drop: ALL`；`Dockerfile` 改 `FROM node:22-slim`，补齐 `COPY package.json`、`COPY artwork-proxy.js`、`COPY network-guard.js`。
+  - **翻译多端点级联/熔断**：`subtitle.js` `DEFAULT_SUBTITLE_CONFIG` 新增 `fallbackBaseUrl`/`fallbackModel`/`fallbackApiKey`；`sanitizeSubtitleConfig` 校验备用地址 http/https/去尾斜杠/长度，备用 key 独立不继承主 key、备用模型为空回退主模型；新增 `translationEndpointList`（主+备用，同 baseUrl/model 去重）、`translateWithQwenDetailed`、`translateStreamWithQwen` 包装，网络错误/超时/HTTP 错误/空译文自动切换（流式 SSE 与非流式），外部 `AbortError` 不切换；失败端点 30 秒冷却（`TRANSLATION_ENDPOINT_COOLDOWN_MS=30000`）；修复模块级翻译函数调用未定义 `log` 的隐患（`translationLogger` 绑定局部 log）；`testTranslation` 返回增加 `usedFallback`/`endpointCount`/`model`；导出 `resetTranslationFailoverState`。
+  - **设置 UI**：`renderer/index.html` 新增 `subtitleFallbackBaseUrl`/`subtitleFallbackModel`/`subtitleFallbackApiKey`；`renderer/app.js` 元素表与初始配置同步；`renderer/subtitle-settings.js` 完成回填/保存/连接测试与结果文案（「主端点 / 已自动切换备用端点 · model · ms · translation」）。
+  - **版本与测试**：`package.json`/`package-lock.json` 1.16.0；`lint:syntax` 增加 `server/server.js`；`tools/electron-smoke.js` 增加 `translationFallbackControls` 校验；新增 `tests/v1160-features.test.js` 6 条（服务端安全边界、CORS opt-in、Docker 静态配置、备用翻译配置与 UI id、非流式切换与 30s 冷却、流式 SSE 切换）。
+- 产物（`release-1.16.0/`，旧 `release-1.2.0`–`release-1.15.0` 与 `dist` 旧 exe 全部保留）：
+  - `TV-Atlas-1.16.0-win-x64.exe` 438,660,332 bytes，SHA-256 `C231C4D8E90238345E78F4AFDF526CDAFCC407ECDD878CD367316573E7E6CF27`
+  - `TV-Atlas-1.16.0-linux-x64.AppImage` 156,336,465 bytes，SHA-256 `CDA1601DCF42CAB9B21F2B4971F9EC1DCE41A5B0485D15DCCECD2DF47625FA04`
+  - `TV-Atlas-1.16.0-mac-x64.zip` 150,793,622 bytes，SHA-256 `398D2E0F3890A6A2E10605483FF345DC8EF437FF441BC1B63FBD96D8CDB06882`
+  - `TV-Atlas-1.16.0-mac-arm64.zip` 146,642,786 bytes，SHA-256 `C2B4847C1968B5AF19541F7BCCA2C95E9BB707444299B31808A760135F8FD069`
+- 验证：Windows `npm run lint:syntax` 通过、`npm test` **182 pass / 0 fail / 0 skipped**、`npm audit --omit=dev` 0 漏洞；Linux Docker `node:22-slim`（`/tmp/tv160-build/proj-1.16.0`）`lint:syntax` 通过、`npm test` **181 pass / 0 fail / 1 skipped**，AppImage 与 macOS x64/arm64 zip 构建成功；三份 asar `verify-package.js` 均 `ok:true`（1.16.0、712 files、2,357,240 bytes、无模型），Windows `ok:true`（1.16.0、711 files、2,343,450 bytes）；macOS 两 zip `unzip -tq` 无错误、`Info.plist=1.16.0`；源码与 Windows 打包版 Electron smoke 均 `ok:true`、`failures:[]`、`exceptions:[]`、`translationFallbackControls:true`、`ttsE2e:{builtinOk:true,localOk:true}`；Docker 实机 `tv-atlas-web:1.16.0-test` 构建成功，健康检查 200（安全头）、未认证 `/` 与 `/api` 401、Bearer `/api` 200、Basic `/` 200。
+- 清理：已清理 50 主机旧 `/tmp/tv120-build`–`/tmp/tv150-build*`、`/tmp/tv160-build`、本次源码包/脚本/日志及 `tv-atlas-web:1.16.0-test` 镜像；保留 `node:22-slim`、其他项目容器/镜像、mili-tts 服务与 OpenMAIC 备份；不执行全局 prune。
+- 发布：待回填（提交、tag、GitHub Release、资产 ID、API digest 与 CI run）。
+- 未做/限制/TODO：外置 ASR 真实局域网端点验收（仍缺真实端点）、Linux/macOS 真机采集验收、EPG 节目时间线、播放器偏好统一与重置、`renderer/app.js` 拆分（约 3,214 行）、2×2 多画面/家庭 profiles、包体剖析；50 mili-tts 未启用 Bearer；晴屿天气内置 mili 未开始；`verify-1.3.2-layout.png` 未跟踪保留。
+
+### 上一发布版本：1.15.0（GitHub Release `v1.15.0`）
 - 背景：用户确认使用 mili-tts 官方三款精修音色（`suqing` / `linxi` / `luchuan`），要求 TV Atlas 同时提供「应用内置 WASM 离线合成」与「本地部署 HTTP 服务（OpenAI 兼容 `/v1/audio/speech`）」两种方式，并做成开关；保留全部 v1.14.0 及更早功能。50 共享 Docker 服务已部署，TV 本地部署默认地址已按用户要求改为 `http://192.168.0.50:8765`；OpenMAIC 路由已接入 `MiniMax -> mili-tts -> Edge TTS`。
 - 本轮变更（源码见 `docs/wiki/releases/v1.15.0.md`）：
   - **内置 mili-tts 运行时**：`mili-tts/` 打包官方 v0.3.1 SIMD WASM 资产（`simd-*.wasm` / glue、`trunk-*.gguf`、`yomi-*.gguf`、`suqing/linxi/luchuan-*.film.gguf`，约 12.09 MB，含上游 `LICENSE`/`NOTICE`）；新增 `mili-tts-worker.js`（worker_threads 分句/合成/120ms 句间静音/24kHz 单声道 16-bit WAV，限制 2000 字符、180 秒、语速 0.5–1.5，ArrayBuffer 转移）与 `mili-tts-runtime.js`（懒启动、超时 30s 终止、退出清理、`dispose()`；打包路径 `resources/app.asar.unpacked/...`）。

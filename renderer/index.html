@@ -230,6 +230,19 @@
             <span class="sub-label">API Key</span>
             <input id="subtitleApiKey" class="sub-input" type="password" spellcheck="false" autocomplete="off">
           </label>
+          <div class="sub-hint">可选备用翻译端点：主端点连接失败、超时、返回错误或空译文时自动切换（30 秒冷却后重试主端点）；备用 API Key 不会复用主端点密钥。</div>
+          <label class="sub-field">
+            <span class="sub-label">备用翻译接口地址（可选）</span>
+            <input id="subtitleFallbackBaseUrl" class="sub-input" type="text" spellcheck="false" autocomplete="off" placeholder="留空则只使用主端点">
+          </label>
+          <label class="sub-field">
+            <span class="sub-label">备用模型名（留空沿用主模型）</span>
+            <input id="subtitleFallbackModel" class="sub-input" type="text" spellcheck="false" autocomplete="off">
+          </label>
+          <label class="sub-field">
+            <span class="sub-label">备用 API Key（可选）</span>
+            <input id="subtitleFallbackApiKey" class="sub-input" type="password" spellcheck="false" autocomplete="off">
+          </label>
           <label class="sub-field">
             <span class="sub-label">源语言</span>
             <select id="subtitleLanguage" class="sub-input">

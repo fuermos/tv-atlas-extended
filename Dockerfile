@@ -1,4 +1,4 @@
-FROM node:20-slim
+FROM node:22-slim
 
 ENV NODE_ENV=production \
     PORT=7094 \
@@ -6,8 +6,11 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
+COPY package.json ./
 COPY server ./server
 COPY renderer ./renderer
+COPY artwork-proxy.js ./artwork-proxy.js
+COPY network-guard.js ./network-guard.js
 
 RUN mkdir -p /data/cache/countries /data/cache/categories && chown -R node:node /app /data
 

@@ -586,6 +586,9 @@
     el.subtitleBaseUrl.value = subtitleConfig.baseUrl || ''
     el.subtitleModel.value = subtitleConfig.model || ''
     el.subtitleApiKey.value = subtitleConfig.apiKey || ''
+    if (el.subtitleFallbackBaseUrl) el.subtitleFallbackBaseUrl.value = subtitleConfig.fallbackBaseUrl || ''
+    if (el.subtitleFallbackModel) el.subtitleFallbackModel.value = subtitleConfig.fallbackModel || ''
+    if (el.subtitleFallbackApiKey) el.subtitleFallbackApiKey.value = subtitleConfig.fallbackApiKey || ''
     if (el.subtitleExternalAsrUrl) el.subtitleExternalAsrUrl.value = subtitleConfig.externalAsrUrl || ''
     if (el.subtitleExternalAsrModel) el.subtitleExternalAsrModel.value = subtitleConfig.externalAsrModel || 'Qwen3-ASR-0.6B'
     if (el.subtitleExternalAsrApiKey) el.subtitleExternalAsrApiKey.value = subtitleConfig.externalAsrApiKey || ''
@@ -799,6 +802,9 @@
       baseUrl: el.subtitleBaseUrl.value.trim(),
       model: el.subtitleModel.value.trim(),
       apiKey: el.subtitleApiKey.value.trim(),
+      fallbackBaseUrl: el.subtitleFallbackBaseUrl ? el.subtitleFallbackBaseUrl.value.trim() : '',
+      fallbackModel: el.subtitleFallbackModel ? el.subtitleFallbackModel.value.trim() : '',
+      fallbackApiKey: el.subtitleFallbackApiKey ? el.subtitleFallbackApiKey.value.trim() : '',
       sourceLanguage: el.subtitleLanguage.value,
       targetLanguage: el.subtitleTargetLanguage ? el.subtitleTargetLanguage.value : 'zh-Hans',
       ttsEnabled: Boolean(el.subtitleTtsEnabled && el.subtitleTtsEnabled.checked),
@@ -856,11 +862,15 @@
       const result = await TA.subtitleTest({
         baseUrl: el.subtitleBaseUrl.value.trim(),
         model: el.subtitleModel.value.trim(),
-        apiKey: el.subtitleApiKey.value.trim()
+        apiKey: el.subtitleApiKey.value.trim(),
+        fallbackBaseUrl: el.subtitleFallbackBaseUrl ? el.subtitleFallbackBaseUrl.value.trim() : '',
+        fallbackModel: el.subtitleFallbackModel ? el.subtitleFallbackModel.value.trim() : '',
+        fallbackApiKey: el.subtitleFallbackApiKey ? el.subtitleFallbackApiKey.value.trim() : ''
       })
       if (result && result.ok) {
         el.subtitleTestResult.className = 'sub-test-result ok'
-        el.subtitleTestResult.textContent = `连接成功 · ${result.ms}ms · ${result.translation || ''}`
+        const endpoint = result.usedFallback ? '已自动切换备用端点' : '主端点'
+        el.subtitleTestResult.textContent = `连接成功 · ${endpoint}${result.model ? ' · ' + result.model : ''} · ${result.ms}ms · ${result.translation || ''}`
       } else {
         el.subtitleTestResult.className = 'sub-test-result error'
         el.subtitleTestResult.textContent = '连接失败：' + ((result && result.error) || '未知错误')

@@ -6,6 +6,12 @@
 
 ## 功能特性
 
+- **Docker Web 安全加固 + 翻译多端点级联熔断（1.16.0）**
+  - **Web 监听与鉴权边界**：`server/server.js` 重构为可测试工厂 `createTvAtlasServer(options)`，默认监听 `127.0.0.1:7094`；`docker-compose.yml` 默认仅映射 `127.0.0.1:7094:7094` 并设置 `HOST=0.0.0.0`（容器内）、`security_opt: no-new-privileges:true`、`cap_drop: ALL`。设置 `TV_ATLAS_TOKEN` 即开启全站鉴权（除 `/api/health`）：支持浏览器 Basic 弹窗（用户名 `TV_ATLAS_AUTH_USER`，默认 `tv-atlas`，密码为 token）或 `Authorization: Bearer <token>`；未授权返回 401 + `WWW-Authenticate`，常量时间比较；`/api/health` 仅返回 `{ok,version,authRequired}`，不再暴露目录源；全站附加 `X-Content-Type-Options`、`Referrer-Policy`、`X-Frame-Options`、`Permissions-Policy` 安全头；`POST` 请求体上限 64KB（超限 413）。
+  - **CORS 默认关闭、显式 opt-in**：Web 端不再默认返回 `Access-Control-Allow-Origin: *`，仅当设置 `TV_ATLAS_CORS_ORIGIN`（具体 origin 或 `*`）才启用并校验 Origin 预检，不合法 origin 返回 403；`server/core.js` 与 `artwork-proxy.js` 支持 `corsOrigin` 参数，Electron 本机中继保持原有回环访问兼容。
+  - **Docker 构建修复**：`Dockerfile` 改用 `node:22-slim`，补齐根目录 `package.json`、`artwork-proxy.js`、`network-guard.js` 拷贝，修复容器启动缺依赖；`docker-compose.yml` 镜像标签更新为 `tv-atlas-web:1.16.0`。
+  - **字幕翻译多端点级联 / 熔断**：字幕设置新增备用翻译端点（`fallbackBaseUrl` / `fallbackModel` / `fallbackApiKey`），主端点网络错误、超时、HTTP 错误或空译文时自动切换备用端点（流式与非流式均支持），备用 key 独立不继承主 key；失败端点进入 30 秒冷却，冷却期内优先健康端点；外部取消（`AbortError`）不触发切换；连接测试返回 `usedFallback/endpointCount/model`；修复模块级翻译重试日志作用域隐患。
+  - **验证**：Windows `npm run lint:syntax` 通过、`npm test` **182 pass / 0 fail / 0 skipped**（新增 `tests/v1160-features.test.js` 6 条）；Linux Docker `node:22-slim` **181 pass / 0 fail / 1 skipped**；Docker `tv-atlas-web:1.16.0-test` 实机构建并通过 `/api/health`、401/200 Basic/Bearer 鉴权验证；源码与 Windows 打包版 Electron smoke `ok:true`；四平台包与 `release-1.16.0/` 校验通过。
 - **mili-tts 精修音色 + 内置/本地部署开关（1.15.0）**
   - **三款精修音色**：语音朗读新增引擎 `mili-tts`，可选 `suqing`（苏晴，女声默认）、`linxi`（林溪，女声）、`luchuan`（陆川，男声）；沿用统一语速（-50..50 → 0.5–1.5x）与试听/播报链路，缓存按 provider 保存 MIME。
   - **内置 / 本地部署开关**：关闭「使用本地部署服务」时使用随应用打包的官方 v0.3.1 SIMD WASM 运行时离线合成（约 12.09 MB 资产，worker_threads 独立线程，无需联网或 Docker）；开启后请求 OpenAI 兼容 `POST /v1/audio/speech`（`{model:'mili-tts', input, voice, speed, response_format:'wav'}`），支持自定义服务地址与可选 Bearer API Key，默认地址 `http://192.168.0.50:8765`。
@@ -285,8 +291,15 @@ docker compose up -d --build
 # 浏览器访问 http://localhost:7094
 ```
 
-- 容器名 `tv-atlas`，端口 `7094`，数据卷 `./data:/data`（频道目录缓存）。
+- 容器名 `tv-atlas`，默认仅映射本机 `127.0.0.1:7094`（供反向代理/SSH 隧道访问）；数据卷 `./data:/data`（频道目录缓存）。
 - 可选环境变量 `FAMELACK_DATA_ROOT` 覆盖数据镜像顺序（逗号分隔）。
+- **鉴权（1.16.0）**：设置 `TV_ATLAS_TOKEN` 后除 `/api/health` 外全站需要认证，支持浏览器 Basic（用户名 `TV_ATLAS_AUTH_USER`，默认 `tv-atlas`，密码为 token）或 `Authorization: Bearer <token>`。示例：
+  ```bash
+  TV_ATLAS_TOKEN=your-strong-token docker compose up -d
+  ```
+  局域网直接对外提供服务时，请把 `docker-compose.yml` 的端口映射改为 `0.0.0.0:7094:7094` 并务必设置 `TV_ATLAS_TOKEN`；不要在未鉴权状态下暴露到不可信网络。
+- **CORS（1.16.0）**：默认关闭（不返回通配 `Access-Control-Allow-Origin`）。仅当显式设置 `TV_ATLAS_CORS_ORIGIN`（如 `https://tv.example.com` 或 `*`）时才启用并校验 Origin。
+- **健康检查**：`GET /api/health` 公开但仅返回 `{ok, version, authRequired}`；`POST` 请求体上限 64KB（超限返回 413）。
 - Web 版仅提供地球仪、频道浏览与播放，不包含桌面端的 YouTube 登录窗口和实时字幕。
 
 ## 项目结构
@@ -316,7 +329,7 @@ renderer/
   assets/                     地图数据、国家搜索索引及其 NOTICE
 server/
   core.js                     共享数据核心：Famelack/Radio 抓取、缓存与归一化、HLS 中继、SSRF 防护、/artwork 路由
-  server.js                   Web 版 HTTP 宿主
+  server.js                   Web 版 HTTP 宿主（1.16.0：可测试工厂、默认 loopback、可选 Basic/Bearer 鉴权、默认关闭 CORS、安全头与 64KB 请求体上限）
 tools/
   fetch-whisper-model.js      下载 Whisper ONNX 模型文件
   fetch-sensevoice-model.js   下载 SenseVoice int8 模型文件
